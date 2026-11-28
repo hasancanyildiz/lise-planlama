@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post } from './api'
 import type { Account, Teacher } from './api'
+import SchoolCalendar from './SchoolCalendar'
 import './App.css'
 
 function value(form: FormData, field: string) {
@@ -237,6 +238,7 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
+  const [adminPage, setAdminPage] = useState<'teachers' | 'calendar'>('teachers')
   const handleExpired = useCallback(() => setAccount(null), [])
 
   useEffect(() => {
@@ -275,6 +277,7 @@ function App() {
           {startupError && <p className="startup-error message error" role="alert">{startupError}</p>}
           <Login onLogin={(signedIn) => {
             setStartupError('')
+            setAdminPage('teachers')
             setAccount(signedIn)
           }} />
         </>
@@ -282,6 +285,14 @@ function App() {
         <>
           <header className="topbar">
             <span className="brand">Lise Planlama</span>
+            {account.role === 'admin' && (
+              <nav className="actions" aria-label="Yönetim">
+                <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
+                <button type="button" className={adminPage === 'calendar' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'calendar'} onClick={() => setAdminPage('calendar')}>Okul takvimi</button>
+              </nav>
+            )}
             <div className="topbar-account">
               <span>{account.full_name ?? account.username}</span>
               <button className="secondary" type="button" onClick={logout} disabled={loggingOut}>
@@ -291,7 +302,9 @@ function App() {
           </header>
           {logoutError && <p className="startup-error message error" role="alert">{logoutError}</p>}
           {account.role === 'admin'
-            ? <AdminPanel onSessionExpired={handleExpired} />
+            ? adminPage === 'calendar'
+              ? <SchoolCalendar onSessionExpired={handleExpired} />
+              : <AdminPanel onSessionExpired={handleExpired} />
             : <main className="workspace"><h1>Programım</h1>
                 <section className="card"><p className="muted">Henüz ders veya nöbet programı yayımlanmadı.</p></section>
               </main>}

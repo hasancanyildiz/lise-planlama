@@ -35,8 +35,16 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 }
 
 export function post<T>(path: string, body?: object): Promise<T> {
+  return write<T>('POST', path, body)
+}
+
+export function put<T>(path: string, body: object): Promise<T> {
+  return write<T>('PUT', path, body)
+}
+
+function write<T>(method: 'POST' | 'PUT', path: string, body?: object): Promise<T> {
   return api<T>(path, {
-    method: 'POST',
+    method,
     headers: {
       'Content-Type': 'application/json',
       'X-Lise-Request': '1',

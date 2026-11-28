@@ -1,0 +1,19 @@
+:root {
+  font-family: Inter, system-ui, sans-serif;
+  line-height: 1.5;
+  color: #1b352d;
+  background: #f3f5ef;
+  --muted: #53685f;
+  --line: #d9e2d9;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body, h1, h2, p { margin: 0; }
+h1, h2 { line-height: 1.15; }
+h2 { margin-bottom: 1rem; font-size: 1.35rem; letter-spacing: -0.02em; }
+input, button { font: inherit; }
+:focus-visible { outline: 3px solid #427557; outline-offset: 2px; }
+

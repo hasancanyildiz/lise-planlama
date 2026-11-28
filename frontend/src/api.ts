@@ -1,0 +1,50 @@
+export type Account = {
+  username: string
+  role: 'admin' | 'teacher'
+  full_name: string | null
+}
+
+export type Teacher = {
+  id: number
+  full_name: string
+  branch: string
+  phone: string | null
+  username: string | null
+}
+
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, options)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const message = typeof body?.detail === 'string'
+      ? body.detail
+      : 'Sunucu isteği tamamlayamadı.'
+    throw new HttpError(response.status, message)
+  }
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export function post<T>(path: string, body?: object): Promise<T> {
+  return api<T>(path, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Lise-Request': '1',
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof HttpError ? error.message : 'Sunucuya ulaşılamadı. Tekrar dene.'
+}

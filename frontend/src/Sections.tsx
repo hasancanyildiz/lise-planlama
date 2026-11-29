@@ -1,0 +1,354 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
+import type { Term } from './calendarData'
+
+type Section = { id: number; term_id: number; name: string }
+type Lesson = {
+  id: number
+  section_id: number
+  name: string
+  weekly_hours: number
+  daily_limit: number
+  max_block_size: number
+  teacher_id: number | null
+}
+
+type TeacherWorkload = {
+  teacher_id: number
+  full_name: string
+  branch: string
+  assigned_hours: number
+  max_weekly_lessons: number | null
+}
+
+type SessionProps = { onSessionExpired: () => void }
+
+function report(failure: unknown, setError: (message: string) => void, onSessionExpired: () => void) {
+  if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+  else setError(errorMessage(failure))
+}
+
+function LessonEditor({ section, sources, onSessionExpired }: SessionProps & {
+  section: Section
+  sources: Section[]
+}) {
+  const [lessons, setLessons] = useState<Lesson[] | null>(null)
+  const [edited, setEdited] = useState<Lesson | null>(null)
+  const [assigning, setAssigning] = useState<Lesson | null>(null)
+  const [teacherId, setTeacherId] = useState<number | null>(null)
+  const [workloads, setWorkloads] = useState<TeacherWorkload[] | null>(null)
+  const [workloadError, setWorkloadError] = useState('')
+  const [workloadVersion, setWorkloadVersion] = useState(0)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const sectionPath = '/api/sections/' + section.id
+  const lessonsPath = sectionPath + '/lessons'
+  const workloadsPath = '/api/terms/' + section.term_id + '/teacher-workloads'
+  const chosenTeacher = workloads?.find((teacher) => teacher.teacher_id === teacherId)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<Lesson[]>(lessonsPath, { signal: controller.signal })
+      .then(setLessons)
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) report(failure, setError, onSessionExpired)
+      })
+    return () => controller.abort()
+  }, [lessonsPath, onSessionExpired])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<TeacherWorkload[]>(workloadsPath, { signal: controller.signal })
+      .then((items) => { setWorkloads(items); setWorkloadError('') })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) report(failure, setWorkloadError, onSessionExpired)
+      })
+    return () => controller.abort()
+  }, [workloadsPath, workloadVersion, onSessionExpired])
+
+  async function changeLessons(action: () => Promise<void>) {
+    setError('')
+    setNotice('')
+    setPending(true)
+    try {
+      await action()
+    } catch (failure) {
+      report(failure, setError, onSessionExpired)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function saveLesson(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    const data = {
+      name: String(fields.get('name') ?? ''),
+      weekly_hours: Number(fields.get('weekly_hours')),
+      daily_limit: Number(fields.get('daily_limit')),
+      max_block_size: Number(fields.get('max_block_size')),
+    }
+    await changeLessons(async () => {
+      const saved = edited
+        ? await put<Lesson>(lessonsPath + '/' + edited.id, data)
+        : await post<Lesson>(lessonsPath, data)
+      setLessons((previous) => [...(previous ?? []).filter((item) => item.id !== saved.id), saved]
+        .sort((a, b) => a.name.localeCompare(b.name, 'tr')))
+      form.reset()
+      if (edited?.teacher_id != null) setWorkloadVersion((version) => version + 1)
+      setEdited(null)
+      setNotice('Ders kaydedildi.')
+    })
+  }
+
+  async function deleteLesson(lesson: Lesson) {
+    if (!window.confirm(lesson.name + ' dersi bu şubenin listesinden kaldırılsın mı?')) return
+    await changeLessons(async () => {
+      await remove(lessonsPath + '/' + lesson.id)
+      setLessons((previous) => previous?.filter((item) => item.id !== lesson.id) ?? null)
+      if (edited?.id === lesson.id) setEdited(null)
+      if (assigning?.id === lesson.id) setAssigning(null)
+      if (lesson.teacher_id !== null) setWorkloadVersion((version) => version + 1)
+      setNotice('Ders kaldırıldı.')
+    })
+  }
+
+  async function saveAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!assigning) return
+    await changeLessons(async () => {
+      const saved = await put<Lesson>(lessonsPath + '/' + assigning.id + '/teacher', { teacher_id: teacherId })
+      setLessons((previous) => previous?.map((lesson) => lesson.id === saved.id ? saved : lesson) ?? null)
+      setAssigning(null)
+      setWorkloadVersion((version) => version + 1)
+      setNotice('Öğretmen ataması kaydedildi.')
+    })
+  }
+
+  async function copyLessons(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    await changeLessons(async () => {
+      const result = await post<{ copied: number; lessons: Lesson[] }>(sectionPath + '/copy-lessons', {
+        source_section_id: Number(fields.get('source_section_id')),
+      })
+      setLessons(result.lessons)
+      setNotice(result.copied ? result.copied + ' ders kopyalandı.' : 'Kopyalanacak yeni ders bulunamadı.')
+    })
+  }
+
+  return (
+    <section className="card section-lessons">
+      <h2>{section.name} ders ihtiyaçları</h2>
+      {error && <p className="message error" role="alert">{error}</p>}
+      {notice && <p className="message success" role="status">{notice}</p>}
+      {workloadError && <p className="message error" role="alert">{workloadError}</p>}
+      {lessons === null ? (!error && <p role="status">Dersler yükleniyor…</p>) : (
+        <>
+          <form key={edited?.id ?? 'new'} className="lesson-form" onSubmit={saveLesson}>
+            <label>Ders adı<input name="name" defaultValue={edited?.name} required maxLength={100} /></label>
+            <label>Haftalık saat<input name="weekly_hours" type="number" min={1}
+              defaultValue={edited?.weekly_hours} required /></label>
+            <label>Günlük sınır<input name="daily_limit" type="number" min={1}
+              defaultValue={edited?.daily_limit ?? 2} required /></label>
+            <label>En uzun blok<input name="max_block_size" type="number" min={1}
+              defaultValue={edited?.max_block_size ?? 1} required aria-describedby="block-help" /></label>
+            <p id="block-help" className="muted lesson-help">Blok 1 ise ders tek saat yerleştirilir. Blok 2, art arda iki saate de izin verir.</p>
+            <div className="actions lesson-help">
+              <button className="primary" disabled={pending}>{edited ? 'Dersi güncelle' : 'Ders ekle'}</button>
+              {edited && <button className="secondary" type="button" disabled={pending}
+                onClick={() => setEdited(null)}>Vazgeç</button>}
+            </div>
+          </form>
+          {lessons.length === 0 ? <p className="muted">Bu şubeye henüz ders eklenmedi.</p> : (
+            <div className="table-scroll">
+              <table>
+                <thead><tr><th>Ders</th><th>Haftalık saat</th><th>Günlük sınır</th><th>En uzun blok</th><th>Öğretmen</th><th>İşlemler</th></tr></thead>
+                <tbody>{lessons.map((lesson) => (
+                  <tr key={lesson.id}>
+                    <td>{lesson.name}</td><td>{lesson.weekly_hours}</td>
+                    <td>{lesson.daily_limit}</td><td>{lesson.max_block_size}</td>
+                    <td>{lesson.teacher_id === null ? 'Atanmadı'
+                      : workloads?.find((teacher) => teacher.teacher_id === lesson.teacher_id)?.full_name ?? '—'}</td>
+                    <td><div className="actions">
+                      <button className="secondary" type="button" disabled={pending || workloads === null}
+                        aria-label={lesson.name + ' dersine öğretmen ata'} onClick={() => {
+                          setEdited(null)
+                          setAssigning(lesson)
+                          setTeacherId(lesson.teacher_id)
+                          setError('')
+                          setNotice('')
+                        }}>Öğretmen ata</button>
+                      <button className="secondary" type="button" disabled={pending}
+                        aria-label={lesson.name + ' dersini düzenle'} onClick={() => {
+                          setAssigning(null)
+                          setEdited(lesson)
+                        }}>Düzenle</button>
+                      <button className="secondary" type="button" disabled={pending}
+                        aria-label={lesson.name + ' dersini kaldır'} onClick={() => void deleteLesson(lesson)}>Kaldır</button>
+                    </div></td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+          {assigning && (
+            <form className="section-copy" onSubmit={saveAssignment}>
+              <label>{assigning.name} öğretmeni
+                <select name="teacher_id" value={teacherId ?? ''} onChange={(event) => {
+                  setTeacherId(event.target.value ? Number(event.target.value) : null)
+                  setError('')
+                }}>
+                  <option value="">Atanmadı</option>
+                  {workloads?.map((teacher) => <option key={teacher.teacher_id} value={teacher.teacher_id}>
+                    {teacher.full_name} · {teacher.branch}
+                  </option>)}
+                </select>
+              </label>
+              <div className="actions">
+                <button className="primary" disabled={pending}>Atamayı kaydet</button>
+                <button className="secondary" type="button" disabled={pending}
+                  onClick={() => setAssigning(null)}>Vazgeç</button>
+              </div>
+              {workloads?.length === 0 && <p className="muted lesson-help">Önce Öğretmenler ekranından bir öğretmen ekle.</p>}
+              {chosenTeacher && (
+                <p className="muted lesson-help">
+                  Mevcut yük: {chosenTeacher.assigned_hours} saat.{' '}
+                  Atama sonrası: {chosenTeacher.assigned_hours +
+                    (assigning.teacher_id === chosenTeacher.teacher_id ? 0 : assigning.weekly_hours)} saat.{' '}
+                  Haftalık sınır: {chosenTeacher.max_weekly_lessons === null ? 'belirlenmedi' : chosenTeacher.max_weekly_lessons + ' saat'}.
+                </p>
+              )}
+            </form>
+          )}
+          {sources.length > 0 && (
+            <form className="section-copy" onSubmit={copyLessons}>
+              <label>Dersleri kopyala
+                <select name="source_section_id" defaultValue="" required>
+                  <option value="" disabled>Kaynak şube seç</option>
+                  {sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
+                </select>
+              </label>
+              <button className="secondary" disabled={pending}>Eksik dersleri kopyala</button>
+              <p className="muted lesson-help">Aynı adlı dersler mevcut ayarlarıyla kalır.</p>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function TermSections({ termId, onSessionExpired }: SessionProps & { termId: number }) {
+  const [sections, setSections] = useState<Section[] | null>(null)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [renaming, setRenaming] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const path = '/api/terms/' + termId + '/sections'
+  const selected = sections?.find((section) => section.id === selectedId)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<Section[]>(path, { signal: controller.signal })
+      .then((items) => { setSections(items); setSelectedId(items[0]?.id ?? null) })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) report(failure, setError, onSessionExpired)
+      })
+    return () => controller.abort()
+  }, [path, onSessionExpired])
+
+  async function saveSection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = { name: String(new FormData(form).get('section_name') ?? '') }
+    setPending(true)
+    setError('')
+    try {
+      const saved = renaming && selected
+        ? await put<Section>('/api/sections/' + selected.id, data)
+        : await post<Section>(path, data)
+      setSections((previous) => [...(previous ?? []).filter((item) => item.id !== saved.id), saved]
+        .sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true })))
+      setSelectedId(saved.id)
+      setRenaming(false)
+      form.reset()
+    } catch (failure) {
+      report(failure, setError, onSessionExpired)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <>
+      <section className="card section-lessons">
+        <h2>Şubeler</h2>
+        {error && <p className="message error" role="alert">{error}</p>}
+        {sections === null ? (!error && <p role="status">Şubeler yükleniyor…</p>) : (
+          <>
+            {sections.length > 0 && (
+              <div className="section-copy">
+                <label>Şube seç
+                  <select value={selectedId ?? ''} disabled={pending} onChange={(event) => {
+                    setSelectedId(Number(event.target.value))
+                    setRenaming(false)
+                    setError('')
+                  }}>
+                    {sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}
+                  </select>
+                </label>
+                <button className="secondary" type="button" disabled={pending}
+                  onClick={() => setRenaming(!renaming)}>{renaming ? 'Vazgeç' : 'Şube adını düzenle'}</button>
+              </div>
+            )}
+            <form className="section-copy" key={renaming && selected ? selected.id : 'new'} onSubmit={saveSection}>
+              <label>{renaming ? 'Şube adı' : 'Yeni şube adı'}
+                <input name="section_name" defaultValue={renaming ? selected?.name : ''} placeholder="9-A" required maxLength={40} />
+              </label>
+              <button className="primary" disabled={pending}>{renaming ? 'Şubeyi güncelle' : 'Şube ekle'}</button>
+            </form>
+          </>
+        )}
+      </section>
+      {selected && <LessonEditor key={selected.id} section={selected}
+        sources={(sections ?? []).filter((section) => section.id !== selected.id)} onSessionExpired={onSessionExpired} />}
+    </>
+  )
+}
+
+export default function Sections({ onSessionExpired }: SessionProps) {
+  const [terms, setTerms] = useState<Term[] | null>(null)
+  const [termId, setTermId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<Term[]>('/api/terms', { signal: controller.signal })
+      .then((items) => { setTerms(items); setTermId(items[0]?.id ?? null) })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted) report(failure, setError, onSessionExpired)
+      })
+    return () => controller.abort()
+  }, [onSessionExpired])
+
+  return (
+    <main className="workspace calendar">
+      <h1>Şubeler ve dersler</h1>
+      {error ? <p className="message error" role="alert">{error}</p>
+        : terms === null ? <p role="status">Dönemler yükleniyor…</p>
+        : terms.length === 0 ? <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>
+        : <>
+            <label>Dönem
+              <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
+                {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
+              </select>
+            </label>
+            {termId !== null && <TermSections key={termId} termId={termId} onSessionExpired={onSessionExpired} />}
+          </>}
+    </main>
+  )
+}

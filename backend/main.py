@@ -3,14 +3,20 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
-from school_calendar import router as school_calendar_router
 
 from accounts import router as accounts_router
 from database import engine
+from duty_settings import router as duty_settings_router
+from school_calendar import router as school_calendar_router
+from sections import router as sections_router
+from teacher_availability import router as teacher_availability_router
 
 app = FastAPI()
 app.include_router(accounts_router)
+app.include_router(duty_settings_router)
 app.include_router(school_calendar_router)
+app.include_router(sections_router)
+app.include_router(teacher_availability_router)
 
 
 @app.exception_handler(RequestValidationError)

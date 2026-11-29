@@ -1,0 +1,292 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
+import type { Teacher } from './api'
+import { weekdays } from './calendarData'
+import type { Term } from './calendarData'
+
+type DutyDay = {
+  weekday: number
+  start_time: string
+  end_time: string
+  deputy_principal: string | null
+}
+
+type DayDraft = DutyDay & { enabled: boolean }
+
+type DutyPlace = {
+  id: number
+  name: string
+  required_teachers: number
+  excluded_teacher_ids: number[]
+}
+
+type SessionProps = { onSessionExpired: () => void }
+
+function useDutyError(onSessionExpired: () => void) {
+  const [error, setError] = useState('')
+  const report = useCallback((failure: unknown) => {
+    if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+    else setError(errorMessage(failure))
+  }, [onSessionExpired])
+  return { error, setError, report }
+}
+
+function dayDrafts(days: DutyDay[]): DayDraft[] {
+  return weekdays.map((_, index) => {
+    const weekday = index + 1
+    const saved = days.find((day) => day.weekday === weekday)
+    return saved ? { ...saved, enabled: true } : {
+      weekday, start_time: '', end_time: '', deputy_principal: null, enabled: false,
+    }
+  })
+}
+
+function DutyWeek({ path, initialDays, onSessionExpired }: SessionProps & {
+  path: string
+  initialDays: DutyDay[]
+}) {
+  const [days, setDays] = useState(() => dayDrafts(initialDays))
+  const [pending, setPending] = useState(false)
+  const [notice, setNotice] = useState('')
+  const { error, setError, report } = useDutyError(onSessionExpired)
+
+  function changeDay(weekday: number, changes: Partial<DayDraft>) {
+    setNotice('')
+    setDays((current) => current.map((day) => day.weekday === weekday ? { ...day, ...changes } : day))
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setPending(true)
+    setNotice('')
+    setError('')
+    const data = days.filter((day) => day.enabled).map(({
+      weekday, start_time, end_time, deputy_principal,
+    }) => ({ weekday, start_time, end_time, deputy_principal }))
+    try {
+      setDays(dayDrafts(await put<DutyDay[]>(path, { days: data })))
+      setNotice('Haftalık nöbet düzeni kaydedildi.')
+    } catch (error) {
+      report(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="card section-lessons">
+      <h2>Haftalık nöbet düzeni</h2>
+      <p className="muted">Seçilen gün ve saatler dönem boyunca tekrar eder. Nöbetçi müdür yardımcısı ayrı gösterilir.</p>
+      <form onSubmit={save}>
+        <div className="availability-days">
+          {days.map((day) => (
+            <fieldset className="calendar-day availability-day" key={day.weekday} disabled={pending}>
+              <legend>{weekdays[day.weekday - 1]}</legend>
+              <label className="checkbox-label">
+                <input type="checkbox" checked={day.enabled}
+                  onChange={(event) => changeDay(day.weekday, { enabled: event.target.checked })} />
+                Nöbet günü
+              </label>
+              {day.enabled && <>
+                <div className="duty-day-times">
+                  <label>Başlangıç<input type="time" value={day.start_time} required
+                    onChange={(event) => changeDay(day.weekday, { start_time: event.target.value })} /></label>
+                  <label>Bitiş<input type="time" value={day.end_time} required
+                    onChange={(event) => changeDay(day.weekday, { end_time: event.target.value })} /></label>
+                </div>
+                <label>Nöbetçi müdür yardımcısı
+                  <input value={day.deputy_principal ?? ''} maxLength={120} placeholder="Ad soyad (isteğe bağlı)"
+                    onChange={(event) => changeDay(day.weekday, { deputy_principal: event.target.value })} />
+                </label>
+              </>}
+            </fieldset>
+          ))}
+        </div>
+        {error && <p className="message error" role="alert">{error}</p>}
+        {notice && <p className="message success" role="status">{notice}</p>}
+        <div><button className="primary" disabled={pending}>Haftalık nöbeti kaydet</button></div>
+      </form>
+    </section>
+  )
+}
+
+function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: SessionProps & {
+  path: string
+  initialPlaces: DutyPlace[]
+  teachers: Teacher[]
+}) {
+  const [places, setPlaces] = useState(initialPlaces)
+  const [editing, setEditing] = useState<DutyPlace | null>(null)
+  const [pending, setPending] = useState(false)
+  const [notice, setNotice] = useState('')
+  const { error, setError, report } = useDutyError(onSessionExpired)
+  const teacherNames = new Map(teachers.map((teacher) => [teacher.id, teacher.full_name]))
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    const data = {
+      name: String(formData.get('name') ?? ''),
+      required_teachers: Number(formData.get('required_teachers')),
+      excluded_teacher_ids: formData.getAll('excluded_teacher_ids').map(Number),
+    }
+    setNotice('')
+    setError('')
+    setPending(true)
+    try {
+      const place = editing
+        ? await put<DutyPlace>(path + '/' + editing.id, data)
+        : await post<DutyPlace>(path, data)
+      setPlaces((current) => [...current.filter((item) => item.id !== place.id), place]
+        .sort((a, b) => a.name.localeCompare(b.name, 'tr')))
+      setNotice(editing ? 'Nöbet yeri güncellendi.' : 'Nöbet yeri eklendi.')
+      setEditing(null)
+      form.reset()
+    } catch (error) {
+      report(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function deletePlace(place: DutyPlace) {
+    if (!window.confirm(place.name + ' nöbet yeri silinsin mi?')) return
+    setPending(true)
+    setNotice('')
+    setError('')
+    try {
+      await remove(path + '/' + place.id)
+      setPlaces((current) => current.filter((item) => item.id !== place.id))
+      if (editing?.id === place.id) setEditing(null)
+      setNotice('Nöbet yeri silindi.')
+    } catch (error) {
+      report(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="card section-lessons">
+      <h2>Nöbet yerleri</h2>
+      <p className="muted">Her yer için belirlenen öğretmen sayısı, seçili dönemin tüm nöbet günlerinde geçerlidir.</p>
+      {places.length === 0 ? <p className="muted">Henüz nöbet yeri eklenmedi.</p> : (
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Yer</th><th scope="col">Gerekli öğretmen</th>
+              <th scope="col">Bu yere atanamaz</th><th scope="col">İşlem</th></tr></thead>
+            <tbody>
+              {places.map((place) => (
+                <tr key={place.id}>
+                  <th scope="row">{place.name}</th>
+                  <td>{place.required_teachers}</td>
+                  <td>{place.excluded_teacher_ids.map((id) => teacherNames.get(id)).filter(Boolean).join(', ') || '—'}</td>
+                  <td><div className="actions">
+                    <button className="secondary" type="button" disabled={pending}
+                      aria-label={place.name + ' nöbet yerini düzenle'}
+                      onClick={() => { setNotice(''); setError(''); setEditing(place) }}>Düzenle</button>
+                    <button className="secondary" type="button" disabled={pending}
+                      aria-label={place.name + ' nöbet yerini sil'}
+                      onClick={() => void deletePlace(place)}>Sil</button>
+                  </div></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <form key={editing?.id ?? 'new'} onSubmit={save}>
+        <div className="duty-place-fields">
+          <label>Nöbet yeri adı
+            <input name="name" maxLength={100} defaultValue={editing?.name} required placeholder="Örn. Bahçe" />
+          </label>
+          <label>Gerekli öğretmen sayısı
+            <input name="required_teachers" type="number" min={1} max={2147483647}
+              defaultValue={editing?.required_teachers ?? 1} required />
+          </label>
+        </div>
+        {teachers.length > 0 && (
+          <details className="duty-exclusions" open={Boolean(editing?.excluded_teacher_ids.length) || undefined}>
+            <summary>Bu yere atanamayacak öğretmenler</summary>
+            <div className="duty-exclusion-list">
+              {teachers.map((teacher) => (
+                <label className="checkbox-label" key={teacher.id}>
+                  <input type="checkbox" name="excluded_teacher_ids" value={teacher.id}
+                    defaultChecked={editing?.excluded_teacher_ids.includes(teacher.id)} />
+                  <span>{teacher.full_name} <small className="muted">({teacher.branch})</small></span>
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
+        {error && <p className="message error" role="alert">{error}</p>}
+        {notice && <p className="message success" role="status">{notice}</p>}
+        <div className="actions">
+          <button className="primary" disabled={pending}>{editing ? 'Nöbet yerini güncelle' : 'Nöbet yeri ekle'}</button>
+          {editing && <button className="secondary" type="button" disabled={pending}
+            onClick={() => { setNotice(''); setError(''); setEditing(null) }}>Vazgeç</button>}
+        </div>
+      </form>
+    </section>
+  )
+}
+
+function TermDutySettings({ termId, onSessionExpired }: SessionProps & { termId: number }) {
+  const [settings, setSettings] = useState<{ days: DutyDay[]; places: DutyPlace[]; teachers: Teacher[] } | null>(null)
+  const { error, report } = useDutyError(onSessionExpired)
+  const path = '/api/terms/' + termId
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    void Promise.all([
+      api<DutyDay[]>(path + '/duty-days', options),
+      api<DutyPlace[]>(path + '/duty-places', options),
+      api<Teacher[]>('/api/teachers', options),
+    ]).then(([days, places, teachers]) => setSettings({ days, places, teachers }))
+      .catch((failure: unknown) => { if (!controller.signal.aborted) report(failure) })
+    return () => controller.abort()
+  }, [path, report])
+
+  return (
+    <>
+      {error && <p className="message error" role="alert">{error}</p>}
+      {settings ? <>
+        <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired} />
+        <DutyPlaces path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
+          onSessionExpired={onSessionExpired} />
+      </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
+    </>
+  )
+}
+
+export default function DutySettings({ onSessionExpired }: SessionProps) {
+  const [terms, setTerms] = useState<Term[] | null>(null)
+  const [termId, setTermId] = useState<number | null>(null)
+  const { error, report } = useDutyError(onSessionExpired)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<Term[]>('/api/terms', { signal: controller.signal })
+      .then((items) => { setTerms(items); setTermId(items[0]?.id ?? null) })
+      .catch((failure: unknown) => { if (!controller.signal.aborted) report(failure) })
+    return () => controller.abort()
+  }, [report])
+
+  return (
+    <main className="workspace calendar">
+      <h1>Nöbet ayarları</h1>
+      {error ? <p className="message error" role="alert">{error}</p>
+        : terms === null ? <p role="status">Dönemler yükleniyor…</p>
+        : terms.length === 0 ? <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>
+        : <label>Dönem
+            <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
+              {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
+            </select>
+          </label>}
+      {termId !== null && <TermDutySettings key={termId} termId={termId} onSessionExpired={onSessionExpired} />}
+    </main>
+  )
+}

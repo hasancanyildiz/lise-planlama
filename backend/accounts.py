@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import AuthSession, Teacher, User
 from security import hash_password, verify_password
+from teacher_workload import check_teacher_limit
 
 
 COOKIE_NAME = "lise_session"
@@ -53,7 +54,20 @@ class TeacherView(BaseModel):
     branch: str
     phone: str | None
     username: str | None
+    max_weekly_lessons: int | None
+    duty_exempt: bool
 
+
+class TeacherUpdate(BaseModel):
+    full_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ]
+    branch: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+    ]
+    phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None
+    max_weekly_lessons: int | None = Field(ge=0, le=2_147_483_647)
+    duty_exempt: bool
 
 def require_app_header(
     x_lise_request: Annotated[str | None, Header()] = None,
@@ -165,6 +179,8 @@ def teacher_view(teacher: Teacher, username: str | None) -> TeacherView:
         branch=teacher.branch,
         phone=teacher.phone,
         username=username,
+        max_weekly_lessons=teacher.max_weekly_lessons,
+        duty_exempt=teacher.duty_exempt,
     )
 
 
@@ -233,3 +249,29 @@ def link_teacher_account(teacher_id: int, data: NewAccount, db: Database) -> Tea
     result = teacher_view(teacher, user.username)
     db.commit()
     return result
+
+
+@router.put(
+    "/teachers/{teacher_id}",
+    dependencies=admin_access + app_request,
+)
+def update_teacher(
+    teacher_id: int, data: TeacherUpdate, db: Database
+) -> TeacherView:
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+
+    if teacher is None:
+        raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
+
+    check_teacher_limit(db, teacher_id, data.max_weekly_lessons)
+    teacher.full_name = data.full_name
+    teacher.branch = data.branch
+    teacher.phone = data.phone or None
+    teacher.max_weekly_lessons = data.max_weekly_lessons
+    teacher.duty_exempt = data.duty_exempt
+
+    db.commit()
+    db.refresh(teacher)
+
+    user = db.get(User, teacher.user_id) if teacher.user_id is not None else None
+    return teacher_view(teacher, user.username if user is not None else None)

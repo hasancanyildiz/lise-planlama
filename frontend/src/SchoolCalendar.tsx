@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put } from './api'
+import { weekdays as days } from './calendarData'
+import type { LessonSlot as SavedSlot, LessonSlotInput as Slot, Term } from './calendarData'
 
-type Term = { id: number; name: string; start_date: string; end_date: string }
-type Slot = { weekday: number; period_number: number; start_time: string; end_time: string }
-type SavedSlot = Slot & { id: number }
 type DraftSlot = Slot & { key: string }
-
-const days = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar']
 
 function toDraft(slots: SavedSlot[]): DraftSlot[] {
   return slots.map((slot) => ({ ...slot, key: 'saved-' + slot.id }))

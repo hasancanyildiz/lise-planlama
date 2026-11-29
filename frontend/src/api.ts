@@ -10,6 +10,8 @@ export type Teacher = {
   branch: string
   phone: string | null
   username: string | null
+  max_weekly_lessons: number | null
+  duty_exempt: boolean
 }
 
 export class HttpError extends Error {
@@ -42,7 +44,11 @@ export function put<T>(path: string, body: object): Promise<T> {
   return write<T>('PUT', path, body)
 }
 
-function write<T>(method: 'POST' | 'PUT', path: string, body?: object): Promise<T> {
+export function remove(path: string): Promise<void> {
+  return write<void>('DELETE', path)
+}
+
+function write<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: object): Promise<T> {
   return api<T>(path, {
     method,
     headers: {

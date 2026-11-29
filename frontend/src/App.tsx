@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage, HttpError, post } from './api'
+import { api, errorMessage, HttpError, post, put } from './api'
 import type { Account, Teacher } from './api'
 import SchoolCalendar from './SchoolCalendar'
+import Sections from './Sections'
+import DutySettings from './DutySettings'
+import TeacherAvailability from './TeacherAvailability'
 import './App.css'
 
 function value(form: FormData, field: string) {
@@ -137,9 +140,66 @@ function TeacherForm({ teacher, onSaved, onCancel }: TeacherFormProps) {
   )
 }
 
+function TeacherEditForm({ teacher, onSaved, onCancel }: {
+  teacher: Teacher
+  onSaved: (teacher: Teacher) => void
+  onCancel: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const limit = value(fields, 'max_weekly_lessons')
+    setError('')
+    setPending(true)
+    try {
+      const saved = await put<Teacher>('/api/teachers/' + teacher.id, {
+        full_name: value(fields, 'full_name'),
+        branch: value(fields, 'branch'),
+        phone: value(fields, 'phone').trim() || null,
+        max_weekly_lessons: limit === '' ? null : Number(limit),
+        duty_exempt: fields.has('duty_exempt'),
+      })
+      onSaved(saved)
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="teacher-edit-heading">
+      <h2 id="teacher-edit-heading">Öğretmeni düzenle</h2>
+      <form onSubmit={submit}>
+        <label>Ad soyad<input name="full_name" defaultValue={teacher.full_name} maxLength={120} required /></label>
+        <label>Branş<input name="branch" defaultValue={teacher.branch} maxLength={80} required /></label>
+        <label>Telefon<input name="phone" type="tel" defaultValue={teacher.phone ?? ''} maxLength={20} /></label>
+        <label>
+          Haftalık ders sınırı
+          <input name="max_weekly_lessons" type="number" min={0} max={2_147_483_647} step={1}
+            defaultValue={teacher.max_weekly_lessons ?? ''} aria-describedby="weekly-limit-help" />
+          <small id="weekly-limit-help" className="muted">Boş bırakırsan sınır belirlenmemiş olur. 0, ders atanamayacağı anlamına gelir.</small>
+        </label>
+        <label className="checkbox-label">
+          <input name="duty_exempt" type="checkbox" defaultChecked={teacher.duty_exempt} />
+          Nöbetten muaf
+        </label>
+        {error && <p className="message error" role="alert">{error}</p>}
+        <div className="actions">
+          <button className="primary" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button>
+          <button className="secondary" type="button" onClick={onCancel} disabled={pending}>Vazgeç</button>
+        </div>
+      </form>
+    </section>
+  )
+}
+
 function AdminPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
-  const [selectedTeacher, setSelectedTeacher] = useState<Teacher | null>(null)
+  const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability'; teacher: Teacher } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -158,11 +218,16 @@ function AdminPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
     return () => controller.abort()
   }, [onSessionExpired])
 
-  function saved(teacher: Teacher) {
+  function saved(teacher: Teacher, message: string) {
     setTeachers((previous) => [...(previous ?? []).filter((item) => item.id !== teacher.id), teacher]
       .sort((first, second) => first.full_name.localeCompare(second.full_name, 'tr')))
-    setSelectedTeacher(null)
-    setNotice(teacher.full_name + ' için hesap oluşturuldu.')
+    setSelection(null)
+    setNotice(teacher.full_name + message)
+  }
+
+  if (selection?.mode === 'availability') {
+    return <TeacherAvailability key={selection.teacher.id} teacher={selection.teacher}
+      onBack={() => setSelection(null)} onSessionExpired={onSessionExpired} />
   }
 
   return (
@@ -178,7 +243,12 @@ function AdminPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
             : (
               <div className="table-scroll">
                 <table>
-                  <thead><tr><th scope="col">Ad soyad</th><th scope="col">Branş</th><th scope="col">Kullanıcı adı</th></tr></thead>
+                    <thead>
+                      <tr>
+                        <th scope="col">Ad soyad</th><th scope="col">Branş</th><th scope="col">Kullanıcı adı</th>
+                        <th scope="col">Ders sınırı</th><th scope="col">Nöbet</th><th scope="col">İşlem</th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {teachers.map((teacher) => (
                       <tr key={teacher.id}>
@@ -188,11 +258,21 @@ function AdminPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
                           {teacher.username ?? (
                             <button className="secondary" type="button" onClick={() => {
                               setNotice('')
-                              setSelectedTeacher(teacher)
+                              setSelection({ mode: 'link', teacher })
                             }}>
                               Hesap bağla
                             </button>
                           )}
+                        </td>
+                        <td>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
+                        <td>{teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
+                        <td>
+                          <div className="actions">
+                            <button className="secondary" type="button" aria-label={teacher.full_name + ' bilgilerini düzenle'}
+                              onClick={() => { setNotice(''); setSelection({ mode: 'edit', teacher }) }}>Düzenle</button>
+                            <button className="secondary" type="button" aria-label={teacher.full_name + ' uygunluğunu düzenle'}
+                              onClick={() => { setNotice(''); setSelection({ mode: 'availability', teacher }) }}>Uygunluk</button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -201,8 +281,13 @@ function AdminPanel({ onSessionExpired }: { onSessionExpired: () => void }) {
               </div>
             )}
         </section>
-        <TeacherForm key={selectedTeacher?.id ?? 'new'} teacher={selectedTeacher}
-          onSaved={saved} onCancel={() => setSelectedTeacher(null)} />
+        {selection?.mode === 'edit' ? (
+          <TeacherEditForm key={selection.teacher.id} teacher={selection.teacher}
+            onSaved={(teacher) => saved(teacher, ' bilgileri güncellendi.')} onCancel={() => setSelection(null)} />
+        ) : (
+          <TeacherForm key={selection?.teacher.id ?? 'new'} teacher={selection?.teacher ?? null}
+            onSaved={(teacher) => saved(teacher, ' için hesap oluşturuldu.')} onCancel={() => setSelection(null)} />
+        )}
       </div>
     </main>
   )
@@ -238,7 +323,7 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<'teachers' | 'calendar'>('teachers')
+  const [adminPage, setAdminPage] = useState<'teachers' | 'calendar' | 'sections' | 'duty'>('teachers')
   const handleExpired = useCallback(() => setAccount(null), [])
 
   useEffect(() => {
@@ -291,6 +376,10 @@ function App() {
                   aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
                 <button type="button" className={adminPage === 'calendar' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'calendar'} onClick={() => setAdminPage('calendar')}>Okul takvimi</button>
+                <button type="button" className={adminPage === 'sections' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'sections'} onClick={() => setAdminPage('sections')}>Şubeler ve dersler</button>
+                <button type="button" className={adminPage === 'duty' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'duty'} onClick={() => setAdminPage('duty')}>Nöbet ayarları</button>
               </nav>
             )}
             <div className="topbar-account">
@@ -304,7 +393,11 @@ function App() {
           {account.role === 'admin'
             ? adminPage === 'calendar'
               ? <SchoolCalendar onSessionExpired={handleExpired} />
-              : <AdminPanel onSessionExpired={handleExpired} />
+              : adminPage === 'sections'
+                ? <Sections onSessionExpired={handleExpired} />
+                : adminPage === 'duty'
+                  ? <DutySettings onSessionExpired={handleExpired} />
+                  : <AdminPanel onSessionExpired={handleExpired} />
             : <main className="workspace"><h1>Programım</h1>
                 <section className="card"><p className="muted">Henüz ders veya nöbet programı yayımlanmadı.</p></section>
               </main>}

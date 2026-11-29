@@ -62,6 +62,8 @@ form, label {
 form { gap: 1rem; }
 label { gap: 0.35rem; font-weight: 600; }
 label small, label .muted { font-weight: 400; }
+.checkbox-label { display: flex; align-items: center; gap: 0.55rem; }
+.checkbox-label input { min-height: auto; width: 1.15rem; height: 1.15rem; accent-color: #245646; }
 
 input {
   min-height: 2.75rem;
@@ -128,9 +130,24 @@ td .secondary { white-space: nowrap; }
 .calendar-day { min-width: 0; margin: 0; padding: 0.85rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 .calendar-day legend { padding-inline: 0.3rem; font-weight: 650; }
 .calendar-slot { margin-bottom: 0.85rem; }
+.availability-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; align-items: start; }
+.availability-day { display: grid; gap: 0.85rem; }
+.availability-day small { white-space: nowrap; }
+.availability-day select { width: 100%; }
+.section-lessons { display: grid; gap: 1rem; }
+.section-lessons h2, .section-lessons .message { margin-bottom: 0; }
+.lesson-form { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
+.section-copy { display: grid; grid-template-columns: minmax(0, 22rem) auto; gap: 0.75rem; align-items: end; justify-content: start; }
+.lesson-help { grid-column: 1 / -1; }
+.duty-day-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+.duty-place-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0.75rem; }
+.duty-exclusions summary { cursor: pointer; font-weight: 600; }
+.duty-exclusion-list { display: grid; gap: 0.55rem; max-height: 15rem; overflow: auto; margin-top: 0.75rem; }
 
 @media (max-width: 48rem) {
-  .calendar-form, .calendar-slot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calendar-form, .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-copy { grid-template-columns: 1fr; justify-content: stretch; }
+  .duty-place-fields { grid-template-columns: 1fr; }
 }
 
 .footer {

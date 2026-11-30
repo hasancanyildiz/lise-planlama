@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, false
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -255,3 +255,42 @@ class TimetablePublication(Base):
     term_name: Mapped[str] = mapped_column(String(100))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     schedule: Mapped[dict] = mapped_column(JSONB)
+
+
+class LessonCoverage(Base):
+    __tablename__ = "lesson_coverages"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["term_id", "timetable_version"],
+            ["timetable_publications.term_id", "timetable_publications.version"],
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "term_id", "lesson_date", "section_id", "period_number",
+            name="uq_lesson_coverages_section_period",
+        ),
+        CheckConstraint("end_time > start_time", name="ck_lesson_coverages_time_order"),
+        CheckConstraint("period_number >= 1", name="ck_lesson_coverages_period_number"),
+        CheckConstraint("status IN ('pending', 'assigned', 'cancelled')", name="ck_lesson_coverages_status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    term_id: Mapped[int] = mapped_column()
+    timetable_version: Mapped[int] = mapped_column()
+    lesson_date: Mapped[date] = mapped_column()
+    section_id: Mapped[int] = mapped_column()
+    section_name: Mapped[str] = mapped_column(String(40))
+    lesson_id: Mapped[int] = mapped_column()
+    lesson_name: Mapped[str] = mapped_column(String(100))
+    original_teacher_id: Mapped[int] = mapped_column()
+    original_teacher_name: Mapped[str] = mapped_column(String(120))
+    period_number: Mapped[int] = mapped_column()
+    start_time: Mapped[time] = mapped_column()
+    end_time: Mapped[time] = mapped_column()
+    status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    assigned_teacher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teachers.id", name="fk_lesson_coverages_assigned_teacher"),
+        index=True,
+    )
+    revision: Mapped[int] = mapped_column(default=1, server_default="1")

@@ -7,6 +7,7 @@ import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
 import TeacherProgram from './TeacherProgram'
+import VacantLessons from './VacantLessons'
 import TimetablePreparation from './TimetablePreparation'
 import type { TimetableSourcePage } from './TimetablePreparation'
 import './App.css'
@@ -326,7 +327,7 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable'>('teachers')
+  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons'>('teachers')
   const handleExpired = useCallback(() => setAccount(null), [])
 
   useEffect(() => {
@@ -385,6 +386,8 @@ function App() {
                   aria-pressed={adminPage === 'duty'} onClick={() => setAdminPage('duty')}>Nöbet ayarları</button>
                 <button type="button" className={adminPage === 'timetable' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'timetable'} onClick={() => setAdminPage('timetable')}>Ders programı</button>
+                <button type="button" className={adminPage === 'vacant-lessons' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'vacant-lessons'} onClick={() => setAdminPage('vacant-lessons')}>Boş dersler</button>
               </nav>
             )}
             <div className="topbar-account">
@@ -404,7 +407,9 @@ function App() {
                   ? <DutySettings onSessionExpired={handleExpired} />
                   : adminPage === 'timetable'
                     ? <TimetablePreparation onSessionExpired={handleExpired} onOpenSource={setAdminPage} />
-                    : <AdminPanel onSessionExpired={handleExpired} />
+                    : adminPage === 'vacant-lessons'
+                      ? <VacantLessons onSessionExpired={handleExpired} />
+                      : <AdminPanel onSessionExpired={handleExpired} />
             : <TeacherProgram onSessionExpired={handleExpired} />}
         </>
       )}

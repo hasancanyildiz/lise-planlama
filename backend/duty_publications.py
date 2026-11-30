@@ -50,6 +50,13 @@ def publication_info(row: DutyPublication) -> PublicationInfo:
     )
 
 
+def latest_duty_publication(db: Database, term_id: int) -> DutyPublication | None:
+    return db.scalar(
+        select(DutyPublication).where(DutyPublication.term_id == term_id)
+        .order_by(DutyPublication.version.desc()).limit(1)
+    )
+
+
 def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyInputs) -> None:
     try:
         calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
@@ -119,10 +126,7 @@ def publish_duty_schedule(term_id: int, data: PublishInput, db: Database) -> Pub
         raise HTTPException(404, "Önce bir nöbet taslağı oluşturun.")
     if draft.revision != data.revision:
         raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyip son taslağı kontrol edin.")
-    latest = db.scalar(
-        select(DutyPublication).where(DutyPublication.term_id == term_id)
-        .order_by(DutyPublication.version.desc()).limit(1)
-    )
+    latest = latest_duty_publication(db, term_id)
     if latest and latest.draft_revision == data.revision:
         return publication_info(latest)
     schedule = DutySchedule.model_validate(draft.schedule)

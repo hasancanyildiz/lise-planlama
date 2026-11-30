@@ -6,6 +6,7 @@ import SchoolCalendar from './SchoolCalendar'
 import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
+import TeacherDutySchedule from './TeacherDutySchedule'
 import './App.css'
 
 function value(form: FormData, field: string) {
@@ -398,9 +399,7 @@ function App() {
                 : adminPage === 'duty'
                   ? <DutySettings onSessionExpired={handleExpired} />
                   : <AdminPanel onSessionExpired={handleExpired} />
-            : <main className="workspace"><h1>Programım</h1>
-                <section className="card"><p className="muted">Henüz ders veya nöbet programı yayımlanmadı.</p></section>
-              </main>}
+            : <TeacherDutySchedule onSessionExpired={handleExpired} />}
         </>
       )}
       <ServiceStatus />

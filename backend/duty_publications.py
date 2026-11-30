@@ -1,0 +1,198 @@
+from datetime import UTC, date, datetime, time
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import and_, func, select
+
+from accounts import CurrentUser, Database, require_admin, require_app_header
+from duty_drafts import DutyInputs, destination_issue, load_inputs
+from duty_solver import DutyConflict, DutySchedule, duty_calendar
+from models import DutyDraft, DutyPublication, SchoolTerm, Teacher
+from school_calendar import get_term
+
+
+router = APIRouter(prefix="/api")
+admin = [Depends(require_admin)]
+publish_access = admin + [Depends(require_app_header)]
+
+
+class PublishInput(BaseModel):
+    revision: int = Field(ge=1)
+
+
+class PublicationInfo(BaseModel):
+    version: int
+    draft_revision: int
+    published_at: datetime
+
+
+class PublicationView(PublicationInfo, DutySchedule):
+    term_name: str
+
+
+class PersonalDuty(BaseModel):
+    date: date
+    place_name: str
+    start_time: time
+    end_time: time
+
+
+class PersonalSchedule(BaseModel):
+    term_id: int
+    term_name: str
+    version: int
+    assignments: list[PersonalDuty]
+
+
+def publication_info(row: DutyPublication) -> PublicationInfo:
+    return PublicationInfo(
+        version=row.version, draft_revision=row.draft_revision, published_at=row.published_at
+    )
+
+
+def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyInputs) -> None:
+    try:
+        calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
+    except DutyConflict as error:
+        raise HTTPException(422, str(error)) from error
+    active_dates = {current for days in calendar.values() for current, _ in days}
+    cancelled = {item.date for item in schedule.overrides if item.cancelled}
+    scheduled_weeks = {week.starts_on: week for week in schedule.weeks}
+    places = {place.id: place for place in inputs.places}
+    eligible = {teacher.id for teacher in inputs.eligible_teachers()}
+    stale = "Nöbet takvimi veya yer bilgileri değişmiş. Taslağı yeniden üretip kontrol edin."
+    if (
+        not calendar or not places or not eligible
+        or len(scheduled_weeks) != len(schedule.weeks) or calendar.keys() != scheduled_weeks.keys()
+        or any(item.date not in active_dates for item in schedule.overrides)
+    ):
+        raise HTTPException(422, stale)
+
+    for monday, rules in calendar.items():
+        week = scheduled_weeks[monday]
+        expected_dates = dict(rules)
+        days = {day.date: day for day in week.days}
+        if len(week.days) != len(days) or days.keys() != expected_dates.keys():
+            raise HTTPException(422, stale)
+        assigned = set()
+        for current, rule in rules:
+            day = days[current]
+            if (
+                day.weekday != rule.weekday or day.cancelled != (current in cancelled)
+                or (day.start_time, day.end_time, day.deputy_principal)
+                != (rule.start_time, rule.end_time, rule.deputy_principal)
+            ):
+                raise HTTPException(422, f"{current:%d.%m.%Y}: {stale}")
+            posts = {post.place_id: post for post in day.posts}
+            expected_places = set() if day.cancelled else places.keys()
+            if len(day.posts) != len(posts) or posts.keys() != expected_places:
+                raise HTTPException(422, f"{current:%d.%m.%Y}: {stale}")
+            for place_id, post in posts.items():
+                place = places[place_id]
+                if len(post.teachers) != place.required_teachers or post.place_name != place.name:
+                    raise HTTPException(422, f"{current:%d.%m.%Y} · {post.place_name}: {stale}")
+                for assignment in post.teachers:
+                    if assignment.id in assigned:
+                        raise HTTPException(
+                            422, f"{assignment.full_name} aynı haftada birden fazla nöbete atanmış."
+                        )
+                    assigned.add(assignment.id)
+                    issue = destination_issue(
+                        inputs.teachers.get(assignment.id), assignment.full_name,
+                        term, day, post, rule, place, inputs,
+                    )
+                    if issue:
+                        raise HTTPException(422, issue)
+        active_count = sum(current not in cancelled for current in days)
+        partial = active_count < len(inputs.days)
+        if week.partial != partial or (not partial and assigned != eligible):
+            raise HTTPException(
+                422, f"{monday:%d.%m.%Y} haftasının öğretmen listesi güncel değil. Taslağı yeniden üretin."
+            )
+
+
+@router.post("/terms/{term_id}/duty-publications", dependencies=publish_access)
+def publish_duty_schedule(term_id: int, data: PublishInput, db: Database) -> PublicationInfo:
+    term = get_term(db, term_id, lock=True)
+    draft = db.get(DutyDraft, term_id)
+    if draft is None:
+        raise HTTPException(404, "Önce bir nöbet taslağı oluşturun.")
+    if draft.revision != data.revision:
+        raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyip son taslağı kontrol edin.")
+    latest = db.scalar(
+        select(DutyPublication).where(DutyPublication.term_id == term_id)
+        .order_by(DutyPublication.version.desc()).limit(1)
+    )
+    if latest and latest.draft_revision == data.revision:
+        return publication_info(latest)
+    schedule = DutySchedule.model_validate(draft.schedule)
+    validate_publication(term, schedule, load_inputs(db, term_id))
+    publication = DutyPublication(
+        term_id=term_id,
+        version=latest.version + 1 if latest else 1,
+        draft_revision=draft.revision,
+        term_name=term.name,
+        published_at=datetime.now(UTC),
+        schedule=schedule.model_dump(mode="json"),
+    )
+    db.add(publication)
+    result = publication_info(publication)
+    db.commit()
+    return result
+
+
+@router.get("/terms/{term_id}/duty-publications", dependencies=admin)
+def duty_publication_history(term_id: int, db: Database, response: Response) -> list[PublicationInfo]:
+    response.headers["Cache-Control"] = "no-store"
+    get_term(db, term_id)
+    query = (select(DutyPublication).where(DutyPublication.term_id == term_id)
+             .order_by(DutyPublication.version.desc()))
+    return [publication_info(row) for row in db.scalars(query)]
+
+
+@router.get("/terms/{term_id}/duty-publications/{version}", dependencies=admin)
+def duty_publication_version(
+    term_id: int, version: int, db: Database, response: Response
+) -> PublicationView:
+    response.headers["Cache-Control"] = "no-store"
+    published = db.get(DutyPublication, (term_id, version))
+    if published is None:
+        raise HTTPException(404, "Yayımlanmış sürüm bulunamadı.")
+    return PublicationView(
+        **publication_info(published).model_dump(), term_name=published.term_name, **published.schedule
+    )
+
+
+@router.get("/me/duty-schedules")
+def personal_duty_schedules(user: CurrentUser, db: Database, response: Response) -> list[PersonalSchedule]:
+    response.headers["Cache-Control"] = "no-store"
+    if user.role != "teacher":
+        raise HTTPException(403, "Bu görünüm öğretmen hesaplarına açıktır.")
+    teacher_id = db.scalar(select(Teacher.id).where(Teacher.user_id == user.id))
+    if teacher_id is None:
+        return []
+    latest = (
+        select(DutyPublication.term_id, func.max(DutyPublication.version).label("version"))
+        .group_by(DutyPublication.term_id).subquery()
+    )
+    query = (
+        select(DutyPublication).join(latest, and_(
+            DutyPublication.term_id == latest.c.term_id, DutyPublication.version == latest.c.version
+        )).order_by(DutyPublication.published_at.desc())
+    )
+    result = []
+    for published in db.scalars(query):
+        schedule = DutySchedule.model_validate(published.schedule)
+        assignments = [
+            PersonalDuty(
+                date=day.date, place_name=post.place_name, start_time=day.start_time, end_time=day.end_time
+            )
+            for week in schedule.weeks for day in week.days for post in day.posts
+            if any(teacher.id == teacher_id for teacher in post.teachers)
+        ]
+        if assignments:
+            result.append(PersonalSchedule(
+                term_id=published.term_id, term_name=published.term_name,
+                version=published.version, assignments=assignments,
+            ))
+    return result

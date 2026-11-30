@@ -6,6 +6,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from accounts import router as accounts_router
 from database import engine
+from duty_drafts import router as duty_drafts_router
+from duty_publications import router as duty_publications_router
 from duty_settings import router as duty_settings_router
 from school_calendar import router as school_calendar_router
 from sections import router as sections_router
@@ -14,6 +16,8 @@ from teacher_availability import router as teacher_availability_router
 app = FastAPI()
 app.include_router(accounts_router)
 app.include_router(duty_settings_router)
+app.include_router(duty_drafts_router)
+app.include_router(duty_publications_router)
 app.include_router(school_calendar_router)
 app.include_router(sections_router)
 app.include_router(teacher_availability_router)

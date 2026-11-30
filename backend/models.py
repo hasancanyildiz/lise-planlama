@@ -1,6 +1,7 @@
 from datetime import date, datetime, time
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, false
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -199,3 +200,30 @@ class DutyPlaceExclusion(Base):
     teacher_id: Mapped[int] = mapped_column(
         ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class DutyDraft(Base):
+    __tablename__ = "duty_drafts"
+
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    schedule: Mapped[dict] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(default=1, server_default="1")
+
+
+class DutyPublication(Base):
+    __tablename__ = "duty_publications"
+    __table_args__ = (
+        UniqueConstraint("term_id", "draft_revision", name="uq_duty_publications_draft_revision"),
+    )
+
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    draft_revision: Mapped[int] = mapped_column()
+    term_name: Mapped[str] = mapped_column(String(100))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    schedule: Mapped[dict] = mapped_column(JSONB)

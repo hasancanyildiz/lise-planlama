@@ -4,6 +4,7 @@ import { api, errorMessage, HttpError, post, put, remove } from './api'
 import type { Teacher } from './api'
 import { weekdays } from './calendarData'
 import type { Term } from './calendarData'
+import DutyDraft from './DutyDraft'
 
 type DutyDay = {
   weekday: number
@@ -257,6 +258,7 @@ function TermDutySettings({ termId, onSessionExpired }: SessionProps & { termId:
         <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired} />
         <DutyPlaces path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
           onSessionExpired={onSessionExpired} />
+        <DutyDraft termPath={path} onSessionExpired={onSessionExpired} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )

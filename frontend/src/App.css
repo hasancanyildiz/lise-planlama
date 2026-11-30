@@ -143,11 +143,24 @@ td .secondary { white-space: nowrap; }
 .duty-place-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0.75rem; }
 .duty-exclusions summary { cursor: pointer; font-weight: 600; }
 .duty-exclusion-list { display: grid; gap: 0.55rem; max-height: 15rem; overflow: auto; margin-top: 0.75rem; }
+.duty-draft-error { white-space: pre-line; }
+.duty-draft-week { max-width: 25rem; }
+.duty-draft-totals summary { cursor: pointer; font-weight: 600; }
+.duty-swap-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.duty-swap-fields select { min-width: 0; max-width: 100%; }
+.duty-assignments { display: grid; gap: 0.6rem; list-style: none; padding: 0; margin: 0; }
+.duty-assignments li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.65rem; }
+.duty-lock-label { margin-inline-start: 0.4rem; font-weight: 650; color: var(--muted); }
+.duty-special-fields { display: grid; grid-template-columns: 1fr 1fr 2fr; gap: 0.75rem; }
+.duty-publication { display: grid; min-width: 0; gap: 0.75rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.duty-panel > summary { cursor: pointer; font-weight: 650; }
+.duty-panel > :not(summary) { margin-top: 0.85rem; }
 
 @media (max-width: 48rem) {
   .calendar-form, .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-copy { grid-template-columns: 1fr; justify-content: stretch; }
-  .duty-place-fields { grid-template-columns: 1fr; }
+  .duty-place-fields, .duty-swap-fields { grid-template-columns: minmax(0, 1fr); }
+  .duty-special-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
 .footer {

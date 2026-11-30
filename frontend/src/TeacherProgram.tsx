@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react'
+import { api, errorMessage, HttpError } from './api'
+import type { LessonSlot } from './calendarData'
+import TeacherDutySchedule from './TeacherDutySchedule'
+import type { PersonalDutySchedule } from './TeacherDutySchedule'
+import { TimetableGrid } from './TimetableWeek'
+
+type PersonalTimetable = {
+  term_id: number
+  term_name: string
+  version: number
+  slots: LessonSlot[]
+  placements: { slot_id: number; lesson_name: string; section_name: string }[]
+}
+
+type ProgramResults = {
+  lessons: PromiseSettledResult<PersonalTimetable[]>
+  duties: PromiseSettledResult<PersonalDutySchedule[]>
+}
+
+export default function TeacherProgram({ onSessionExpired }: { onSessionExpired: () => void }) {
+  const [program, setProgram] = useState<ProgramResults | null>(null)
+  const [selectedTerm, setSelectedTerm] = useState<number | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    void Promise.allSettled([
+      api<PersonalTimetable[]>('/api/me/timetables', options),
+      api<PersonalDutySchedule[]>('/api/me/duty-schedules', options),
+    ]).then(([lessons, duties]) => {
+      if (controller.signal.aborted) return
+      if ([lessons, duties].some((item) =>
+        item.status === 'rejected' && item.reason instanceof HttpError && item.reason.status === 401
+      )) {
+        onSessionExpired()
+        return
+      }
+      setProgram({ lessons, duties })
+    })
+    return () => controller.abort()
+  }, [onSessionExpired])
+
+  const lessons = program?.lessons.status === 'fulfilled' ? program.lessons.value : []
+  const duties = program?.duties.status === 'fulfilled' ? program.duties.value : []
+  const terms = new Map(lessons.map((item) => [item.term_id, item.term_name]))
+  for (const duty of duties) {
+    if (!terms.has(duty.term_id)) terms.set(duty.term_id, duty.term_name)
+  }
+  const term = selectedTerm ?? terms.keys().next().value
+  const lesson = lessons.find((item) => item.term_id === term)
+  const duty = duties.find((item) => item.term_id === term)
+  const lessonError = program?.lessons.status === 'rejected' ? errorMessage(program.lessons.reason) : ''
+  const dutyError = program?.duties.status === 'rejected' ? errorMessage(program.duties.reason) : ''
+
+  return (
+    <main className="workspace calendar">
+      <h1>Programım</h1>
+      {program === null ? <p role="status">Program yükleniyor…</p> : (
+        <>
+          {terms.size > 0 && (
+            <label>Dönem
+              <select value={term} onChange={(event) => setSelectedTerm(Number(event.target.value))}>
+                {[...terms].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+          )}
+          <section className="card section-lessons">
+            <h2>Derslerim</h2>
+            {lessonError ? <p className="message error" role="alert">{lessonError}</p>
+              : !lesson ? <p className="muted">Henüz yayımlanmış ders programınız yok.</p>
+              : <>
+                  <p className="muted">Yayımlanmış sürüm {lesson.version}</p>
+                  <TimetableGrid slots={lesson.slots} label="Haftalık ders programım"
+                    lessons={lesson.placements.map((item) => ({ ...item, detail: item.section_name }))} />
+                </>}
+          </section>
+          <TeacherDutySchedule schedule={duty} error={dutyError} />
+        </>
+      )}
+    </main>
+  )
+}

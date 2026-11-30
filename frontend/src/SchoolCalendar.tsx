@@ -198,7 +198,7 @@ export default function SchoolCalendar({ onSessionExpired }: { onSessionExpired:
           </label>
           <TermForm key={termId ?? 'new'} term={term} onSaved={saved} onError={handleError}
             clearError={() => setError('')} />
-          {term && <WeeklySchedule key={term.id} termId={term.id} onError={handleError}
+          {term && <WeeklySchedule key={'weekly-' + term.id} termId={term.id} onError={handleError}
             clearError={() => setError('')} />}
         </>
       )}

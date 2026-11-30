@@ -227,3 +227,31 @@ class DutyPublication(Base):
     term_name: Mapped[str] = mapped_column(String(100))
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     schedule: Mapped[dict] = mapped_column(JSONB)
+
+
+class TimetableDraft(Base):
+    __tablename__ = "timetable_drafts"
+
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    schedule: Mapped[dict] = mapped_column(JSONB)
+    revision: Mapped[int] = mapped_column(default=1, server_default="1")
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TimetablePublication(Base):
+    __tablename__ = "timetable_publications"
+    __table_args__ = (
+        UniqueConstraint("term_id", "draft_revision", name="uq_timetable_publications_draft_revision"),
+    )
+
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    draft_revision: Mapped[int] = mapped_column()
+    term_name: Mapped[str] = mapped_column(String(100))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    schedule: Mapped[dict] = mapped_column(JSONB)

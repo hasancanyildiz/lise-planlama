@@ -1,0 +1,127 @@
+from collections import defaultdict
+from dataclasses import dataclass
+from itertools import groupby
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Response
+from ortools.sat.python import cp_model
+from pydantic import BaseModel
+
+from accounts import Database, require_admin
+from school_calendar import get_term
+from timetable_preflight import (
+    TimetableInputs, check_timetable_inputs, consecutive_slot_runs, load_timetable_inputs,
+)
+
+
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+
+
+@dataclass
+class TimetableModel:
+    model: cp_model.CpModel
+    assignments: dict[tuple[int, int], cp_model.IntVar]
+    required_lessons: dict[int, int]
+    teacher_periods: dict[tuple[int, int], list[cp_model.IntVar]]
+    section_periods: dict[tuple[int, int], list[cp_model.IntVar]]
+
+
+class FeasibilityReport(BaseModel):
+    status: Literal["needs_data", "feasible", "infeasible", "timed_out"]
+    messages: list[str]
+
+
+def build_timetable_model(inputs: TimetableInputs) -> TimetableModel:
+    """Build the hard constraints after the input checks succeed."""
+    model = cp_model.CpModel()
+    assignments = {}
+    required_lessons = {}
+    teacher_periods = defaultdict(list)
+    section_periods = defaultdict(list)
+    availability = {
+        teacher_id: inputs.available_slots(teacher_id) for teacher_id in inputs.teachers
+    }
+
+    for lesson in inputs.lessons:
+        slots = availability[lesson.teacher_id]
+        variables = {}
+        for slot in slots:
+            variable = model.new_bool_var(f"lesson_{lesson.id}_slot_{slot.id}")
+            variables[slot.id] = variable
+            assignments[lesson.id, slot.id] = variable
+            teacher_periods[lesson.teacher_id, slot.id].append(variable)
+            section_periods[lesson.section_id, slot.id].append(variable)
+
+        # Assumptions enforce all weekly hours and identify conflicting lesson demands.
+        required = model.new_bool_var(f"required_lesson_{lesson.id}")
+        model.add(sum(variables.values()) == lesson.weekly_hours).only_enforce_if(required)
+        model.add_assumption(required)
+        required_lessons[required.index] = lesson.id
+
+        for _, day_slots in groupby(slots, key=lambda slot: slot.weekday):
+            daily = list(day_slots)
+            if len(daily) > lesson.daily_limit:
+                model.add(sum(variables[slot.id] for slot in daily) <= lesson.daily_limit)
+            for run in consecutive_slot_runs(daily):
+                size = lesson.max_block_size + 1
+                for start in range(len(run) - size + 1):
+                    model.add(sum(
+                        variables[slot.id] for slot in run[start:start + size]
+                    ) <= lesson.max_block_size)
+
+    for periods in (teacher_periods, section_periods):
+        for variables in periods.values():
+            if len(variables) > 1:
+                model.add_at_most_one(variables)
+    return TimetableModel(model, assignments, required_lessons, dict(teacher_periods), dict(section_periods))
+
+
+def solve_hard_timetable(timetable: TimetableModel) -> tuple[cp_model.CpSolver, cp_model.CpSolverStatus]:
+    solver = cp_model.CpSolver()
+    solver.parameters.max_time_in_seconds = 5
+    solver.parameters.num_search_workers = 1
+    return solver, solver.solve(timetable.model)
+
+
+def check_timetable_feasibility(inputs: TimetableInputs) -> FeasibilityReport:
+    preflight = check_timetable_inputs(inputs)
+    if not preflight.ready:
+        return FeasibilityReport(status="needs_data", messages=[issue.message for issue in preflight.issues])
+
+    timetable = build_timetable_model(inputs)
+    solver, status = solve_hard_timetable(timetable)
+    if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
+        return FeasibilityReport(status="feasible", messages=[])
+    if status == cp_model.UNKNOWN:
+        return FeasibilityReport(status="timed_out", messages=[
+            "Kontrol süre sınırına ulaştı. Sonuç için tekrar deneyebilirsiniz.",
+        ])
+    if status != cp_model.INFEASIBLE:
+        raise RuntimeError(f"Ders programı modeli geçersiz: {solver.status_name(status)}")
+    return FeasibilityReport(status="infeasible", messages=conflicting_lesson_messages(inputs, timetable, solver))
+
+
+def conflicting_lesson_messages(
+    inputs: TimetableInputs, timetable: TimetableModel, solver: cp_model.CpSolver
+) -> list[str]:
+    relevant_lessons = {
+        timetable.required_lessons[index] for index in solver.sufficient_assumptions_for_infeasibility()
+    }
+    sections = {section.id: section.name for section in inputs.sections}
+    details = [
+        f"{sections[lesson.section_id]} · {lesson.name} · "
+        f"{inputs.teachers[lesson.teacher_id].full_name} · {lesson.weekly_hours} saat"
+        for lesson in inputs.lessons if lesson.id in relevant_lessons
+    ]
+    return [
+        "Bu ders ihtiyaçları aynı anda karşılanamıyor. Öğretmen uygunluğunu, ders saatlerini ve günlük sınırları birlikte kontrol edin.",
+        *details[:8],
+        *([f"{len(details) - 8} ders daha çakışma grubunda."] if len(details) > 8 else []),
+    ]
+
+
+@router.get("/{term_id}/timetable/feasibility")
+def timetable_feasibility(term_id: int, db: Database, response: Response) -> FeasibilityReport:
+    response.headers["Cache-Control"] = "no-store"
+    get_term(db, term_id)
+    return check_timetable_feasibility(load_timetable_inputs(db, term_id))

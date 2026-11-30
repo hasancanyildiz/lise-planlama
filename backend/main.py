@@ -12,6 +12,10 @@ from duty_settings import router as duty_settings_router
 from school_calendar import router as school_calendar_router
 from sections import router as sections_router
 from teacher_availability import router as teacher_availability_router
+from timetable_constraints import router as timetable_constraints_router
+from timetable_drafts import router as timetable_drafts_router
+from timetable_preflight import router as timetable_preflight_router
+from timetable_publications import router as timetable_publications_router
 
 app = FastAPI()
 app.include_router(accounts_router)
@@ -21,6 +25,10 @@ app.include_router(duty_publications_router)
 app.include_router(school_calendar_router)
 app.include_router(sections_router)
 app.include_router(teacher_availability_router)
+app.include_router(timetable_preflight_router)
+app.include_router(timetable_constraints_router)
+app.include_router(timetable_drafts_router)
+app.include_router(timetable_publications_router)
 
 
 @app.exception_handler(RequestValidationError)

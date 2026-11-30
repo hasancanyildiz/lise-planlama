@@ -6,7 +6,9 @@ import SchoolCalendar from './SchoolCalendar'
 import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
-import TeacherDutySchedule from './TeacherDutySchedule'
+import TeacherProgram from './TeacherProgram'
+import TimetablePreparation from './TimetablePreparation'
+import type { TimetableSourcePage } from './TimetablePreparation'
 import './App.css'
 
 function value(form: FormData, field: string) {
@@ -324,7 +326,7 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<'teachers' | 'calendar' | 'sections' | 'duty'>('teachers')
+  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable'>('teachers')
   const handleExpired = useCallback(() => setAccount(null), [])
 
   useEffect(() => {
@@ -381,6 +383,8 @@ function App() {
                   aria-pressed={adminPage === 'sections'} onClick={() => setAdminPage('sections')}>Şubeler ve dersler</button>
                 <button type="button" className={adminPage === 'duty' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'duty'} onClick={() => setAdminPage('duty')}>Nöbet ayarları</button>
+                <button type="button" className={adminPage === 'timetable' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'timetable'} onClick={() => setAdminPage('timetable')}>Ders programı</button>
               </nav>
             )}
             <div className="topbar-account">
@@ -398,8 +402,10 @@ function App() {
                 ? <Sections onSessionExpired={handleExpired} />
                 : adminPage === 'duty'
                   ? <DutySettings onSessionExpired={handleExpired} />
-                  : <AdminPanel onSessionExpired={handleExpired} />
-            : <TeacherDutySchedule onSessionExpired={handleExpired} />}
+                  : adminPage === 'timetable'
+                    ? <TimetablePreparation onSessionExpired={handleExpired} onOpenSource={setAdminPage} />
+                    : <AdminPanel onSessionExpired={handleExpired} />
+            : <TeacherProgram onSessionExpired={handleExpired} />}
         </>
       )}
       <ServiceStatus />

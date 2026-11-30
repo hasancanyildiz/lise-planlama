@@ -400,7 +400,7 @@ export default function DutyDraft({ termPath, onSessionExpired }: {
             onLock={(assignment, locked) => void update('lock',
               () => put<Draft>(path + '/lock', { week_start: week.starts_on, assignment, locked }),
               locked ? 'Atama sabitlendi.' : 'Atamanın sabitlemesi kaldırıldı.')} />
-          <SpecialDayEditor key={week.starts_on} week={week} draft={draft} pending={pending !== null}
+          <SpecialDayEditor key={'special-' + week.starts_on} week={week} draft={draft} pending={pending !== null}
             onSave={(date, change) => void update('special',
               () => put<Draft>(path + '/special-day', { date, change }),
               'Özel gün değişikliği taslağa kaydedildi.')} />

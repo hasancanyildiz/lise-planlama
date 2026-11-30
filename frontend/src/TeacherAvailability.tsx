@@ -104,39 +104,46 @@ function AvailabilityEditor({ teacherId, termId, onSessionExpired }: {
 
   return (
     <form onSubmit={save}>
-      <div className="availability-days">
-        {weekdays.map((day, index) => {
-          const weekday = index + 1
-          const lessonSlots = slots.filter((slot) => slot.weekday === weekday)
-          const dayRule = dayPreferences.get(weekday) ?? 'none'
-          if (!lessonSlots.length) return null
-          return (
-            <fieldset className="calendar-day availability-day" key={day} disabled={pending}>
-              <legend>{day}</legend>
-              <label>
-                Boş gün kuralı
-                <select aria-label={day + ' boş gün kuralı'} value={dayRule}
+      <p className="muted">Hücreleri her öğretmenin uygunluk durumuna göre seç. “Derse giremez” işaretli saatlere programda ders konmaz.</p>
+      <div className="table-scroll availability-table-scroll">
+        <table className="availability-table" aria-label="Haftalık öğretmen uygunluk tablosu">
+          <thead><tr><th scope="col">Gün / boş gün kuralı</th>
+            {Array.from({ length: 8 }, (_, index) => <th scope="col" key={index}>{index + 1}. ders</th>)}
+          </tr></thead>
+          <tbody>{weekdays.slice(0, 5).map((day, index) => {
+            const weekday = index + 1
+            const dayRule = dayPreferences.get(weekday) ?? 'none'
+            return <tr key={day}>
+              <th scope="row">
+                <span>{day}</span>
+                <select aria-label={day + ' boş gün kuralı'} value={dayRule} disabled={pending}
                   onChange={(event) => changeDay(weekday, event.target.value)}>
-                  <option value="none">Kural yok</option>
-                  <option value="preferred">Mümkünse boş kalsın</option>
-                  <option value="required">Zorunlu boş gün</option>
+                  <option value="none">Gün kuralı yok</option>
+                  <option value="preferred">Mümkünse boş</option>
+                  <option value="required">Zorunlu boş</option>
                 </select>
-              </label>
-              {dayRule === 'required' && <p className="muted">Program hazırlanırken bu güne ders atanamaz. Saat tercihleri saklanır.</p>}
-              {lessonSlots.map((slot) => (
-                <label key={slot.id}>
-                  <span>{slot.period_number}. ders <small className="muted">{slot.start_time.slice(0, 5)}–{slot.end_time.slice(0, 5)}</small></span>
-                  <select value={preferences.get(slot.id) ?? 'available'} disabled={dayRule === 'required'}
+              </th>
+              {Array.from({ length: 8 }, (_, periodIndex) => {
+                const period = periodIndex + 1
+                const slot = slots.find((item) => item.weekday === weekday && item.period_number === period)
+                if (!slot) return <td className="availability-empty" key={period}>—</td>
+                const status = preferences.get(slot.id) ?? 'available'
+                return <td key={slot.id}>
+                  <small>{slot.start_time.slice(0, 5)}–{slot.end_time.slice(0, 5)}</small>
+                  <select className={'availability-status availability-status-' + status}
+                    aria-label={`${day} ${period}. ders uygunluğu`}
+                    title={`${slot.start_time.slice(0, 5)}–${slot.end_time.slice(0, 5)}`}
+                    value={status} disabled={pending || dayRule === 'required'}
                     onChange={(event) => change(slot.id, event.target.value)}>
                     <option value="available">Uygun</option>
-                    <option value="preferred">Tercih edilen</option>
+                    <option value="preferred">Tercih</option>
                     <option value="unavailable">Derse giremez</option>
                   </select>
-                </label>
-              ))}
-            </fieldset>
-          )
-        })}
+                </td>
+              })}
+            </tr>
+          })}</tbody>
+        </table>
       </div>
       {saveError && <p className="message error" role="alert">{saveError}</p>}
       {saved && <p className="message success" role="status">Uygunluk kaydedildi.</p>}

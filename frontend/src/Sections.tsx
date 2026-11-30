@@ -244,38 +244,37 @@ function LessonEditor({ section, sources, onSessionExpired }: SessionProps & {
 
 function TermSections({ termId, onSessionExpired }: SessionProps & { termId: number }) {
   const [sections, setSections] = useState<Section[] | null>(null)
+  const [trash, setTrash] = useState<Section[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const path = '/api/terms/' + termId + '/sections'
   const selected = sections?.find((section) => section.id === selectedId)
 
   useEffect(() => {
     const controller = new AbortController()
-    void api<Section[]>(path, { signal: controller.signal })
-      .then((items) => { setSections(items); setSelectedId(items[0]?.id ?? null) })
+    const options = { signal: controller.signal }
+    void Promise.all([api<Section[]>(path, options), api<Section[]>(path + '/trash', options)])
+      .then(([items, deleted]) => {
+        const ordered = sortSections(items)
+        setSections(ordered)
+        setTrash(sortSections(deleted))
+        setSelectedId(ordered[0]?.id ?? null)
+      })
       .catch((failure: unknown) => {
         if (!controller.signal.aborted) report(failure, setError, onSessionExpired)
       })
     return () => controller.abort()
   }, [path, onSessionExpired])
 
-  async function saveSection(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = event.currentTarget
-    const data = { name: String(new FormData(form).get('section_name') ?? '') }
+  async function changeSections(action: () => Promise<void>) {
     setPending(true)
     setError('')
+    setNotice('')
     try {
-      const saved = renaming && selected
-        ? await put<Section>('/api/sections/' + selected.id, data)
-        : await post<Section>(path, data)
-      setSections((previous) => [...(previous ?? []).filter((item) => item.id !== saved.id), saved]
-        .sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true })))
-      setSelectedId(saved.id)
-      setRenaming(false)
-      form.reset()
+      await action()
     } catch (failure) {
       report(failure, setError, onSessionExpired)
     } finally {
@@ -283,11 +282,66 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
     }
   }
 
+  async function saveSection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const data = { name: String(new FormData(form).get('section_name') ?? '') }
+    await changeSections(async () => {
+      const saved = renaming && selected
+        ? await put<Section>('/api/sections/' + selected.id, data)
+        : await post<Section>(path, data)
+      setSections((previous) => sortSections([...(previous ?? []).filter((item) => item.id !== saved.id), saved]))
+      setSelectedId(saved.id)
+      setRenaming(false)
+      form.reset()
+    })
+  }
+
+  async function trashSections(section?: Section) {
+    const affected = section ? [section] : sections ?? []
+    if (!affected.length || !window.confirm(section
+      ? `${section.name} şubesi dersleriyle birlikte çöp kutusuna taşınsın mı?`
+      : `Bu dönemdeki ${affected.length} şubenin tamamı dersleriyle birlikte çöp kutusuna taşınsın mı?`)) return
+    await changeSections(async () => {
+      await remove(section ? '/api/sections/' + section.id : path)
+      const remaining = section ? sections?.filter((item) => item.id !== section.id) ?? [] : []
+      setSections(remaining)
+      setSelectedId(remaining[0]?.id ?? null)
+      setRenaming(false)
+      setTrash((current) => sortSections([...current, ...affected]))
+      setNotice(section ? `${section.name} çöp kutusuna taşındı.` : 'Tüm şubeler çöp kutusuna taşındı.')
+    })
+  }
+
+  async function restore(section?: Section) {
+    await changeSections(async () => {
+      const restored = section
+        ? [await post<Section>('/api/sections/' + section.id + '/restore')]
+        : await post<Section[]>(path + '/restore')
+      const ids = new Set(restored.map((item) => item.id))
+      setTrash((current) => current.filter((item) => !ids.has(item.id)))
+      setSections((current) => sortSections([...(current ?? []).filter((item) => !ids.has(item.id)), ...restored]))
+      if (restored[0]) setSelectedId(restored[0].id)
+      setRenaming(false)
+      setNotice(section ? `${section.name} geri yüklendi.` : `${restored.length} şube geri yüklendi.`)
+    })
+  }
+
+  async function addDefaults() {
+    await changeSections(async () => {
+      const items = sortSections(await post<Section[]>(path + '/defaults'))
+      setSections(items)
+      setSelectedId(selected?.id ?? items[0]?.id ?? null)
+      setNotice(items.length > (sections?.length ?? 0) ? 'Eksik varsayılan şubeler eklendi.' : 'Eklenecek varsayılan şube yok.')
+    })
+  }
+
   return (
     <>
       <section className="card section-lessons">
         <h2>Şubeler</h2>
         {error && <p className="message error" role="alert">{error}</p>}
+        {notice && <p className="message success" role="status">{notice}</p>}
         {sections === null ? (!error && <p role="status">Şubeler yükleniyor…</p>) : (
           <>
             {sections.length > 0 && (
@@ -311,6 +365,28 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
               </label>
               <button className="primary" disabled={pending}>{renaming ? 'Şubeyi güncelle' : 'Şube ekle'}</button>
             </form>
+            <div className="actions">
+              <button className="secondary" type="button" disabled={pending} onClick={() => void addDefaults()}>
+                Varsayılan şubeleri ekle
+              </button>
+              {selected && <button className="secondary" type="button" disabled={pending}
+                onClick={() => void trashSections(selected)}>Seçili şubeyi sil</button>}
+              {sections.length > 0 && <button className="secondary" type="button" disabled={pending}
+                onClick={() => void trashSections()}>Tüm şubeleri sil</button>}
+            </div>
+            <details className="duty-panel">
+              <summary>Şube çöp kutusu ({trash.length})</summary>
+              {trash.length > 1 && <button className="secondary" type="button" disabled={pending}
+                onClick={() => void restore()}>Tümünü geri yükle</button>}
+              {trash.length === 0 ? <p className="muted">Çöp kutusu boş.</p> : <ul className="duty-assignments">
+                {trash.map((section) => <li key={section.id}>
+                  <span>{section.name}</span>
+                  <button className="text-button" type="button" disabled={pending}
+                    aria-label={section.name + ' şubesini geri yükle'}
+                    onClick={() => void restore(section)}>Geri yükle</button>
+                </li>)}
+              </ul>}
+            </details>
           </>
         )}
       </section>
@@ -318,6 +394,10 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
         sources={(sections ?? []).filter((section) => section.id !== selected.id)} onSessionExpired={onSessionExpired} />}
     </>
   )
+}
+
+function sortSections(items: Section[]) {
+  return items.sort((a, b) => a.name.localeCompare(b.name, 'tr', { numeric: true }))
 }
 
 export default function Sections({ onSessionExpired }: SessionProps) {

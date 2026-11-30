@@ -37,17 +37,17 @@ export function TimetableGrid({ slots, lessons, label, editDisabled }: {
     <div className="table-scroll timetable-week-scroll" role="region" aria-label="Haftalık ders programı tablosu" tabIndex={0}>
       <table className="timetable-week" aria-label={label}>
         <thead>
-          <tr><th scope="col">Ders</th>{days.map((day) => <th key={day} scope="col">{weekdays[day - 1]}</th>)}</tr>
+          <tr><th scope="col">Gün</th>{periods.map((period) => <th key={period} scope="col">{period}. ders</th>)}</tr>
         </thead>
         <tbody>
-          {periods.map((period) => (
-            <tr key={period}>
-              <th scope="row">{period}. ders</th>
-              {days.map((day) => {
+          {days.map((day) => (
+            <tr key={day}>
+              <th scope="row">{weekdays[day - 1]}</th>
+              {periods.map((period) => {
                 const slot = slotByDayAndPeriod.get(day + '/' + period)
                 const item = slot && lessonsBySlot.get(slot.id)
                 return (
-                  <td key={day} className={item ? 'timetable-lesson-cell' : undefined}
+                  <td key={period} className={item ? 'timetable-lesson-cell' : undefined}
                     aria-label={slot ? undefined : 'Ders saati tanımlı değil'}>
                     {slot ? (
                       <>

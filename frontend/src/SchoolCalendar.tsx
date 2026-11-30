@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage, HttpError, post, put } from './api'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
 import { weekdays as days } from './calendarData'
 import type { LessonSlot as SavedSlot, LessonSlotInput as Slot, Term } from './calendarData'
 
@@ -10,13 +10,14 @@ function toDraft(slots: SavedSlot[]): DraftSlot[] {
   return slots.map((slot) => ({ ...slot, key: 'saved-' + slot.id }))
 }
 
-function TermForm({ term, onSaved, onError, clearError }: {
+function TermForm({ term, onSaved, onDeleted, onError, clearError }: {
   term: Term | undefined
   onSaved: (term: Term) => void
+  onDeleted: (termId: number) => void
   onError: (error: unknown) => void
   clearError: () => void
 }) {
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<'save' | 'delete' | null>(null)
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -27,25 +28,51 @@ function TermForm({ term, onSaved, onError, clearError }: {
       end_date: String(form.get('end_date') ?? ''),
     }
     clearError()
-    setPending(true)
+    setPending('save')
     try {
       onSaved(term ? await put<Term>('/api/terms/' + term.id, data) : await post<Term>('/api/terms', data))
     } catch (error) {
       onError(error)
     } finally {
-      setPending(false)
+      setPending(null)
+    }
+  }
+
+  async function deleteSelectedTerm() {
+    if (!term || pending) return
+    const confirmed = window.confirm(
+      `“${term.name}” dönemi silinsin mi? Bu döneme ait ders saatleri, şubeler, uygunluk tercihleri, ders ve nöbet çizelgeleri ile boş ders kayıtları silinir. Bu işlem geri alınamaz.`,
+    )
+    if (!confirmed) return
+    clearError()
+    setPending('delete')
+    try {
+      await remove('/api/terms/' + term.id)
+      onDeleted(term.id)
+    } catch (error) {
+      onError(error)
+    } finally {
+      setPending(null)
     }
   }
 
   return (
     <section className="card">
       <h2>{term ? 'Dönem bilgileri' : 'Yeni dönem'}</h2>
+      {!term && <p className="muted">Yeni dönem Pazartesi–Cuma, günde 8 ders saatiyle başlar. Saatleri daha sonra düzenleyebilirsiniz.</p>}
       <form onSubmit={save} className="calendar-form">
         <label>Dönem adı<input name="name" defaultValue={term?.name} maxLength={100} required /></label>
         <label>Başlangıç<input name="start_date" type="date" defaultValue={term?.start_date} required /></label>
         <label>Bitiş<input name="end_date" type="date" defaultValue={term?.end_date} required /></label>
-        <button className="primary" disabled={pending}>{term ? 'Dönemi güncelle' : 'Dönemi ekle'}</button>
+        <button className="primary" disabled={pending !== null}>
+          {pending === 'save' ? 'Kaydediliyor…' : term ? 'Dönemi güncelle' : 'Dönemi ekle'}
+        </button>
       </form>
+      {term && <div className="actions">
+        <button className="secondary" type="button" disabled={pending !== null} onClick={() => void deleteSelectedTerm()}>
+          {pending === 'delete' ? 'Siliniyor…' : 'Dönemi sil'}
+        </button>
+      </div>}
     </section>
   )
 }
@@ -167,6 +194,13 @@ export default function SchoolCalendar({ onSessionExpired }: { onSessionExpired:
     setNotice('Dönem kaydedildi.')
   }
 
+  function deleted(id: number) {
+    setTerms((previous) => previous?.filter((item) => item.id !== id) ?? null)
+    setTermId((selected) => selected === id ? null : selected)
+    setError('')
+    setNotice('Dönem silindi.')
+  }
+
   useEffect(() => {
     const controller = new AbortController()
     void api<Term[]>('/api/terms', { signal: controller.signal })
@@ -196,8 +230,8 @@ export default function SchoolCalendar({ onSessionExpired }: { onSessionExpired:
               {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <TermForm key={termId ?? 'new'} term={term} onSaved={saved} onError={handleError}
-            clearError={() => setError('')} />
+          <TermForm key={termId ?? 'new'} term={term} onSaved={saved} onDeleted={deleted} onError={handleError}
+            clearError={() => { setError(''); setNotice('') }} />
           {term && <WeeklySchedule key={'weekly-' + term.id} termId={term.id} onError={handleError}
             clearError={() => setError('')} />}
         </>

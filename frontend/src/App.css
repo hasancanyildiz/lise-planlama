@@ -130,10 +130,18 @@ td .secondary { white-space: nowrap; }
 .calendar-day { min-width: 0; margin: 0; padding: 0.85rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 .calendar-day legend { padding-inline: 0.3rem; font-weight: 650; }
 .calendar-slot { margin-bottom: 0.85rem; }
-.availability-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem; align-items: start; }
-.availability-day { display: grid; gap: 0.85rem; }
-.availability-day small { white-space: nowrap; }
-.availability-day select { width: 100%; }
+.availability-table-scroll { max-width: 100%; }
+.availability-table { min-width: 70rem; table-layout: fixed; }
+.availability-table th:first-child, .availability-table td:first-child { width: 11rem; }
+.availability-table thead th { text-align: center; }
+.availability-table tbody th { vertical-align: top; }
+.availability-table tbody th span { display: block; margin-bottom: 0.45rem; color: var(--ink); }
+.availability-table tbody th select, .availability-table td select { width: 100%; min-width: 0; font: inherit; padding: 0.45rem 0.3rem; border: 1px solid var(--line); border-radius: 0.45rem; background: white; }
+.availability-table td { min-width: 7rem; vertical-align: top; text-align: center; }
+.availability-table td small { display: block; margin-bottom: 0.4rem; color: var(--muted); white-space: nowrap; }
+.availability-table .availability-status-preferred { border-color: #b97917; background: #fff4dd; }
+.availability-table .availability-status-unavailable { border-color: #b74a42; background: #fff0ed; }
+.availability-table .availability-empty { color: var(--muted); background: #f3f5f4; }
 .section-lessons { display: grid; gap: 1rem; }
 .section-lessons h2, .section-lessons .message { margin-bottom: 0; }
 .lesson-form { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
@@ -146,8 +154,11 @@ td .secondary { white-space: nowrap; }
 .duty-draft-error { white-space: pre-line; }
 .duty-draft-week { max-width: 25rem; }
 .duty-draft-totals summary { cursor: pointer; font-weight: 600; }
-.duty-swap-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
-.duty-swap-fields select { min-width: 0; max-width: 100%; }
+.duty-week-grid { table-layout: fixed; }
+.duty-week-grid th, .duty-week-grid td { vertical-align: top; }
+.duty-week-grid thead th { width: 10rem; }
+.duty-cell-editor { display: grid; width: 100%; min-width: 0; gap: 0.45rem; }
+.duty-cell-editor select { width: 100%; min-width: 0; }
 .duty-assignments { display: grid; gap: 0.6rem; list-style: none; padding: 0; margin: 0; }
 .duty-assignments li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.65rem; }
 .duty-lock-label { margin-inline-start: 0.4rem; font-weight: 650; color: var(--muted); }
@@ -215,7 +226,7 @@ td .secondary { white-space: nowrap; }
 @media (max-width: 48rem) {
   .calendar-form, .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-copy { grid-template-columns: 1fr; justify-content: stretch; }
-  .duty-place-fields, .duty-swap-fields { grid-template-columns: minmax(0, 1fr); }
+  .duty-place-fields { grid-template-columns: minmax(0, 1fr); }
   .duty-special-fields { grid-template-columns: minmax(0, 1fr); }
   .vacant-lesson-fields { grid-template-columns: minmax(0, 1fr); }
 }

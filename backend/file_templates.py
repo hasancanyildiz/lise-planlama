@@ -66,7 +66,7 @@ def make_import_template() -> bytes:
         ("3. İsteğe bağlı alanlar", "Boş bırakılan isteğe bağlı alanlar uygulamanın varsayılanlarıyla işlenir. Ders öğretmeni boş bırakılırsa sonradan uygulama içinden atanabilir."),
         ("4. Örnekleri inceleyin", "Aşağıdaki örnekler yalnızca açıklama içindir. Bu sayfadaki örnekleri içe aktarma sayfalarına kopyalamayın."),
         ("5. Önizlemeyi kontrol edin", "Uygulama dosyayı önce doğrular. Önizlemedeki hataları düzeltip dosyayı yeniden yükleyin. Önizleme bu aşamada kayıt yapmaz."),
-        ("6. İçe aktarma onayı", "İçe aktarma ve son kayıt onayı uygulamanın bir sonraki dosya aşamasında sunulacaktır."),
+        ("6. İçe aktarma onayı", "Önizlemedeki satırları kontrol edin. Yönetici onayı vermeden veriler kaydedilmez."),
         ("Hesap güvenliği", "Bu şablon kullanıcı adı veya parola almaz. Öğretmen hesapları uygulamada ayrı olarak oluşturulur."),
         ("Desteklenen dosya", ".xlsx. Makrolu .xlsm, eski .xls, CSV, PDF ve parola korumalı çalışma kitapları desteklenmez."),
     ]

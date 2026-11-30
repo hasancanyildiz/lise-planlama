@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put } from './api'
+import type { Teacher as TeacherProfile } from './api'
 import { formatSchoolDate as formatDate, weekdays } from './calendarData'
 
 type Teacher = { id: number; full_name: string }
@@ -39,51 +40,107 @@ const dateTimeFormat = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
 })
 
-function WeekTable({ week, pending = false, onLock }: {
+type AssignmentOption = { teacher: Teacher; assignment: AssignmentKey; label: string; locked: boolean }
+
+function WeekTable({ week, pending = false, teachers = [], onLock, onAssign }: {
   week: DutyWeek
   pending?: boolean
+  teachers?: Teacher[]
   onLock?: (assignment: AssignmentKey, locked: boolean) => void
+  onAssign?: (assignment: AssignmentKey, teacherId: number, other?: AssignmentKey) => void
 }) {
+  const [editing, setEditing] = useState<AssignmentKey | null>(null)
+  const [selected, setSelected] = useState('')
+  const places = new Map<number, string>()
+  const assignments: AssignmentOption[] = []
+  for (const day of week.days) {
+    for (const post of day.posts) {
+      places.set(post.place_id, post.place_name)
+      if (day.cancelled) continue
+      for (const teacher of post.teachers) {
+        assignments.push({
+          teacher, locked: teacher.locked,
+          assignment: { date: day.date, place_id: post.place_id, teacher_id: teacher.id },
+          label: `${teacher.full_name} · ${weekdays[day.weekday - 1]} · ${post.place_name}`,
+        })
+      }
+    }
+  }
+
+  const candidates = editing ? assignments.filter(({ assignment, locked }) =>
+    !locked && (assignment.date !== editing.date || assignment.place_id !== editing.place_id),
+  ) : []
+  const free = week.partial ? teachers.filter((teacher) =>
+    !assignments.some((item) => item.teacher.id === teacher.id),
+  ) : []
+  const selection = candidates.find(({ teacher }) => String(teacher.id) === selected)
+  const freeSelection = free.find((teacher) => String(teacher.id) === selected)
+
   return (
     <>
       {week.partial && <p className="muted">Bu hafta kısmi nöbet haftasıdır.</p>}
       <div className="table-scroll">
-        <table aria-label={onLock ? 'Haftalık nöbet taslağı' : 'Yayımlanmış haftalık nöbet çizelgesi'}>
-          <thead><tr><th scope="col">Gün ve saat</th><th scope="col">Yer veya görev</th><th scope="col">Görevli</th></tr></thead>
-          {week.days.map((day) => (
-            <tbody key={day.date}>
-              <tr>
-                <th scope="rowgroup" rowSpan={day.posts.length + 1}>
-                  {weekdays[day.weekday - 1]} {formatDate(day.date)}
-                  {!day.cancelled && <><br />{day.start_time.slice(0, 5)}–{day.end_time.slice(0, 5)}</>}
-                </th>
-                {day.cancelled
-                  ? <td colSpan={2}>Nöbet iptal edildi</td>
-                  : <><th scope="row">Nöbetçi müdür yardımcısı</th><td>{day.deputy_principal ?? '—'}</td></>}
-              </tr>
-              {day.posts.map((item) => (
-                <tr key={item.place_id}>
-                  <th scope="row">{item.place_name}</th>
-                  <td>
-                    <ul className="duty-assignments">
-                      {item.teachers.map((teacher) => (
-                        <li key={teacher.id}>
-                          <span>{teacher.full_name}{onLock && teacher.locked && <small className="duty-lock-label">Sabit</small>}</span>
-                          {onLock && <button type="button" className="text-button" disabled={pending}
-                            aria-label={teacher.full_name + (teacher.locked ? ' nöbetinin sabitlemesini kaldır' : ' nöbetini sabitle')}
-                            onClick={() => onLock({
-                              date: day.date, place_id: item.place_id, teacher_id: teacher.id,
-                            }, !teacher.locked)}>
-                            {teacher.locked ? 'Sabitlemeyi kaldır' : 'Sabitle'}
-                          </button>}
-                        </li>
-                      ))}
-                    </ul>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          ))}
+        <table className="duty-week-grid" aria-label={onAssign ? 'Haftalık nöbet taslağı' : 'Yayımlanmış haftalık nöbet çizelgesi'}>
+          <thead><tr>
+            <th scope="col">Nöbet yeri</th>
+            {week.days.map((day) => <th key={day.date} scope="col">
+              {weekdays[day.weekday - 1]}<br />{formatDate(day.date)}<br />
+              {day.cancelled ? 'Nöbet iptal edildi' : `${day.start_time.slice(0, 5)}–${day.end_time.slice(0, 5)}`}
+            </th>)}
+          </tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">Nöbetçi müdür yardımcısı</th>
+              {week.days.map((day) => <td key={day.date}>{day.cancelled ? '—' : day.deputy_principal ?? '—'}</td>)}
+            </tr>
+            {[...places].map(([placeId, placeName]) => <tr key={placeId}>
+              <th scope="row">{placeName}</th>
+              {week.days.map((day) => {
+                const post = day.cancelled ? undefined : day.posts.find((item) => item.place_id === placeId)
+                return <td key={day.date}>
+                  {!post?.teachers.length ? '—' : <ul className="duty-assignments">
+                    {post.teachers.map((teacher) => {
+                      const assignment = { date: day.date, place_id: placeId, teacher_id: teacher.id }
+                      const active = editing?.date === day.date && editing.place_id === placeId && editing.teacher_id === teacher.id
+                      const context = `${teacher.full_name} · ${weekdays[day.weekday - 1]} · ${placeName}`
+                      return <li key={teacher.id}>
+                        <span>{teacher.full_name}{onLock && teacher.locked && <small className="duty-lock-label">Sabit</small>}</span>
+                        {onAssign && !teacher.locked && !active && <button type="button" className="text-button"
+                          disabled={pending} aria-label={`${context} · Öğretmen değiştir`}
+                          onClick={() => { setEditing(assignment); setSelected('') }}>Değiştir</button>}
+                        {onLock && <button type="button" className="text-button" disabled={pending}
+                          aria-label={`${context} · ${teacher.locked ? 'Sabitlemeyi kaldır' : 'Sabitle'}`}
+                          onClick={() => onLock(assignment, !teacher.locked)}>
+                          {teacher.locked ? 'Sabitlemeyi kaldır' : 'Sabitle'}
+                        </button>}
+                        {onAssign && active && !teacher.locked && <div className="duty-cell-editor">
+                          <label>Yeni öğretmen
+                            <select value={selected} disabled={pending} onChange={(event) => setSelected(event.target.value)}>
+                              <option value="">Öğretmen seç</option>
+                              {candidates.length > 0 && <optgroup label="Nöbeti takas edilecek öğretmenler">
+                                {candidates.map((item) => <option key={item.teacher.id} value={item.teacher.id}>{item.label}</option>)}
+                              </optgroup>}
+                              {free.length > 0 && <optgroup label="Bu hafta nöbeti olmayan öğretmenler">
+                                {free.map((item) => <option key={item.id} value={item.id}>{item.full_name}</option>)}
+                              </optgroup>}
+                            </select>
+                          </label>
+                          {!candidates.length && !free.length && <small>Seçilebilecek başka öğretmen yok.</small>}
+                          <div className="actions">
+                            <button type="button" className="secondary" disabled={pending || (!selection && !freeSelection)}
+                              onClick={() => onAssign(assignment, Number(selected), selection?.assignment)}>
+                              {selection ? 'Takas et' : 'Ata'}
+                            </button>
+                            <button type="button" className="text-button" disabled={pending} onClick={() => setEditing(null)}>Vazgeç</button>
+                          </div>
+                        </div>}
+                      </li>
+                    })}
+                  </ul>}
+                </td>
+              })}
+            </tr>)}
+          </tbody>
         </table>
       </div>
     </>
@@ -263,70 +320,14 @@ function PublicationPanel({ path, revision, disabled, onSessionExpired }: {
   )
 }
 
-function WeekSwap({ week, pending, onSwap }: {
-  week: DutyWeek
-  pending: boolean
-  onSwap: (first: AssignmentKey, second: AssignmentKey) => void
-}) {
-  const [firstKey, setFirstKey] = useState('')
-  const [secondKey, setSecondKey] = useState('')
-  const options = week.days.flatMap((day) => day.posts.flatMap((post) => (
-    post.teachers.filter((teacher) => !teacher.locked).map((teacher) => {
-      const postKey = day.date + '/' + post.place_id
-      return {
-        key: postKey + '/' + teacher.id,
-        postKey,
-        assignment: { date: day.date, place_id: post.place_id, teacher_id: teacher.id },
-        label: teacher.full_name + ' · ' + weekdays[day.weekday - 1] + ' · ' + post.place_name,
-      }
-    })
-  )))
-  const first = options.find((item) => item.key === firstKey)
-  const destinations = first ? options.filter((item) => item.postKey !== first.postKey) : []
-  const second = destinations.find((item) => item.key === secondKey)
-
-  function swap(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (first && second) onSwap(first.assignment, second.assignment)
-  }
-
-  return (
-    <form onSubmit={swap}>
-      <h3>Nöbet takası</h3>
-      {options.some((item) => item.postKey !== options[0]?.postKey) ? (
-        <>
-          <div className="duty-swap-fields">
-            <label>Birinci atama
-              <select required value={first?.key ?? ''} disabled={pending} onChange={(event) => {
-                setFirstKey(event.target.value)
-                setSecondKey('')
-              }}>
-                <option value="">Atama seç</option>
-                {options.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-              </select>
-            </label>
-            <label>İkinci atama
-              <select required value={second?.key ?? ''} disabled={pending || !first}
-                onChange={(event) => setSecondKey(event.target.value)}>
-                <option value="">Atama seç</option>
-                {destinations.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-              </select>
-            </label>
-          </div>
-          <div><button className="secondary" disabled={pending || !first || !second}>Nöbetleri takas et</button></div>
-        </>
-      ) : <p className="muted">Takas için farklı nöbetlerde sabitlenmemiş iki atama gerekir.</p>}
-    </form>
-  )
-}
-
-export default function DutyDraft({ termPath, onSessionExpired }: {
+export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
   termPath: string
+  teachers: TeacherProfile[]
   onSessionExpired: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loading, setLoading] = useState(true)
-  const [pending, setPending] = useState<'generate' | 'swap' | 'lock' | 'special' | null>(null)
+  const [pending, setPending] = useState<'generate' | 'assign' | 'lock' | 'special' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [weekStart, setWeekStart] = useState('')
@@ -392,11 +393,16 @@ export default function DutyDraft({ termPath, onSessionExpired }: {
               ))}
             </select>
           </label>
-          <WeekSwap key={week.starts_on} week={week} pending={pending !== null}
-            onSwap={(first, second) => void update('swap',
-              () => put<Draft>(path + '/swap', { week_start: week.starts_on, first, second }),
-              'Nöbetler takas edildi.')} />
-          <WeekTable week={week} pending={pending !== null}
+          <WeekTable key={week.starts_on + '/' + draft.revision} week={week} pending={pending !== null}
+            teachers={teachers.filter((teacher) => !teacher.duty_exempt)}
+            onAssign={(assignment, teacherId, other) => {
+              const context = { week_start: week.starts_on, revision: draft.revision }
+              void update('assign',
+                () => other
+                  ? put<Draft>(path + '/swap', { ...context, first: assignment, second: other })
+                  : put<Draft>(path + '/assignment', { ...context, assignment, teacher_id: teacherId }),
+                other ? 'Nöbetler takas edildi.' : 'Öğretmen nöbete atandı.')
+            }}
             onLock={(assignment, locked) => void update('lock',
               () => put<Draft>(path + '/lock', { week_start: week.starts_on, assignment, locked }),
               locked ? 'Atama sabitlendi.' : 'Atamanın sabitlemesi kaldırıldı.')} />

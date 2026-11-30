@@ -2,15 +2,22 @@ from datetime import date, time
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from accounts import Database, require_admin, require_app_header
-from models import LessonSlot, SchoolTerm
+from models import LessonSlot, SchoolTerm, Section
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
 write_access = [Depends(require_app_header)]
 weekdays = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
+DEFAULT_LESSON_PERIODS = (
+    (time(8, 20), time(9)), (time(9), time(9, 40)),
+    (time(9, 55), time(10, 35)), (time(10, 35), time(11, 15)),
+    (time(11, 30), time(12, 10)), (time(12, 10), time(12, 50)),
+    (time(13, 35), time(14, 15)), (time(14, 15), time(14, 55)),
+)
+DEFAULT_SECTION_NAMES = tuple(f"{grade}-{letter}" for grade in range(9, 13) for letter in "ABCDEF")
 
 
 class TermCreate(BaseModel):
@@ -79,6 +86,15 @@ def create_term(data: TermCreate, db: Database) -> TermRead:
     term = SchoolTerm(**term_values(data))
     db.add(term)
     db.flush()
+    db.add_all(Section(term_id=term.id, name=name) for name in DEFAULT_SECTION_NAMES)
+    db.add_all([
+        LessonSlot(
+            term_id=term.id, weekday=weekday, period_number=period,
+            start_time=start, end_time=end,
+        )
+        for weekday in range(1, 6)
+        for period, (start, end) in enumerate(DEFAULT_LESSON_PERIODS, start=1)
+    ])
     result = TermRead.model_validate(term)
     db.commit()
     return result
@@ -93,6 +109,16 @@ def update_term(term_id: int, data: TermCreate, db: Database) -> TermRead:
     term.end_date = data.end_date
     db.commit()
     return TermRead.model_validate(term)
+
+
+@router.delete("/{term_id}", status_code=204, dependencies=write_access)
+def delete_term(term_id: int, db: Database) -> None:
+    term = get_term(db, term_id, lock=True)
+    # These two foreign keys predate the cascading term references.
+    db.execute(delete(Section).where(Section.term_id == term_id))
+    db.execute(delete(LessonSlot).where(LessonSlot.term_id == term_id))
+    db.delete(term)
+    db.commit()
 
 
 @router.get("/{term_id}/lesson-slots")

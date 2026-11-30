@@ -1,11 +1,14 @@
+from collections import Counter
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from accounts import Database, require_admin, require_app_header
 from models import SchoolTerm, Section, SectionLesson, Teacher
+from school_calendar import DEFAULT_SECTION_NAMES
 from teacher_workload import check_assignment_hours, term_loads
 
 
@@ -64,9 +67,9 @@ def require_term(db: Database, term_id: int, *, lock: bool = False) -> None:
         raise HTTPException(status_code=404, detail="Dönem bulunamadı.")
 
 
-def require_section(db: Database, section_id: int, *, lock: bool = False) -> Section:
-    section = db.get(Section, section_id, with_for_update=lock)
-    if section is None:
+def require_section(db: Database, section_id: int, *, lock: bool = False, in_trash: bool = False) -> Section:
+    section = db.get(Section, section_id, with_for_update=lock, populate_existing=lock)
+    if section is None or (section.deleted_at is not None) != in_trash:
         raise HTTPException(status_code=404, detail="Şube bulunamadı.")
     return section
 
@@ -87,10 +90,11 @@ def require_lesson(db: Database, section_id: int, lesson_id: int) -> SectionLess
 
 
 def check_section_name(db: Database, term_id: int, name: str, current_id: int | None = None) -> None:
-    sections = db.scalars(select(Section).where(Section.term_id == term_id))
-    if any(section.id != current_id and section.name.casefold() == name.casefold()
-           for section in sections):
-        raise HTTPException(status_code=409, detail="Bu dönemde aynı adlı bir şube var.")
+    for section in db.scalars(select(Section).where(Section.term_id == term_id)):
+        if section.id != current_id and section.name.casefold() == name.casefold():
+            if section.deleted_at is not None:
+                raise HTTPException(409, "Bu adlı şube çöp kutusunda. Şubeyi oradan geri yükleyebilirsiniz.")
+            raise HTTPException(409, "Bu dönemde aynı adlı bir şube var.")
 
 
 def check_lesson(db: Database, section_id: int, data: LessonInput, current_id: int | None = None) -> None:
@@ -107,8 +111,90 @@ def check_lesson(db: Database, section_id: int, data: LessonInput, current_id: i
 @router.get("/terms/{term_id}/sections")
 def list_sections(term_id: int, db: Database) -> list[SectionRead]:
     require_term(db, term_id)
-    query = select(Section).where(Section.term_id == term_id).order_by(Section.name, Section.id)
+    query = (
+        select(Section).where(Section.term_id == term_id, Section.deleted_at.is_(None))
+        .order_by(Section.name, Section.id)
+    )
     return [SectionRead.model_validate(section) for section in db.scalars(query)]
+
+
+@router.get("/terms/{term_id}/sections/trash")
+def list_deleted_sections(term_id: int, db: Database) -> list[SectionRead]:
+    require_term(db, term_id)
+    query = (
+        select(Section).where(Section.term_id == term_id, Section.deleted_at.is_not(None))
+        .order_by(Section.name, Section.id)
+    )
+    return [SectionRead.model_validate(section) for section in db.scalars(query)]
+
+
+@router.post("/terms/{term_id}/sections/defaults", dependencies=write_access)
+def create_default_sections(term_id: int, db: Database) -> list[SectionRead]:
+    require_term(db, term_id, lock=True)
+    existing = set(db.scalars(select(Section.name).where(Section.term_id == term_id)))
+    keys = {name.casefold() for name in existing}
+    db.add_all(Section(term_id=term_id, name=name) for name in DEFAULT_SECTION_NAMES if name.casefold() not in keys)
+    db.flush()
+    result = list_sections(term_id, db)
+    db.commit()
+    return result
+
+
+@router.delete("/terms/{term_id}/sections", status_code=204, dependencies=write_access)
+def trash_all_sections(term_id: int, db: Database) -> None:
+    require_term(db, term_id, lock=True)
+    db.execute(
+        update(Section).where(Section.term_id == term_id, Section.deleted_at.is_(None))
+        .values(deleted_at=datetime.now(UTC))
+    )
+    db.commit()
+
+
+@router.delete("/sections/{section_id}", status_code=204, dependencies=write_access)
+def trash_section(section_id: int, db: Database) -> None:
+    section = require_section(db, section_id)
+    require_term(db, section.term_id, lock=True)
+    section = require_section(db, section_id, lock=True)
+    section.deleted_at = datetime.now(UTC)
+    db.commit()
+
+
+def restore_sections(db: Database, term_id: int, sections: list[Section]) -> list[SectionRead]:
+    restored_hours: Counter[int] = Counter()
+    lessons = db.scalars(select(SectionLesson).where(SectionLesson.section_id.in_([item.id for item in sections])))
+    for lesson in lessons:
+        if lesson.teacher_id is not None:
+            restored_hours[lesson.teacher_id] += lesson.weekly_hours
+    for teacher_id in sorted(restored_hours):
+        teacher = db.get(Teacher, teacher_id, with_for_update=True)
+        if teacher is not None:
+            try:
+                check_assignment_hours(db, teacher, term_id, None, restored_hours[teacher_id])
+            except HTTPException as error:
+                raise HTTPException(error.status_code, f"{teacher.full_name} · {error.detail}") from error
+    for section in sections:
+        section.deleted_at = None
+    result = [SectionRead.model_validate(section) for section in sections]
+    db.commit()
+    return result
+
+
+@router.post("/sections/{section_id}/restore", dependencies=write_access)
+def restore_section(section_id: int, db: Database) -> SectionRead:
+    section = require_section(db, section_id, in_trash=True)
+    require_term(db, section.term_id, lock=True)
+    section = require_section(db, section_id, lock=True, in_trash=True)
+    return restore_sections(db, section.term_id, [section])[0]
+
+
+@router.post("/terms/{term_id}/sections/restore", dependencies=write_access)
+def restore_all_sections(term_id: int, db: Database) -> list[SectionRead]:
+    require_term(db, term_id, lock=True)
+    sections = list(db.scalars(
+        select(Section).where(Section.term_id == term_id, Section.deleted_at.is_not(None))
+        .order_by(Section.id).with_for_update()
+    ))
+    return restore_sections(db, term_id, sections)
 
 
 @router.get("/terms/{term_id}/teacher-workloads")
@@ -145,6 +231,7 @@ def create_section(term_id: int, data: SectionInput, db: Database) -> SectionRea
 def rename_section(section_id: int, data: SectionInput, db: Database) -> SectionRead:
     section = require_section(db, section_id)
     require_term(db, section.term_id, lock=True)
+    section = require_section(db, section_id, lock=True)
     check_section_name(db, section.term_id, data.name, section.id)
     section.name = data.name
     result = SectionRead.model_validate(section)

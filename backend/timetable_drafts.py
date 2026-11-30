@@ -6,6 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from accounts import Database, require_admin, require_app_header
 from models import TimetableDraft
 from school_calendar import get_term
+from timetable_demo import generate_demo_schedule
 from timetable_edits import MoveLesson, StaleTimetable, SwapLessons, edit_timetable
 from timetable_preflight import load_timetable_inputs
 from timetable_solver import TimetableConflict, TimetableSchedule, generate_timetable
@@ -13,6 +14,16 @@ from timetable_solver import TimetableConflict, TimetableSchedule, generate_time
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
 write_access = [Depends(require_app_header)]
+
+
+@router.get("/timetable-demo")
+def demo_timetable() -> TimetableSchedule:
+    try:
+        return generate_demo_schedule()
+    except TimetableConflict as error:
+        raise HTTPException(422, str(error)) from error
+    except TimeoutError as error:
+        raise HTTPException(503, str(error)) from error
 
 
 class TimetableDraftRead(TimetableSchedule):

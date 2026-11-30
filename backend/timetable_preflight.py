@@ -54,13 +54,13 @@ def load_timetable_inputs(db: Database, term_id: int, *, lock_sources: bool = Fa
     if lock_sources:
         # Lesson edits lock their section, then the affected teachers.
         db.scalars(
-            select(Section.id).where(Section.term_id == term_id)
+            select(Section.id).where(Section.term_id == term_id, Section.deleted_at.is_(None))
             .order_by(Section.id).with_for_update(read=True)
         ).all()
     section_lessons = db.execute(
         select(Section, SectionLesson)
         .outerjoin(SectionLesson, SectionLesson.section_id == Section.id)
-        .where(Section.term_id == term_id)
+        .where(Section.term_id == term_id, Section.deleted_at.is_(None))
         .order_by(Section.name, Section.id, SectionLesson.name, SectionLesson.id)
     ).all()
     sections = list(dict.fromkeys(section for section, _ in section_lessons))

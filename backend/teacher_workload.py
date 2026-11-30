@@ -13,27 +13,30 @@ def term_loads():
             func.sum(SectionLesson.weekly_hours).label("weekly_hours"),
         )
         .join(Section, Section.id == SectionLesson.section_id)
-        .where(SectionLesson.teacher_id.is_not(None))
+        .where(SectionLesson.teacher_id.is_not(None), Section.deleted_at.is_(None))
         .group_by(SectionLesson.teacher_id, Section.term_id)
     )
 
 
 def check_assignment_hours(
-    db: Session, teacher: Teacher, term_id: int, lesson_id: int, weekly_hours: int
+    db: Session, teacher: Teacher, term_id: int, lesson_id: int | None, weekly_hours: int
 ) -> None:
     limit = teacher.max_weekly_lessons
     if limit is None:
         raise HTTPException(status_code=422, detail="Önce öğretmenin haftalık ders sınırını belirleyin.")
 
-    other_hours = db.scalar(
+    query = (
         select(func.coalesce(func.sum(SectionLesson.weekly_hours), 0))
         .join(Section, Section.id == SectionLesson.section_id)
         .where(
             Section.term_id == term_id,
+            Section.deleted_at.is_(None),
             SectionLesson.teacher_id == teacher.id,
-            SectionLesson.id != lesson_id,
         )
     )
+    if lesson_id is not None:
+        query = query.where(SectionLesson.id != lesson_id)
+    other_hours = db.scalar(query)
     total = (other_hours or 0) + weekly_hours
     if total > limit:
         raise HTTPException(

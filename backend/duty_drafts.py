@@ -11,6 +11,7 @@ from accounts import Database, require_admin, require_app_header
 from duty_settings import DutyDayInput, DutyPlaceRead, list_days, list_places
 from duty_solver import (
     DutyConflict,
+    DutyAssignment,
     DutyDateChange,
     DutyDateOverride,
     DutyPost,
@@ -49,6 +50,14 @@ class SwapInput(BaseModel):
     week_start: date
     first: AssignmentKey
     second: AssignmentKey
+    revision: Identifier | None = None
+
+
+class ReplaceInput(BaseModel):
+    week_start: date
+    assignment: AssignmentKey
+    teacher_id: Identifier
+    revision: Identifier
 
 
 class LockInput(BaseModel):
@@ -174,6 +183,19 @@ def destination_issue(
     return None
 
 
+def week_rules(term: SchoolTerm, inputs: DutyInputs, schedule: DutySchedule, week: DutyWeek):
+    try:
+        calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
+    except DutyConflict as error:
+        raise HTTPException(422, str(error)) from error
+    return dict(calendar.get(week.starts_on, []))
+
+
+def check_draft_revision(saved: DutyDraft, revision: int | None) -> None:
+    if revision is not None and saved.revision != revision:
+        raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyip tekrar seçin.")
+
+
 @router.get("/{term_id}/duty-draft")
 def get_duty_draft(term_id: int, db: Database, response: Response) -> DutyDraftRead | None:
     response.headers["Cache-Control"] = "no-store"
@@ -219,6 +241,7 @@ def solve(start: date, end: date, inputs: DutyInputs, **options) -> DutySchedule
 def swap_duty_assignments(term_id: int, data: SwapInput, db: Database) -> DutyDraftRead:
     term = get_term(db, term_id, lock=True)
     saved, schedule, week = get_draft_week(db, term_id, data.week_start)
+    check_draft_revision(saved, data.revision)
     first_day, first_post, first_index = find_assignment(week, data.first)
     second_day, second_post, second_index = find_assignment(week, data.second)
     if first_post is second_post or data.first.teacher_id == data.second.teacher_id:
@@ -236,11 +259,7 @@ def swap_duty_assignments(term_id: int, data: SwapInput, db: Database) -> DutyDr
         raise HTTPException(422, "Bu haftada bir öğretmene birden fazla nöbet atanmış.")
 
     inputs = load_inputs(db, term_id)
-    try:
-        calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
-    except DutyConflict as error:
-        raise HTTPException(422, str(error)) from error
-    day_rules = dict(calendar.get(week.starts_on, []))
+    day_rules = week_rules(term, inputs, schedule, week)
     places = {place.id: place for place in inputs.places}
     issues = []
     for assignment, day, post in ((first, second_day, second_post), (second, first_day, first_post)):
@@ -255,6 +274,43 @@ def swap_duty_assignments(term_id: int, data: SwapInput, db: Database) -> DutyDr
 
     # Swapping two existing entries preserves weekly counts and post capacity.
     first_post.teachers[first_index], second_post.teachers[second_index] = second, first
+    return save_draft(db, saved, schedule)
+
+
+@router.put("/{term_id}/duty-draft/assignment", dependencies=write_access)
+def replace_duty_assignment(term_id: int, data: ReplaceInput, db: Database) -> DutyDraftRead:
+    term = get_term(db, term_id, lock=True)
+    saved, schedule, week = get_draft_week(db, term_id, data.week_start)
+    check_draft_revision(saved, data.revision)
+    day, post, index = find_assignment(week, data.assignment)
+    current = post.teachers[index]
+    if current.locked:
+        raise HTTPException(409, "Önce atamanın sabitlemesini kaldırın.")
+    inputs = load_inputs(db, term_id)
+    rules = week_rules(term, inputs, schedule, week)
+    cancelled = {item.date for item in schedule.overrides if item.cancelled}
+    if sum(day_date not in cancelled for day_date in rules) >= len(inputs.days):
+        raise HTTPException(422, "Tam haftada her öğretmen bir kez nöbet tutar. İki öğretmenin nöbetini takas edin.")
+    if day.cancelled or day.date in cancelled:
+        raise HTTPException(422, "İptal edilen günde atama yapılamaz.")
+    if any(teacher.id == data.teacher_id for item in week.days for duty in item.posts for teacher in duty.teachers):
+        raise HTTPException(409, "Seçilen öğretmenin bu hafta zaten nöbeti var. Atamaları takas edin.")
+    teacher = inputs.teachers.get(data.teacher_id)
+    place = next((item for item in inputs.places if item.id == post.place_id), None)
+    if teacher is None:
+        raise HTTPException(422, "Seçilen öğretmen bulunamadı.")
+    issue = destination_issue(teacher, teacher.full_name, term, day, post, rules.get(day.date), place, inputs)
+    if issue:
+        raise HTTPException(422, issue)
+    replacement = DutyAssignment(id=teacher.id, full_name=teacher.full_name)
+    post.teachers[index] = replacement
+    roster = {item.teacher.id: item.teacher for item in schedule.totals}
+    roster[replacement.id] = DutyTeacher(id=replacement.id, full_name=replacement.full_name)
+    counts = Counter(
+        teacher.id for item in schedule.weeks for day in item.days
+        for post in day.posts for teacher in post.teachers
+    )
+    schedule.totals = [DutyTotal(teacher=teacher, assignments=counts[teacher.id]) for teacher in roster.values()]
     return save_draft(db, saved, schedule)
 
 

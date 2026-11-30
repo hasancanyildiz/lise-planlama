@@ -258,7 +258,7 @@ function TermDutySettings({ termId, onSessionExpired }: SessionProps & { termId:
         <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired} />
         <DutyPlaces path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
           onSessionExpired={onSessionExpired} />
-        <DutyDraft termPath={path} onSessionExpired={onSessionExpired} />
+        <DutyDraft termPath={path} teachers={settings.teachers} onSessionExpired={onSessionExpired} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )

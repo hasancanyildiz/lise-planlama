@@ -82,6 +82,14 @@ Bu sayfa öğretmen profilini oluşturur. Kullanıcı hesabı ve parola oluştur
 - Belgeye dönem adı, çizelge türü, yayımlanmış sürüm ve yayımlanma tarihi eklenir. Uygulamada okul adı ayarı bulunmadığı için okul adı uydurulmaz.
 - Uzun çizelgeler sayfa taşmasına göre tekrarlanan başlık satırlarıyla düzenlenir.
 
+## Haftalık program Excel içe aktarma
+
+- İdare, seçilen dönem için uygulamadaki şube ve ders saatlerine göre oluşturulan ayrı bir haftalık program şablonu indirir. Her şubenin ayrı sayfası vardır; günler satırlarda, ders saatleri sütunlardadır.
+- Dolu hücreye uygulamadaki ders adı yazılır. İsteğe bağlı olarak `Ders Adı | Öğretmen Ad Soyad` girilebilir. Öğretmen adı verilmezse dersin mevcut öğretmen ataması kullanılır.
+- Ders ve öğretmen adları mevcut okul kayıtlarıyla tam eşleşmelidir. Bilinmeyen ders, farklı öğretmen, tanımsız gün/saat, öğretmen veya şube çakışması, eksik haftalık ders saati ve uygunluk kuralı ihlali önizlemede gösterilir.
+- Dosya önce doğrulanır ve önizlenir. Yönetici onayından sonra program yeni ders taslağı olarak kaydedilir; mevcut taslak yerini alır, yayımlanmış sürümler geçmişte kalır.
+- İçe aktarma çalışma kitabındaki başlık ve sayfa yapısı sabit şablona bağlıdır. Ekran görüntüsü veya şablon dışı, birleştirilmiş hücre düzenleri doğrudan okunmaz; mevcut program bu şablona aktarılmalıdır.
+
 ## İlk sürüm dışında kalanlar
 
 - Dosyadan kullanıcı adı/parola veya oturum bilgisi oluşturma.

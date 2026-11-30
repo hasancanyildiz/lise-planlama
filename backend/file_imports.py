@@ -185,7 +185,7 @@ def database_fingerprint(db: Database, term_id: int) -> str:
         ).order_by(Teacher.id)
     ).all()
     sections = db.execute(
-        select(Section.id, Section.name)
+        select(Section.id, Section.name, Section.deleted_at.is_not(None))
         .where(Section.term_id == term_id)
         .order_by(Section.id)
     ).all()
@@ -196,7 +196,7 @@ def database_fingerprint(db: Database, term_id: int) -> str:
             SectionLesson.max_block_size, SectionLesson.teacher_id,
         )
         .join(Section, Section.id == SectionLesson.section_id)
-        .where(Section.term_id == term_id)
+        .where(Section.term_id == term_id, Section.deleted_at.is_(None))
         .order_by(SectionLesson.id)
     ).all()
     payload = {
@@ -261,11 +261,13 @@ def preview_workbook(
         issues.append("Çalışma kitabında aktarılacak veri satırı bulunamadı.")
 
     teachers = list(db.scalars(select(Teacher).order_by(Teacher.id)))
-    sections = list(db.scalars(select(Section).where(Section.term_id == term_id)))
+    term_sections = list(db.scalars(select(Section).where(Section.term_id == term_id)))
+    sections = [section for section in term_sections if section.deleted_at is None]
+    archived_names = {normalized(section.name) for section in term_sections if section.deleted_at is not None}
     existing_lessons = list(db.scalars(
         select(SectionLesson)
         .join(Section, Section.id == SectionLesson.section_id)
-        .where(Section.term_id == term_id)
+        .where(Section.term_id == term_id, Section.deleted_at.is_(None))
     ))
 
     teacher_keys: dict[tuple[str, str], list[Teacher]] = defaultdict(list)
@@ -318,6 +320,8 @@ def preview_workbook(
     for row in section_rows:
         name = text_value(row, "Şube", required=True, maximum=40)
         row.data["name"] = name
+        if normalized(name) in archived_names:
+            row.error("Şube", "Bu şube çöp kutusunda. İçe aktarmadan önce geri yükleyin.")
         if name:
             imported_section_rows[normalized(name)].append(row)
     for key, duplicates in imported_section_rows.items():
@@ -500,7 +504,7 @@ def preview_workbook(
     other_term_loads = db.execute(
         select(SectionLesson.teacher_id, Section.term_id, func.sum(SectionLesson.weekly_hours))
         .join(Section, Section.id == SectionLesson.section_id)
-        .where(SectionLesson.teacher_id.is_not(None), Section.term_id != term_id)
+        .where(SectionLesson.teacher_id.is_not(None), Section.term_id != term_id, Section.deleted_at.is_(None))
         .group_by(SectionLesson.teacher_id, Section.term_id)
     ).all()
     highest_other_term_load: dict[int, int] = defaultdict(int)
@@ -625,7 +629,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
                 teacher.duty_exempt = duty_exempt.casefold() == "evet"
 
     sections = list(db.scalars(
-        select(Section).where(Section.term_id == term_id).order_by(Section.id).with_for_update()
+        select(Section).where(Section.term_id == term_id, Section.deleted_at.is_(None)).order_by(Section.id).with_for_update()
     ))
     section_by_key = {normalized(section.name): section for section in sections}
     for row in preview.rows:
@@ -642,7 +646,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
     existing_lessons = list(db.scalars(
         select(SectionLesson)
         .join(Section, Section.id == SectionLesson.section_id)
-        .where(Section.term_id == term_id)
+        .where(Section.term_id == term_id, Section.deleted_at.is_(None))
         .order_by(SectionLesson.id)
         .with_for_update(of=SectionLesson)
     ))
@@ -704,6 +708,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
         select(Teacher.id, Section.term_id, func.sum(SectionLesson.weekly_hours))
         .join(SectionLesson, SectionLesson.teacher_id == Teacher.id)
         .join(Section, Section.id == SectionLesson.section_id)
+        .where(Section.deleted_at.is_(None))
         .group_by(Teacher.id, Section.term_id)
     ).all()
     teacher_by_id = {teacher.id: teacher for teacher in teacher_by_key.values()}
@@ -733,10 +738,10 @@ def lock_import_data(db: Database, term_id: int) -> None:
     term = db.scalar(select(SchoolTerm).where(SchoolTerm.id == term_id).with_for_update())
     if term is None:
         raise HTTPException(status_code=404, detail="Dönem bulunamadı.")
-    list(db.scalars(select(Teacher).order_by(Teacher.id).with_for_update()))
     list(db.scalars(
         select(Section).where(Section.term_id == term_id).order_by(Section.id).with_for_update()
     ))
+    list(db.scalars(select(Teacher).order_by(Teacher.id).with_for_update()))
     list(db.scalars(
         select(SectionLesson)
         .join(Section, Section.id == SectionLesson.section_id)

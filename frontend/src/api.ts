@@ -48,6 +48,34 @@ export function remove(path: string): Promise<void> {
   return write<void>('DELETE', path)
 }
 
+export function uploadFile<T>(path: string, body: FormData): Promise<T> {
+  return api<T>(path, {
+    method: 'POST',
+    headers: { 'X-Lise-Request': '1' },
+    body,
+  })
+}
+
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  const response = await fetch(path)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const message = typeof body?.detail === 'string'
+      ? body.detail
+      : 'Dosya indirilemedi.'
+    throw new HttpError(response.status, message)
+  }
+
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 function write<T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: object): Promise<T> {
   return api<T>(path, {
     method,

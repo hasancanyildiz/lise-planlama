@@ -1,6 +1,9 @@
 alembic==1.20.1
 fastapi==0.165.0
 ortools==9.15.6755
+openpyxl==3.1.5
+python-multipart==0.0.34
+python-docx==1.2.0
 psycopg[binary]==3.3.9
 pwdlib[argon2]==0.4.2
 pydantic==2.14.4

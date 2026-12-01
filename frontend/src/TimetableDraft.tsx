@@ -17,6 +17,9 @@ type UnmetPreference = {
 }
 
 type Draft = {
+  manual?: boolean
+  remaining_hours?: number | null
+  fixed_placements?: [number, number][]
   generated_at: string
   edited_at: string | null
   revision: number
@@ -26,6 +29,19 @@ type Draft = {
   teacher_gaps: number
   section_gaps: number
   optimal: boolean
+}
+
+type InvalidPlacement = {
+  lesson_id: number
+  slot_id: number
+  label: string
+  reason: string
+}
+
+type GenerationReadiness = {
+  teacher_count: number
+  missing_teachers: string[]
+  invalid_placements: InvalidPlacement[]
 }
 
 const generatedDate = new Intl.DateTimeFormat('tr-TR', {
@@ -45,7 +61,10 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   const [editing, setEditing] = useState<TimetablePlacement | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [editError, setEditError] = useState('')
+  const [readiness, setReadiness] = useState<GenerationReadiness | null>(null)
+  const [refresh, setRefresh] = useState(0)
   const path = '/api/terms/' + termId + '/timetable/draft'
+  const blocked = !readiness || readiness.missing_teachers.length > 0 || readiness.invalid_placements.length > 0
 
   const reportError = useCallback((failure: unknown) => {
     if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
@@ -54,12 +73,25 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
 
   useEffect(() => {
     const controller = new AbortController()
-    void api<Draft | null>(path, { signal: controller.signal })
-      .then(setDraft)
+    const options = { signal: controller.signal }
+    void Promise.all([
+      api<Draft | null>(path, options),
+      api<GenerationReadiness>(path + '/readiness', options),
+    ])
+      .then(([nextDraft, nextReadiness]) => {
+        setDraft(nextDraft)
+        setReadiness(nextReadiness)
+      })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [path, reportError])
+  }, [path, refresh, reportError])
+
+  function reloadDraft() {
+    setLoading(true)
+    setReadiness(null)
+    setRefresh((value) => value + 1)
+  }
 
   async function generate() {
     setGenerating(true)
@@ -70,8 +102,29 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       setNotice('Haftalık ders programı taslağı kaydedildi.')
     } catch (failure) {
       reportError(failure)
+      if (failure instanceof HttpError && failure.status === 409) reloadDraft()
     } finally {
       setGenerating(false)
+    }
+  }
+
+  async function removeInvalidPlacement(item: InvalidPlacement) {
+    if (!draft || !window.confirm(`${item.label}\nBu yerleşim taslaktan kaldırılsın mı?`)) return
+    setSavingEdit(true)
+    setError('')
+    setNotice('')
+    try {
+      setDraft(await put<Draft>(path + '/invalid-placement', {
+        revision: draft.revision, lesson_id: item.lesson_id, slot_id: item.slot_id,
+      }))
+      setEditing(null)
+      setNotice('Geçersiz sabit yerleşim taslaktan kaldırıldı.')
+      reloadDraft()
+    } catch (failure) {
+      reportError(failure)
+      if (failure instanceof HttpError && failure.status === 409) reloadDraft()
+    } finally {
+      setSavingEdit(false)
     }
   }
 
@@ -94,12 +147,42 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   return (
     <section className="card section-lessons" aria-labelledby="timetable-draft-heading">
       <h2 id="timetable-draft-heading">Haftalık ders taslağı</h2>
-      <div>
-        <button className="primary" type="button" disabled={loading || generating || savingEdit || !ready}
+      <div className="actions">
+        <button className="primary" type="button" disabled={loading || generating || savingEdit || !ready || blocked}
           onClick={() => void generate()}>
-          {generating ? 'Taslak hazırlanıyor…' : draft ? 'Taslağı yeniden üret' : 'Ders taslağı üret'}
+          {generating ? 'Taslak hazırlanıyor…' : draft?.manual ? 'Kalan dersleri otomatik yerleştir' : draft ? 'Taslağı yeniden üret' : 'Ders taslağı üret'}
         </button>
+        <button className="secondary" type="button" disabled={loading || generating || savingEdit}
+          onClick={() => { setError(''); setEditing(null); reloadDraft() }}>Üretim kontrolünü yenile</button>
       </div>
+      {readiness && readiness.teacher_count > 0 && (
+        <section className="timetable-issues">
+          <h3>Öğretmen uygunluk onayı</h3>
+          <p>{readiness.teacher_count - readiness.missing_teachers.length}/{readiness.teacher_count} öğretmen onaylandı.</p>
+          {readiness.missing_teachers.length > 0 && <>
+            <p>Öğretmenler → Program ve uygunluk ekranından şu öğretmenlerin uygunluğunu onaylayın.</p>
+            <ul>{readiness.missing_teachers.map((name, index) => <li key={index}>{name}</li>)}</ul>
+          </>}
+        </section>
+      )}
+      {readiness && readiness.invalid_placements.length > 0 && (
+        <section className="timetable-issues">
+          <h3>Geçersiz sabit yerleşimler</h3>
+          <ul className="duty-assignments">{readiness.invalid_placements.map((item) => (
+            <li key={item.lesson_id + '/' + item.slot_id}>
+              <span>{item.label}. {item.reason}</span>
+              <button className="secondary" type="button" disabled={loading || generating || savingEdit}
+                aria-label={item.label + ' yerleşimini kaldır'}
+                onClick={() => void removeInvalidPlacement(item)}>Yerleşimi kaldır</button>
+            </li>
+          ))}</ul>
+        </section>
+      )}
+      {draft?.manual && <p className="muted">
+        Sabitlenen saatler yerinde kalır. Sistem kalan dersleri uygun saatlere yerleştirir.
+        {(draft.remaining_hours ?? 0) > 0 && ` Yerleştirilmesi gereken ${draft.remaining_hours} ders saati var.`}
+      </p>}
+      {(draft?.fixed_placements?.length ?? 0) > 0 && <p className="muted">Sabit tutulan ders saati: {draft?.fixed_placements?.length}</p>}
       {loading && <p role="status">Kayıtlı taslak kontrol ediliyor…</p>}
       {generating && <p role="status">Zorunlu kurallar, öğretmen tercihleri ve ders boşlukları değerlendiriliyor…</p>}
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
@@ -135,7 +218,8 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             </section>
           )}
           <TimetablePublication termId={termId} revision={draft.revision}
-            disabled={!ready || generating || savingEdit} onSessionExpired={onSessionExpired} />
+            disabled={!ready || loading || generating || savingEdit || Boolean(readiness?.invalid_placements.length) ||
+              (draft.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
         </>
       )}
     </section>

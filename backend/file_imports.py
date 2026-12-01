@@ -8,11 +8,13 @@ from zipfile import ZipFile
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from openpyxl import load_workbook
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from accounts import Database, require_admin, require_app_header
 from models import SchoolTerm, Section, SectionLesson, Teacher
+from school_curriculum import school_lesson_key, school_lesson_name, school_section_key
+from teacher_workload import term_loads
 
 
 router = APIRouter(
@@ -177,6 +179,59 @@ def display_value(value: object) -> str:
     return str(value)
 
 
+def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
+    """Read the lesson summaries of the school's printed class report."""
+    rows = []
+    found = set()
+    summaries = set()
+    section_pattern = re.compile(r"Sınıf Kodu\s*:?\s*((?:9|10|11|12)\s*[/\-]\s*[A-ZÇĞİÖŞÜ]+)", re.IGNORECASE)
+    for sheet in workbook.worksheets:
+        if sheet.max_column is not None and sheet.max_column < 5:
+            continue
+        section = None
+        in_summary = False
+        for number, cells in enumerate(sheet.iter_rows(max_row=5001, max_col=5), start=1):
+            first, lesson, hours, _room, teacher = [cell.value for cell in cells]
+            if number == 5001:
+                if any(cell.value is not None for cell in cells) or (sheet.max_row or 0) > 5000:
+                    issues.append(f"{sheet.title}: Okul raporu en fazla 5000 satır olabilir.")
+                break
+            match = section_pattern.fullmatch(first.strip()) if isinstance(first, str) else None
+            if match:
+                section = re.sub(r"\s+", "", match[1]).replace("/", "-").upper()
+                if section in found:
+                    issues.append(f"{sheet.title} · {number}. satır: {section} şubesi birden fazla kez geçiyor.")
+                found.add(section)
+                rows.append(RowState("Subeler", number, {"Şube": section, "Kaynak Sayfa": sheet.title}))
+                in_summary = False
+                continue
+            if section is None:
+                continue
+            if (lesson, hours, teacher) == ("Ders", "HDS", "Öğretmen Adı"):
+                in_summary = True
+                continue
+            if not in_summary or not re.fullmatch(r"\d+(?:\.0)?", str(first)):
+                continue
+            state = RowState("Dersler", number, {
+                "Şube": section, "Ders": school_lesson_name(lesson) if isinstance(lesson, str) else lesson,
+                "Haftalık Saat": hours, "Excel Ders Kodu": lesson,
+                "Excel'deki Öğretmenler": teacher, "Kaynak Sayfa": sheet.title,
+            })
+            if any(cell.data_type == "f" for cell in cells):
+                state.error("Satır", "Formül hücreleri desteklenmez.")
+            if lesson:
+                summaries.add(section)
+            rows.append(state)
+    if not found:
+        issues.append("Şablon sayfaları veya okul raporunda Sınıf Kodu başlığı bulunamadı.")
+    if found - summaries:
+        issues.append("Ders özeti bulunamayan şubeler: " + ", ".join(sorted(found - summaries)) + ".")
+    if len(rows) > MAX_IMPORT_ROWS:
+        issues.append(f"Okul raporunda en fazla {MAX_IMPORT_ROWS} şube ve ders kaydı kabul edilir.")
+        return []
+    return rows
+
+
 def database_fingerprint(db: Database, term_id: int) -> str:
     teachers = db.execute(
         select(
@@ -193,7 +248,7 @@ def database_fingerprint(db: Database, term_id: int) -> str:
         select(
             SectionLesson.id, SectionLesson.section_id, SectionLesson.name,
             SectionLesson.weekly_hours, SectionLesson.daily_limit,
-            SectionLesson.max_block_size, SectionLesson.teacher_id,
+            SectionLesson.max_block_size, SectionLesson.teacher_id, SectionLesson.co_teacher_id, SectionLesson.third_teacher_id,
         )
         .join(Section, Section.id == SectionLesson.section_id)
         .where(Section.term_id == term_id, Section.deleted_at.is_(None))
@@ -240,16 +295,20 @@ def preview_workbook(
     expected = set(REQUIRED_SHEETS) | {"Kullanim"}
     missing = set(REQUIRED_SHEETS) - set(workbook.sheetnames)
     unknown = set(workbook.sheetnames) - expected
-    if missing:
-        issues.append("Eksik sayfalar: " + ", ".join(sorted(missing)) + ".")
-    if unknown:
-        issues.append("Şablonda bulunmayan sayfalar: " + ", ".join(sorted(unknown)) + ".")
-
     states: list[RowState] = []
-    if not missing and not unknown:
-        for name, headers in REQUIRED_SHEETS.items():
-            states.extend(row_values(workbook[name], headers, name, issues))
-    workbook.close()
+    try:
+        if set(REQUIRED_SHEETS).isdisjoint(workbook.sheetnames):
+            states = school_report_rows(workbook, issues)
+        elif missing or unknown:
+            if missing:
+                issues.append("Eksik sayfalar: " + ", ".join(sorted(missing)) + ".")
+            if unknown:
+                issues.append("Şablonda bulunmayan sayfalar: " + ", ".join(sorted(unknown)) + ".")
+        else:
+            for name, headers in REQUIRED_SHEETS.items():
+                states.extend(row_values(workbook[name], headers, name, issues))
+    finally:
+        workbook.close()
 
     if issues:
         return build_response(filename, term_id, states, issues, file_digest, data_digest)
@@ -263,7 +322,7 @@ def preview_workbook(
     teachers = list(db.scalars(select(Teacher).order_by(Teacher.id)))
     term_sections = list(db.scalars(select(Section).where(Section.term_id == term_id)))
     sections = [section for section in term_sections if section.deleted_at is None]
-    archived_names = {normalized(section.name) for section in term_sections if section.deleted_at is not None}
+    archived_names = {school_section_key(section.name) for section in term_sections if section.deleted_at is not None}
     existing_lessons = list(db.scalars(
         select(SectionLesson)
         .join(Section, Section.id == SectionLesson.section_id)
@@ -315,15 +374,15 @@ def preview_workbook(
 
     section_keys: dict[str, list[Section]] = defaultdict(list)
     for section in sections:
-        section_keys[normalized(section.name)].append(section)
+        section_keys[school_section_key(section.name)].append(section)
     imported_section_rows: dict[str, list[RowState]] = defaultdict(list)
     for row in section_rows:
         name = text_value(row, "Şube", required=True, maximum=40)
         row.data["name"] = name
-        if normalized(name) in archived_names:
+        if school_section_key(name) in archived_names:
             row.error("Şube", "Bu şube çöp kutusunda. İçe aktarmadan önce geri yükleyin.")
         if name:
-            imported_section_rows[normalized(name)].append(row)
+            imported_section_rows[school_section_key(name)].append(row)
     for key, duplicates in imported_section_rows.items():
         if len(duplicates) > 1:
             for row in duplicates:
@@ -349,7 +408,7 @@ def preview_workbook(
     section_by_id = {section.id: section for section in sections}
     for lesson in existing_lessons:
         section = section_by_id[lesson.section_id]
-        db_lesson_keys[(section.id, normalized(lesson.name))].append(lesson)
+        db_lesson_keys[(section.id, school_lesson_key(lesson.name))].append(lesson)
     imported_lesson_keys: dict[tuple[str, str], list[RowState]] = defaultdict(list)
     teacher_name_index: dict[str, list[tuple[tuple[str, str], Teacher | None, RowState | None]]] = defaultdict(list)
     for key, matching in teacher_keys.items():
@@ -374,7 +433,7 @@ def preview_workbook(
             if max_block > min(daily_limit, weekly_hours):
                 row.error("Art Arda Blok Üst Sınırı", "Bu değer günlük sınırı ve haftalık saat sayısını aşamaz.")
 
-        section_key = normalized(section_name)
+        section_key = school_section_key(section_name)
         section_target = section_ref.get(section_key)
         if section_name and section_target is None:
             row.error("Şube", "Şube ne dosyada ne de seçilen dönemde bulunuyor.")
@@ -395,10 +454,10 @@ def preview_workbook(
                     row.error("Öğretmen Ad Soyad", "Eşleşen öğretmenin Ogretmenler satırındaki hatalar düzeltilmeli.")
 
         if section_target is not None and lesson_name:
-            import_key = (section_key, normalized(lesson_name))
+            import_key = (section_key, school_lesson_key(lesson_name))
             imported_lesson_keys[import_key].append(row)
             if section_target[0] == "existing":
-                matches = db_lesson_keys.get((int(section_target[1]), normalized(lesson_name)), [])
+                matches = db_lesson_keys.get((int(section_target[1]), school_lesson_key(lesson_name)), [])
                 if len(matches) > 1:
                     row.error("Ders", "Şubede aynı ders adına sahip birden fazla kayıt var.")
                 row.action = "Güncellenecek" if matches else "Yeni kayıt"
@@ -455,22 +514,26 @@ def preview_workbook(
     consumed_lesson_rows: set[int] = set()
     for lesson in existing_lessons:
         section = section_by_id[lesson.section_id]
-        section_key = normalized(section.name)
-        lesson_key = (section_key, normalized(lesson.name))
+        section_key = school_section_key(section.name)
+        lesson_key = (section_key, school_lesson_key(lesson.name))
         candidates = imported_lesson_keys.get(lesson_key, [])
         imported = candidates[0] if len(candidates) == 1 and not candidates[0].errors else None
         hours = lesson.weekly_hours
         ref = ("existing", lesson.teacher_id) if lesson.teacher_id is not None else None
+        co_ref = ("existing", lesson.co_teacher_id) if lesson.co_teacher_id is not None else None
+        third_ref = ("existing", lesson.third_teacher_id) if lesson.third_teacher_id is not None else None
         if imported is not None:
             consumed_lesson_rows.add(id(imported))
             hours = imported.data["weekly_hours"]
             target = imported.data["teacher_target"]
             if target is not None:
                 ref = imported_teacher_ref(target)
-            if ref is not None:
-                import_rows_by_teacher[ref].append(imported)
-        if ref is not None:
-            load_by_teacher[ref] += int(hours)
+                if ref is not None and ref in (co_ref, third_ref):
+                    imported.error("Öğretmen", "Bu kişi zaten dersin ortak öğretmeni. Atamayı Öğretmenler ekranından güncelleyin.")
+            for assignment in {ref, co_ref, third_ref} - {None}:
+                import_rows_by_teacher[assignment].append(imported)
+        for assignment in {ref, co_ref, third_ref} - {None}:
+            load_by_teacher[assignment] += int(hours)
 
     for row in lesson_rows:
         if id(row) in consumed_lesson_rows or row.errors:
@@ -479,7 +542,7 @@ def preview_workbook(
         is_existing_section = section_target is not None and section_target[0] == "existing"
         existing_lesson = None
         if is_existing_section:
-            matches = db_lesson_keys.get((int(section_target[1]), normalized(str(row.data["lesson"]))), [])
+            matches = db_lesson_keys.get((int(section_target[1]), school_lesson_key(str(row.data["lesson"]))), [])
             existing_lesson = matches[0] if len(matches) == 1 else None
         if existing_lesson is not None:
             # This row was retained above as part of the existing schedule.
@@ -501,12 +564,7 @@ def preview_workbook(
             elif teacher_row_for_ref.get(ref) is not None:
                 teacher_row_for_ref[ref].error("Haftalık Ders Üst Sınırı", message)
 
-    other_term_loads = db.execute(
-        select(SectionLesson.teacher_id, Section.term_id, func.sum(SectionLesson.weekly_hours))
-        .join(Section, Section.id == SectionLesson.section_id)
-        .where(SectionLesson.teacher_id.is_not(None), Section.term_id != term_id, Section.deleted_at.is_(None))
-        .group_by(SectionLesson.teacher_id, Section.term_id)
-    ).all()
+    other_term_loads = db.execute(term_loads().where(Section.term_id != term_id)).all()
     highest_other_term_load: dict[int, int] = defaultdict(int)
     for teacher_id, _other_term_id, hours in other_term_loads:
         highest_other_term_load[teacher_id] = max(highest_other_term_load[teacher_id], hours)
@@ -631,12 +689,12 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
     sections = list(db.scalars(
         select(Section).where(Section.term_id == term_id, Section.deleted_at.is_(None)).order_by(Section.id).with_for_update()
     ))
-    section_by_key = {normalized(section.name): section for section in sections}
+    section_by_key = {school_section_key(section.name): section for section in sections}
     for row in preview.rows:
         if row.sheet != "Subeler":
             continue
         name = clean_value(row, "Şube")
-        key = normalized(name)
+        key = school_section_key(name)
         if key not in section_by_key:
             section = Section(term_id=term_id, name=name)
             db.add(section)
@@ -651,7 +709,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
         .with_for_update(of=SectionLesson)
     ))
     lesson_by_key = {
-        (lesson.section_id, normalized(lesson.name)): lesson
+        (lesson.section_id, school_lesson_key(lesson.name)): lesson
         for lesson in existing_lessons
     }
 
@@ -659,9 +717,9 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
         if row.sheet != "Dersler":
             continue
         section_name = clean_value(row, "Şube")
-        section = section_by_key[normalized(section_name)]
+        section = section_by_key[school_section_key(section_name)]
         lesson_name = clean_value(row, "Ders")
-        key = (section.id, normalized(lesson_name))
+        key = (section.id, school_lesson_key(lesson_name))
         lesson = lesson_by_key.get(key)
         is_new = lesson is None
         weekly_hours = int(clean_value(row, "Haftalık Saat"))
@@ -704,13 +762,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
             lesson.teacher_id = None
 
     db.flush()
-    loads = db.execute(
-        select(Teacher.id, Section.term_id, func.sum(SectionLesson.weekly_hours))
-        .join(SectionLesson, SectionLesson.teacher_id == Teacher.id)
-        .join(Section, Section.id == SectionLesson.section_id)
-        .where(Section.deleted_at.is_(None))
-        .group_by(Teacher.id, Section.term_id)
-    ).all()
+    loads = db.execute(term_loads()).all()
     teacher_by_id = {teacher.id: teacher for teacher in teacher_by_key.values()}
     for teacher_id, _assigned_term_id, assigned_hours in loads:
         teacher = teacher_by_id[teacher_id]

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { weekdays } from './calendarData'
+import { placementTeacherNames, weekdays } from './calendarData'
 import type { LessonSlot } from './calendarData'
 import type { TimetablePlacement } from './TimetableWeek'
 
@@ -32,8 +32,10 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
   const [destination, setDestination] = useState('')
   const slotById = new Map(slots.map((slot) => [slot.id, slot]))
   const from = slotById.get(source.slot_id)
+  const sourceTeachers = new Set([source.teacher_id, source.co_teacher_id, source.third_teacher_id].filter((id) => id != null))
   const busySlots = new Set(placements.filter((item) =>
-    item.teacher_id === source.teacher_id || item.section_id === source.section_id
+    [item.teacher_id, item.co_teacher_id, item.third_teacher_id].some((id) => id != null && sourceTeachers.has(id))
+      || item.section_id === source.section_id
   ).map((item) => item.slot_id))
   const availableSlots = slots.filter((slot) => !busySlots.has(slot.id))
   const partners = placements.flatMap((item) => {
@@ -64,7 +66,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
     <dialog ref={dialog} className="card timetable-edit" aria-labelledby="timetable-edit-heading"
       onCancel={(event) => { event.preventDefault(); if (!pending) onClose() }}>
       <h3 id="timetable-edit-heading">Dersi düzenle</h3>
-      <p><strong>{source.lesson_name}</strong> · {source.section_name} · {source.teacher_name}</p>
+      <p><strong>{source.lesson_name}</strong> · {source.section_name} · {placementTeacherNames(source)}</p>
       {from && <p className="muted">{slotLabel(from)}</p>}
       <form onSubmit={submit}>
         <label>İşlem
@@ -86,7 +88,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
                 ? availableSlots.map((slot) => <option key={slot.id} value={slot.id}>{slotLabel(slot)}</option>)
                 : partners.map(({ item, slot, value }) => (
                   <option key={value} value={value}>
-                    {item.section_name} · {item.lesson_name} · {item.teacher_name} · {slotLabel(slot)}
+                    {item.section_name} · {item.lesson_name} · {placementTeacherNames(item)} · {slotLabel(slot)}
                   </option>
                 ))}
             </select>

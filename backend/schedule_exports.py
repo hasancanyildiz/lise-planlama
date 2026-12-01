@@ -165,12 +165,12 @@ def duty_excel(term_name: str, version: int, published_at: datetime,
 def timetable_data(schedule: TimetableSchedule, view: str, target_id: int | None):
     slots = {slot.id: slot for slot in schedule.slots}
     placements = schedule.placements
-    teachers = {item.teacher_id: item.teacher_name for item in placements}
+    teachers = {id_: name for item in placements for id_, name in item.teacher_entries.items()}
     sections = {item.section_id: item.section_name for item in placements}
     if view == "teacher":
         if target_id is None or target_id not in teachers:
             raise HTTPException(404, "Bu sürümde seçilen öğretmenin programı bulunamadı.")
-        placements = [item for item in placements if item.teacher_id == target_id]
+        placements = [item for item in placements if target_id in item.teacher_ids]
         title = teachers[target_id]
         label = "Öğretmen programı"
     elif view == "section":
@@ -186,7 +186,8 @@ def timetable_data(schedule: TimetableSchedule, view: str, target_id: int | None
     periods = sorted({slot.period_number for slot in schedule.slots})
     by_slot: dict[tuple[int, int], object] = {}
     for placement in placements:
-        by_slot[(placement.teacher_id if view == "teacher" else placement.section_id, placement.slot_id)] = placement
+        group_id = target_id if view == "teacher" else placement.section_id
+        by_slot[(group_id, placement.slot_id)] = placement
     return slots, placements, teachers, sections, days, periods, by_slot, label, title
 
 
@@ -199,8 +200,9 @@ def timetable_grid_rows(schedule: TimetableSchedule, view: str, target_id: int |
     grouped = groups if groups is not None else [(target_id or 0, title)]
     placement_index = {}
     for placement in placements:
-        group_id = placement.teacher_id if view == "teacher" else placement.section_id
-        placement_index[(group_id, placement.slot_id)] = placement
+        group_ids = placement.teacher_ids if view == "teacher" else (placement.section_id,)
+        for group_id in group_ids:
+            placement_index[(group_id, placement.slot_id)] = placement
     for group_id, group_name in grouped:
         for period in periods:
             row = [group_name, str(period)] if groups is not None else [str(period)]
@@ -218,7 +220,7 @@ def timetable_grid_rows(schedule: TimetableSchedule, view: str, target_id: int |
                 if view == "teacher":
                     cell += f"\n{placement.section_name}"
                 else:
-                    cell += f"\n{placement.teacher_name}"
+                    cell += f"\n{placement.teacher_label}"
                 row.append(cell)
             rows.append(row)
     headers = (["Öğretmen", "Ders saati"] if groups is not None and view == "school" else
@@ -232,7 +234,10 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
     if view == "school":
         sheets = [
             ("Şube programı", "section", sorted({item.section_id: item.section_name for item in schedule.placements}.items(), key=lambda pair: pair[1])),
-            ("Öğretmen programı", "teacher", sorted({item.teacher_id: item.teacher_name for item in schedule.placements}.items(), key=lambda pair: pair[1])),
+            ("Öğretmen programı", "teacher", sorted(
+                {id_: name for item in schedule.placements for id_, name in item.teacher_entries.items()}.items(),
+                key=lambda pair: pair[1],
+            )),
         ]
         for index, (sheet_name, grid_view, groups) in enumerate(sheets):
             sheet = workbook.active if index == 0 else workbook.create_sheet()
@@ -244,8 +249,9 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
             periods = sorted({slot.period_number for slot in schedule.slots})
             by_group_slot = {}
             for placement in schedule.placements:
-                group_id = placement.section_id if sheet_view == "section" else placement.teacher_id
-                by_group_slot[(group_id, placement.slot_id)] = placement
+                group_ids = (placement.section_id,) if sheet_view == "section" else placement.teacher_ids
+                for group_id in group_ids:
+                    by_group_slot[(group_id, placement.slot_id)] = placement
             for group_id, group_name in groups:
                 for period in periods:
                     row = [group_name, str(period)]
@@ -257,7 +263,7 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
                             row.append("")
                             continue
                         value = f"{local_time(slot.start_time)}–{local_time(slot.end_time)}\n{placement.lesson_name}"
-                        value += f"\n{placement.teacher_name if sheet_view == 'section' else placement.section_name}"
+                        value += f"\n{placement.teacher_label if sheet_view == 'section' else placement.section_name}"
                         row.append(value)
                     rows.append(row)
             headers = ["Şube" if sheet_view == "section" else "Öğretmen", "Ders saati"] + [weekdays[day - 1] for day in days]
@@ -269,7 +275,7 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
         sheet = workbook.active
         if view == "teacher":
             sheet.title = "Öğretmen programı"
-            group_name = next(item.teacher_name for item in schedule.placements if item.teacher_id == target_id)
+            group_name = next(item.teacher_entries[target_id] for item in schedule.placements if target_id in item.teacher_entries)
             groups = None
             filter_view = "teacher"
         else:
@@ -426,7 +432,7 @@ def timetable_docx(term_name: str, version: int, published_at: datetime,
             rows.append([
                 weekdays[slot.weekday - 1], str(slot.period_number),
                 f"{local_time(slot.start_time)}–{local_time(slot.end_time)}",
-                item.section_name, item.lesson_name, item.teacher_name,
+                item.section_name, item.lesson_name, item.teacher_label,
             ])
         widths = [1.1, 0.9, 1.25, 1.0, 2.4, 1.9]
     elif view == "teacher":
@@ -454,7 +460,7 @@ def timetable_docx(term_name: str, version: int, published_at: datetime,
             rows.append([
                 weekdays[slot.weekday - 1], str(slot.period_number),
                 f"{local_time(slot.start_time)}–{local_time(slot.end_time)}",
-                item.lesson_name, item.teacher_name,
+                item.lesson_name, item.teacher_label,
             ])
         widths = [1.3, 1.0, 1.5, 3.0, 2.0]
     docx_table(document, headers, rows, widths)

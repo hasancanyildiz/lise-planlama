@@ -16,6 +16,8 @@ from school_calendar import router as school_calendar_router
 from schedule_exports import router as schedule_exports_router
 from sections import router as sections_router
 from teacher_availability import router as teacher_availability_router
+from teacher_imports import router as teacher_imports_router
+from teacher_timetable_imports import router as teacher_timetable_imports_router
 from timetable_constraints import router as timetable_constraints_router
 from timetable_imports import router as timetable_imports_router
 from timetable_drafts import router as timetable_drafts_router
@@ -34,6 +36,8 @@ app.include_router(school_calendar_router)
 app.include_router(schedule_exports_router)
 app.include_router(sections_router)
 app.include_router(teacher_availability_router)
+app.include_router(teacher_imports_router)
+app.include_router(teacher_timetable_imports_router)
 app.include_router(timetable_preflight_router)
 app.include_router(timetable_constraints_router)
 app.include_router(timetable_imports_router)

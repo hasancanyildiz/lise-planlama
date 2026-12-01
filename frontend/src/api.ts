@@ -11,8 +11,11 @@ export type Teacher = {
   phone: string | null
   username: string | null
   max_weekly_lessons: number | null
+  target_weekly_lessons: number | null
   duty_exempt: boolean
 }
+
+export type TeacherCredentials = Teacher & { temporary_password: string | null }
 
 export class HttpError extends Error {
   readonly status: number

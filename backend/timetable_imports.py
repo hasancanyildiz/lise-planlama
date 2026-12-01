@@ -27,6 +27,7 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
 MAX_ARCHIVE_ITEMS = 200
 GUIDE_SHEET = "Kullanim"
+EXAMPLE_SHEET = "Örnek Program"
 SHEET_PREFIX = "Sube "
 HEADER_FILL = PatternFill("solid", fgColor="245646")
 HEADER_FONT = Font(color="FFFFFF", bold=True)
@@ -102,7 +103,9 @@ def template_book(term_name: str, inputs: TimetableInputs) -> bytes:
         cell.font = HEADER_FONT
     guide_rows = [
         ("Dönem", term_name),
+        ("Doldurulmuş örnek", "'Örnek Program' sayfasında hücrelerin nasıl doldurulacağını görebilirsiniz. Kendi programınızı 'Sube' sayfalarına girin."),
         ("Sayfalar", "Her şube için ayrı bir 'Sube 1', 'Sube 2' sayfası oluşturuldu. Sayfa adlarını değiştirmeyin."),
+        ("Şube adı (B1)", "Her Sube sayfasının sol üstünde, A1 hücresindeki 'Şube' başlığının hemen sağında şube adı hazır yazılıdır (ör. B1: 9-A)."),
         ("Program hücresi", "Boş ders saatini boş bırakın. Dolu hücreye Ders Adı yazın; öğretmen adı eklemek isterseniz 'Ders Adı | Öğretmen Ad Soyad' biçimini kullanın."),
         ("Ders ve öğretmen adları", "Ders adları ve öğretmen adları uygulamadaki kayıtlarla eşleşmelidir. Öğretmen adı yazılırsa o ders için uygulamada atanmış öğretmenle aynı olmalıdır."),
         ("Başlıklar", "Gün ve ders saati başlıkları uygulama tarafından hazırlanmıştır; değiştirmeyin. Gün veya saat olmayan hücreleri boş bırakın."),
@@ -116,6 +119,28 @@ def template_book(term_name: str, inputs: TimetableInputs) -> bytes:
         for cell in row:
             cell.alignment = Alignment(vertical="top", wrap_text=True)
 
+    example = workbook.create_sheet(EXAMPLE_SHEET)
+    example.sheet_view.showGridLines = False
+    example["A1"], example["B1"] = "Şube", "9-A"
+    example["A1"].font = Font(bold=True, color="245646")
+    example["B1"].font = Font(bold=True, color="245646")
+    example.merge_cells("A2:D2")
+    example["A2"] = "Örnek adlar gösterim içindir. Kendi programınızı ilgili Sube sayfasına yazın."
+    example.append([])
+    example.append(["Gün", "1. Ders", "2. Ders", "3. Ders"])
+    example.append(["Pazartesi", "Matematik", "Fizik | Ayşe Yılmaz", None])
+    example.append(["Salı", "İngilizce | Elif Demir", None, "Görsel Sanatlar / Müzik | Ece Kaya, Ali Can"])
+    for column, width in [("A", 18), ("B", 27), ("C", 31), ("D", 43)]:
+        example.column_dimensions[column].width = width
+    for cell in example[4]:
+        cell.fill = HEADER_FILL
+        cell.font = HEADER_FONT
+    for row in example.iter_rows(min_row=5, max_row=6, max_col=4):
+        for cell in row:
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+        example.row_dimensions[row[0].row].height = 40
+    workbook.active = example
+
     period_numbers = sorted({slot.period_number for slot in inputs.slots})
     days = sorted({slot.weekday for slot in inputs.slots})
     slots_by_day = {(slot.weekday, slot.period_number) for slot in inputs.slots}
@@ -127,6 +152,9 @@ def template_book(term_name: str, inputs: TimetableInputs) -> bytes:
         for col in range(2, len(period_numbers) + 2):
             sheet.column_dimensions[sheet.cell(4, col).column_letter].width = 28
         sheet["A1"], sheet["B1"] = "Şube", section.name
+        sheet["A1"].font = Font(bold=True, color="245646")
+        sheet["B1"].font = Font(bold=True, color="245646")
+        sheet["B1"].fill = PatternFill("solid", fgColor="E2F0E9")
         sheet["A2"], sheet["B2"] = "Dönem", term_name
         sheet["A4"] = "Gün"
         for col, period in enumerate(period_numbers, start=2):
@@ -156,7 +184,7 @@ def input_fingerprint(inputs: TimetableInputs) -> str:
                   for slot in inputs.slots],
         "sections": [(section.id, section.name) for section in inputs.sections],
         "lessons": [(lesson.id, lesson.section_id, lesson.name, lesson.weekly_hours,
-                     lesson.daily_limit, lesson.max_block_size, lesson.teacher_id)
+                     lesson.daily_limit, lesson.max_block_size, lesson.teacher_ids)
                     for lesson in inputs.lessons],
         "teachers": [(teacher.id, teacher.full_name) for teacher in inputs.teachers.values()],
         "slot_preferences": sorted((teacher_id, slot_id, value)
@@ -217,7 +245,7 @@ def preview_timetable_workbook(contents: bytes, filename: str, term_id: int, db:
 
     expected_sheets = {f"{SHEET_PREFIX}{index}" for index in range(1, len(inputs.sections) + 1)}
     missing = expected_sheets - set(workbook.sheetnames)
-    unknown = set(workbook.sheetnames) - expected_sheets - {GUIDE_SHEET}
+    unknown = set(workbook.sheetnames) - expected_sheets - {GUIDE_SHEET, EXAMPLE_SHEET}
     if missing:
         issues.append("Eksik şube sayfaları: " + ", ".join(sorted(missing)) + ".")
     if unknown:
@@ -293,14 +321,15 @@ def preview_timetable_workbook(contents: bytes, filename: str, term_id: int, db:
                 lesson = lessons_by_section[section.id].get(normalized(lesson_name))
                 if lesson is None:
                     row_errors.append("Ders adı bu şubenin kayıtlı dersleriyle eşleşmiyor.")
-                elif lesson.teacher_id is None or lesson.teacher_id not in inputs.teachers:
+                elif not lesson.teacher_ids or any(id_ not in inputs.teachers for id_ in lesson.teacher_ids):
                     row_errors.append("Bu ders için uygulamada öğretmen atanmamış.")
-                elif teacher_name:
-                    assigned_teacher = inputs.teachers[lesson.teacher_id]
-                    if normalized(teacher_name) != normalized(assigned_teacher.full_name):
-                        row_errors.append(f"Öğretmen, uygulamada bu derse atanmış kişiyle eşleşmiyor ({assigned_teacher.full_name}).")
-                elif lesson.teacher_id is not None and lesson.teacher_id in inputs.teachers:
-                    teacher_name = inputs.teachers[lesson.teacher_id].full_name
+                else:
+                    names = [inputs.teachers[id_].full_name for id_ in lesson.teacher_ids]
+                    expected = {normalized(name) for name in names}
+                    stated = {normalized(name) for name in teacher_name.split(",") if name.strip()}
+                    if stated and stated != expected:
+                        row_errors.append(f"Öğretmenler mevcut atamayla eşleşmiyor ({', '.join(names)}).")
+                    teacher_name = ", ".join(names)
 
                 row = TimetableImportRow(
                     sheet=sheet_name, row=row_number, section=section.name,
@@ -400,6 +429,11 @@ async def timetable_import_confirm(
         )
 
     draft = db.get(TimetableDraft, term_id, with_for_update=True)
+    if draft is not None and (
+        (draft.schedule.get("fixed_placements") or [])
+        or (draft.schedule.get("manual") and draft.schedule.get("placements"))
+    ):
+        raise HTTPException(409, "Taslakta korunması gereken sabit ders saatleri var. Önce öğretmen programı ekranından bu saatleri kaldırın.")
     now = datetime.now(UTC)
     if draft is None:
         draft = TimetableDraft(term_id=term_id, generated_at=now, schedule=parsed.schedule.model_dump(mode="json"), revision=1, edited_at=now)

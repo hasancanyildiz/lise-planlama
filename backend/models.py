@@ -27,6 +27,7 @@ class Teacher(Base):
         CheckConstraint(
             "max_weekly_lessons >= 0", name="ck_teachers_max_weekly_lessons"
         ),
+        CheckConstraint("target_weekly_lessons >= 0", name="ck_teachers_target_weekly_lessons"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -34,6 +35,8 @@ class Teacher(Base):
     branch: Mapped[str] = mapped_column(String(80))
     phone: Mapped[str | None] = mapped_column(String(20))
     max_weekly_lessons: Mapped[int | None] = mapped_column()
+    target_weekly_lessons: Mapped[int | None] = mapped_column()
+    generated_password_token: Mapped[str | None] = mapped_column(String(255))
     duty_exempt: Mapped[bool] = mapped_column(default=False, server_default=false())
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), unique=True
@@ -125,6 +128,18 @@ class TeacherDayPreference(Base):
     status: Mapped[str] = mapped_column(String(16))
 
 
+class TeacherAvailabilityConfirmation(Base):
+    __tablename__ = "teacher_availability_confirmations"
+
+    teacher_id: Mapped[int] = mapped_column(
+        ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True
+    )
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    fingerprint: Mapped[str] = mapped_column(String(64))
+
+
 class Section(Base):
     __tablename__ = "sections"
     __table_args__ = (
@@ -143,6 +158,9 @@ class SectionLesson(Base):
         UniqueConstraint("section_id", "name", name="uq_section_lessons_section_name"),
         CheckConstraint("weekly_hours >= 1", name="ck_section_lessons_weekly_hours"),
         CheckConstraint("daily_limit >= 1", name="ck_section_lessons_daily_limit"),
+        CheckConstraint("teacher_id <> co_teacher_id", name="ck_section_lessons_distinct_teachers"),
+        CheckConstraint("third_teacher_id <> teacher_id AND third_teacher_id <> co_teacher_id",
+                        name="ck_section_lessons_distinct_third_teacher"),
         CheckConstraint(
             "max_block_size >= 1 AND max_block_size <= daily_limit AND max_block_size <= weekly_hours",
             name="ck_section_lessons_block_size",
@@ -159,6 +177,17 @@ class SectionLesson(Base):
         ForeignKey("teachers.id", name="fk_section_lessons_teacher_id", ondelete="SET NULL"),
         index=True,
     )
+    co_teacher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teachers.id", name="fk_section_lessons_co_teacher_id", ondelete="SET NULL"),
+        index=True,
+    )
+    third_teacher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teachers.id", name="fk_section_lessons_third_teacher_id", ondelete="SET NULL"), index=True
+    )
+
+    @property
+    def teacher_ids(self) -> tuple[int, ...]:
+        return tuple(value for value in (self.teacher_id, self.co_teacher_id, self.third_teacher_id) if value is not None)
 
 
 class DutyDay(Base):

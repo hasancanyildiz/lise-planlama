@@ -4,11 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 
 from accounts import Database, require_admin, require_app_header
-from models import SchoolTerm, Section, SectionLesson, Teacher
+from models import SchoolTerm, Section, SectionLesson, Teacher, TimetableDraft
 from school_calendar import DEFAULT_SECTION_NAMES
+from school_curriculum import SCHOOL_CURRICULUM, school_lesson_key, school_lesson_name, school_section_key
 from teacher_workload import check_assignment_hours, term_loads
 
 
@@ -39,10 +40,15 @@ class LessonRead(LessonInput):
     id: int
     section_id: int
     teacher_id: int | None
+    co_teacher_id: int | None
+    third_teacher_id: int | None
 
 
 class TeacherAssignment(BaseModel):
     teacher_id: PositiveInteger | None
+    co_teacher_id: PositiveInteger | None = None
+    third_teacher_id: PositiveInteger | None = None
+    expected_teacher_ids: list[PositiveInteger] | None = None
 
 
 class TeacherWorkload(BaseModel):
@@ -60,6 +66,22 @@ class CopyInput(BaseModel):
 class CopyResult(BaseModel):
     copied: int
     lessons: list[LessonRead]
+
+
+class CurriculumApplyResult(BaseModel):
+    sections: list[SectionRead]
+    added_sections: int
+    added_lessons: int
+    skipped_archived: list[str]
+    preserved_hour_differences: int
+
+
+class EmptySectionTrashInput(BaseModel):
+    section_ids: list[PositiveInteger] = Field(min_length=1)
+
+
+class EmptySectionTrashResult(BaseModel):
+    deleted_count: int
 
 
 def require_term(db: Database, term_id: int, *, lock: bool = False) -> None:
@@ -91,7 +113,7 @@ def require_lesson(db: Database, section_id: int, lesson_id: int) -> SectionLess
 
 def check_section_name(db: Database, term_id: int, name: str, current_id: int | None = None) -> None:
     for section in db.scalars(select(Section).where(Section.term_id == term_id)):
-        if section.id != current_id and section.name.casefold() == name.casefold():
+        if section.id != current_id and school_section_key(section.name) == school_section_key(name):
             if section.deleted_at is not None:
                 raise HTTPException(409, "Bu adlı şube çöp kutusunda. Şubeyi oradan geri yükleyebilirsiniz.")
             raise HTTPException(409, "Bu dönemde aynı adlı bir şube var.")
@@ -103,7 +125,7 @@ def check_lesson(db: Database, section_id: int, data: LessonInput, current_id: i
             status_code=422,
             detail="En uzun ders bloğu, günlük sınırı veya haftalık ders saatini aşamaz.",
         )
-    if any(lesson.id != current_id and lesson.name.casefold() == data.name.casefold()
+    if any(lesson.id != current_id and school_lesson_key(lesson.name) == school_lesson_key(data.name)
            for lesson in section_lessons(db, section_id)):
         raise HTTPException(status_code=409, detail="Bu ders şubede zaten var.")
 
@@ -128,14 +150,81 @@ def list_deleted_sections(term_id: int, db: Database) -> list[SectionRead]:
     return [SectionRead.model_validate(section) for section in db.scalars(query)]
 
 
+@router.post("/terms/{term_id}/sections/trash/empty", dependencies=write_access)
+def empty_section_trash(term_id: int, data: EmptySectionTrashInput, db: Database) -> EmptySectionTrashResult:
+    require_term(db, term_id, lock=True)
+    archived = (Section.term_id == term_id, Section.deleted_at.is_not(None))
+    current_ids = set(db.scalars(select(Section.id).where(*archived).order_by(Section.id).with_for_update()))
+    if current_ids != set(data.section_ids):
+        raise HTTPException(409, "Çöp kutusu değişti. Güncel listeyi kontrol edip yeniden deneyin.")
+    db.execute(delete(Section).where(*archived, Section.id.in_(current_ids)))
+    db.commit()
+    return EmptySectionTrashResult(deleted_count=len(current_ids))
+
+
 @router.post("/terms/{term_id}/sections/defaults", dependencies=write_access)
 def create_default_sections(term_id: int, db: Database) -> list[SectionRead]:
     require_term(db, term_id, lock=True)
     existing = set(db.scalars(select(Section.name).where(Section.term_id == term_id)))
-    keys = {name.casefold() for name in existing}
-    db.add_all(Section(term_id=term_id, name=name) for name in DEFAULT_SECTION_NAMES if name.casefold() not in keys)
+    keys = {school_section_key(name) for name in existing}
+    db.add_all(Section(term_id=term_id, name=name) for name in DEFAULT_SECTION_NAMES if school_section_key(name) not in keys)
     db.flush()
     result = list_sections(term_id, db)
+    db.commit()
+    return result
+
+
+@router.post("/terms/{term_id}/sections/school-curriculum", dependencies=write_access)
+def apply_school_curriculum(term_id: int, db: Database) -> CurriculumApplyResult:
+    require_term(db, term_id, lock=True)
+    sections = list(db.scalars(
+        select(Section).where(Section.term_id == term_id).order_by(Section.id).with_for_update()
+    ))
+    sections_by_key: dict[str, list[Section]] = {}
+    for section in sections:
+        sections_by_key.setdefault(school_section_key(section.name), []).append(section)
+
+    lesson_rows = db.scalars(select(SectionLesson).join(Section).where(Section.term_id == term_id))
+    existing: dict[int, dict[str, int]] = {}
+    for lesson in lesson_rows:
+        existing.setdefault(lesson.section_id, {})[school_lesson_key(lesson.name)] = lesson.weekly_hours
+
+    added_sections = 0
+    added_lessons = 0
+    skipped_archived = []
+    preserved_hour_differences = 0
+    for section_name, lessons in SCHOOL_CURRICULUM.items():
+        matches = sections_by_key.get(school_section_key(section_name), [])
+        if len(matches) > 1:
+            raise HTTPException(409, f"{section_name} için birden fazla şube bulundu. Önce şube adlarını ayırt edin.")
+        if matches and matches[0].deleted_at is not None:
+            skipped_archived.append(section_name)
+            continue
+        if matches:
+            section = matches[0]
+        else:
+            section = Section(term_id=term_id, name=section_name)
+            db.add(section)
+            db.flush()
+            added_sections += 1
+        current = existing.get(section.id, {})
+        for code, hours in lessons.items():
+            name = school_lesson_name(code)
+            key = school_lesson_key(name)
+            if key in current:
+                if current[key] != hours:
+                    preserved_hour_differences += 1
+                continue
+            db.add(SectionLesson(
+                section_id=section.id, name=name, weekly_hours=hours, daily_limit=2,
+                max_block_size=min(2, hours),
+            ))
+            added_lessons += 1
+    db.flush()
+    result = CurriculumApplyResult(
+        sections=list_sections(term_id, db), added_sections=added_sections, added_lessons=added_lessons,
+        skipped_archived=skipped_archived, preserved_hour_differences=preserved_hour_differences,
+    )
     db.commit()
     return result
 
@@ -163,8 +252,8 @@ def restore_sections(db: Database, term_id: int, sections: list[Section]) -> lis
     restored_hours: Counter[int] = Counter()
     lessons = db.scalars(select(SectionLesson).where(SectionLesson.section_id.in_([item.id for item in sections])))
     for lesson in lessons:
-        if lesson.teacher_id is not None:
-            restored_hours[lesson.teacher_id] += lesson.weekly_hours
+        for teacher_id in lesson.teacher_ids:
+            restored_hours[teacher_id] += lesson.weekly_hours
     for teacher_id in sorted(restored_hours):
         teacher = db.get(Teacher, teacher_id, with_for_update=True)
         if teacher is not None:
@@ -262,11 +351,12 @@ def update_lesson(section_id: int, lesson_id: int, data: LessonInput, db: Databa
     section = require_section(db, section_id, lock=True)
     lesson = require_lesson(db, section_id, lesson_id)
     check_lesson(db, section_id, data, lesson.id)
-    if lesson.teacher_id is not None and lesson.weekly_hours != data.weekly_hours:
-        teacher = db.get(Teacher, lesson.teacher_id, with_for_update=True)
-        if teacher is None:
-            raise HTTPException(status_code=404, detail="Atanan öğretmen bulunamadı.")
-        check_assignment_hours(db, teacher, section.term_id, lesson.id, data.weekly_hours)
+    if lesson.weekly_hours != data.weekly_hours:
+        for teacher_id in sorted(lesson.teacher_ids):
+            teacher = db.get(Teacher, teacher_id, with_for_update=True)
+            if teacher is None:
+                raise HTTPException(status_code=404, detail="Atanan öğretmen bulunamadı.")
+            check_assignment_hours(db, teacher, section.term_id, lesson.id, data.weekly_hours)
     lesson.name = data.name
     lesson.weekly_hours = data.weekly_hours
     lesson.daily_limit = data.daily_limit
@@ -282,18 +372,36 @@ def assign_teacher(
 ) -> LessonRead:
     section = require_section(db, section_id, lock=True)
     lesson = require_lesson(db, section_id, lesson_id)
-    teacher_ids = {teacher_id for teacher_id in (lesson.teacher_id, data.teacher_id)
-                   if teacher_id is not None}
+    requested = (data.teacher_id, data.co_teacher_id, data.third_teacher_id)
+    if data.expected_teacher_ids is not None and tuple(data.expected_teacher_ids) != lesson.teacher_ids:
+        raise HTTPException(409, "Öğretmen ataması değişti. Programı yenileyin.")
+    if data.co_teacher_id is not None and data.teacher_id in (None, data.co_teacher_id):
+        raise HTTPException(422, "İkinci öğretmen için önce farklı bir birinci öğretmen seçin.")
+    if data.third_teacher_id is not None and (
+        data.co_teacher_id is None or data.third_teacher_id in requested[:2]
+    ):
+        raise HTTPException(422, "Üçüncü öğretmen için önce iki farklı öğretmen seçin.")
+    if tuple(value for value in requested if value is not None) != lesson.teacher_ids:
+        draft = db.get(TimetableDraft, section.term_id)
+        if draft and draft.schedule.get("manual") and any(
+            item["lesson_id"] == lesson_id for item in draft.schedule["placements"]
+        ):
+            raise HTTPException(409, "Öğretmenleri değiştirmek için önce dersin programdaki saatlerini kaldırın.")
+    teacher_ids = set(lesson.teacher_ids) | {value for value in requested if value is not None}
     teachers = {
         teacher_id: db.get(Teacher, teacher_id, with_for_update=True)
         for teacher_id in sorted(teacher_ids)
     }
-    if data.teacher_id is not None:
-        teacher = teachers[data.teacher_id]
+    for teacher_id in requested:
+        if teacher_id is None:
+            continue
+        teacher = teachers[teacher_id]
         if teacher is None:
             raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
         check_assignment_hours(db, teacher, section.term_id, lesson.id, lesson.weekly_hours)
     lesson.teacher_id = data.teacher_id
+    lesson.co_teacher_id = data.co_teacher_id
+    lesson.third_teacher_id = data.third_teacher_id
     result = LessonRead.model_validate(lesson)
     db.commit()
     return result
@@ -319,10 +427,10 @@ def copy_lessons(section_id: int, data: CopyInput, db: Database) -> CopyResult:
     if sections[section_id].term_id != sections[data.source_section_id].term_id:
         raise HTTPException(status_code=422, detail="Şubeler aynı döneme ait olmalı.")
 
-    existing = {lesson.name.casefold() for lesson in section_lessons(db, section_id)}
+    existing = {school_lesson_key(lesson.name) for lesson in section_lessons(db, section_id)}
     copied = 0
     for lesson in section_lessons(db, data.source_section_id):
-        key = lesson.name.casefold()
+        key = school_lesson_key(lesson.name)
         if key not in existing:
             db.add(SectionLesson(
                 section_id=section_id,

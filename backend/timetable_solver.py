@@ -3,7 +3,7 @@ from itertools import groupby
 from typing import Literal
 
 from ortools.sat.python import cp_model
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from models import LessonSlot
 from school_calendar import SlotRead
@@ -19,6 +19,27 @@ class TimetablePlacement(BaseModel):
     section_name: str
     teacher_id: int
     teacher_name: str
+    co_teacher_id: int | None = None
+    co_teacher_name: str | None = None
+    third_teacher_id: int | None = None
+    third_teacher_name: str | None = None
+
+    @property
+    def teacher_ids(self) -> tuple[int, ...]:
+        return tuple(id_ for id_ in (self.teacher_id, self.co_teacher_id, self.third_teacher_id) if id_ is not None)
+
+    @property
+    def teacher_label(self) -> str:
+        return ", ".join(self.teacher_entries.values())
+
+    @property
+    def teacher_entries(self) -> dict[int, str]:
+        teachers = {self.teacher_id: self.teacher_name}
+        if self.co_teacher_id is not None and self.co_teacher_name is not None:
+            teachers[self.co_teacher_id] = self.co_teacher_name
+        if self.third_teacher_id is not None and self.third_teacher_name is not None:
+            teachers[self.third_teacher_id] = self.third_teacher_name
+        return teachers
 
 
 class UnmetPreference(BaseModel):
@@ -36,6 +57,9 @@ class TimetableSchedule(BaseModel):
     teacher_gaps: int
     section_gaps: int
     optimal: bool
+    manual: bool = False
+    remaining_hours: int | None = None
+    fixed_placements: list[tuple[int, int]] = Field(default_factory=list)
 
     def score(self) -> tuple[int, int]:
         return len(self.unmet_preferences), self.teacher_gaps + self.section_gaps
@@ -153,14 +177,22 @@ def summarize(
     placements = []
     for lesson_id, slot_id in sorted(selected, key=lambda key: (slots[key[1]].weekday, positions[key[1]], key[0])):
         lesson, slot = lessons[lesson_id], slots[slot_id]
-        teacher = inputs.teachers[lesson.teacher_id]
-        teacher_days[teacher.id, slot.weekday].add(positions[slot_id])
+        teachers = [inputs.teachers[teacher_id] for teacher_id in lesson.teacher_ids]
+        teacher, *others = teachers
+        co_teacher = others[0] if others else None
+        third_teacher = others[1] if len(others) > 1 else None
+        for assigned in teachers:
+            teacher_days[assigned.id, slot.weekday].add(positions[slot_id])
+            placed_teacher_periods.add((assigned.id, slot.weekday, slot.period_number))
         section_days[lesson.section_id, slot.weekday].add(positions[slot_id])
-        placed_teacher_periods.add((teacher.id, slot.weekday, slot.period_number))
         placements.append(TimetablePlacement(
             lesson_id=lesson.id, lesson_name=lesson.name, slot_id=slot_id,
             section_id=lesson.section_id, section_name=sections[lesson.section_id],
             teacher_id=teacher.id, teacher_name=teacher.full_name,
+            co_teacher_id=co_teacher.id if co_teacher else None,
+            co_teacher_name=co_teacher.full_name if co_teacher else None,
+            third_teacher_id=third_teacher.id if third_teacher else None,
+            third_teacher_name=third_teacher.full_name if third_teacher else None,
         ))
     unmet = [
         item for item in requested_preferences(inputs)
@@ -177,15 +209,26 @@ def summarize(
     )
 
 
-def generate_timetable(inputs: TimetableInputs) -> TimetableSchedule:
+def generate_timetable(
+    inputs: TimetableInputs, fixed_pairs: set[tuple[int, int]] | None = None,
+) -> TimetableSchedule:
     preflight = check_timetable_inputs(inputs)
     if not preflight.ready:
         raise TimetableConflict("\n".join(issue.message for issue in preflight.issues))
     timetable = build_timetable_model(inputs)
     model = timetable.model
+    fixed_assumptions = {}
+    for pair in sorted(fixed_pairs or set()):
+        variable = timetable.assignments.get(pair)
+        if variable is None:
+            raise TimetableConflict(
+                f"Sabit ders yerleşimi artık geçerli değil (ders {pair[0]}, saat {pair[1]}). Sabitlemeyi kaldırıp yeniden deneyin."
+            )
+        model.add_assumption(variable)
+        fixed_assumptions[variable.index] = pair
     solver, status = solve_hard_timetable(timetable)
     if status == cp_model.INFEASIBLE:
-        raise TimetableConflict("\n".join(conflicting_lesson_messages(inputs, timetable, solver)))
+        raise TimetableConflict("\n".join(conflicting_lesson_messages(inputs, timetable, solver, fixed_assumptions)))
     if status == cp_model.UNKNOWN:
         raise TimeoutError("Zorunlu kuralları karşılayan bir taslak aramak için ayrılan süre doldu.")
     if status not in (cp_model.OPTIMAL, cp_model.FEASIBLE):
@@ -195,11 +238,14 @@ def generate_timetable(inputs: TimetableInputs) -> TimetableSchedule:
     preferences = requested_preferences(inputs)
     initial = {key for key, variable in timetable.assignments.items() if solver.boolean_value(variable)}
     best = summarize(inputs, initial)
+    best.fixed_placements = sorted(fixed_pairs or set())
     if best.score() == (0, 0):
         best.optimal = True
         return best
 
     model.clear_assumptions()
+    for pair in fixed_assumptions.values():
+        model.add(timetable.assignments[pair] == 1)
     for index in timetable.required_lessons:
         model.add(model.get_bool_var_from_proto_index(index) == 1)
     for key, variable in timetable.assignments.items():
@@ -223,6 +269,7 @@ def generate_timetable(inputs: TimetableInputs) -> TimetableSchedule:
 
     improved = {key for key, variable in timetable.assignments.items() if optimizer.boolean_value(variable)}
     result = summarize(inputs, improved)
+    result.fixed_placements = sorted(fixed_pairs or set())
     if result.score() > best.score():
         return best
     result.optimal = optimized_status == cp_model.OPTIMAL

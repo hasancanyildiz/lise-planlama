@@ -21,6 +21,7 @@ type ProgramResults = {
 export default function TeacherProgram({ onSessionExpired }: { onSessionExpired: () => void }) {
   const [program, setProgram] = useState<ProgramResults | null>(null)
   const [selectedTerm, setSelectedTerm] = useState<number | null>(null)
+  const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -39,7 +40,7 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
       setProgram({ lessons, duties })
     })
     return () => controller.abort()
-  }, [onSessionExpired])
+  }, [onSessionExpired, refresh])
 
   const lessons = program?.lessons.status === 'fulfilled' ? program.lessons.value : []
   const duties = program?.duties.status === 'fulfilled' ? program.duties.value : []
@@ -47,7 +48,7 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
   for (const duty of duties) {
     if (!terms.has(duty.term_id)) terms.set(duty.term_id, duty.term_name)
   }
-  const term = selectedTerm ?? terms.keys().next().value
+  const term = selectedTerm !== null && terms.has(selectedTerm) ? selectedTerm : terms.keys().next().value
   const lesson = lessons.find((item) => item.term_id === term)
   const duty = duties.find((item) => item.term_id === term)
   const lessonError = program?.lessons.status === 'rejected' ? errorMessage(program.lessons.reason) : ''
@@ -56,6 +57,12 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
   return (
     <main className="workspace calendar">
       <h1>Programım</h1>
+      <div>
+        <button className="secondary" type="button" disabled={program === null} onClick={() => {
+          setProgram(null)
+          setRefresh((value) => value + 1)
+        }}>Programı yenile</button>
+      </div>
       {program === null ? <p role="status">Program yükleniyor…</p> : (
         <>
           {terms.size > 0 && (

@@ -8,7 +8,7 @@ from ortools.sat.python import cp_model
 from pydantic import BaseModel
 
 from accounts import Database, require_admin
-from school_calendar import get_term
+from school_calendar import get_term, weekdays
 from timetable_preflight import (
     TimetableInputs, check_timetable_inputs, consecutive_slot_runs, load_timetable_inputs,
 )
@@ -38,18 +38,15 @@ def build_timetable_model(inputs: TimetableInputs) -> TimetableModel:
     required_lessons = {}
     teacher_periods = defaultdict(list)
     section_periods = defaultdict(list)
-    availability = {
-        teacher_id: inputs.available_slots(teacher_id) for teacher_id in inputs.teachers
-    }
-
     for lesson in inputs.lessons:
-        slots = availability[lesson.teacher_id]
+        slots = inputs.lesson_slots(lesson)
         variables = {}
         for slot in slots:
             variable = model.new_bool_var(f"lesson_{lesson.id}_slot_{slot.id}")
             variables[slot.id] = variable
             assignments[lesson.id, slot.id] = variable
-            teacher_periods[lesson.teacher_id, slot.id].append(variable)
+            for teacher_id in lesson.teacher_ids:
+                teacher_periods[teacher_id, slot.id].append(variable)
             section_periods[lesson.section_id, slot.id].append(variable)
 
         # Assumptions enforce all weekly hours and identify conflicting lesson demands.
@@ -102,21 +99,33 @@ def check_timetable_feasibility(inputs: TimetableInputs) -> FeasibilityReport:
 
 
 def conflicting_lesson_messages(
-    inputs: TimetableInputs, timetable: TimetableModel, solver: cp_model.CpSolver
+    inputs: TimetableInputs, timetable: TimetableModel, solver: cp_model.CpSolver,
+    fixed_assumptions: dict[int, tuple[int, int]] | None = None,
 ) -> list[str]:
+    conflict = set(solver.sufficient_assumptions_for_infeasibility())
     relevant_lessons = {
-        timetable.required_lessons[index] for index in solver.sufficient_assumptions_for_infeasibility()
+        lesson_id for index, lesson_id in timetable.required_lessons.items() if index in conflict
     }
     sections = {section.id: section.name for section in inputs.sections}
     details = [
         f"{sections[lesson.section_id]} · {lesson.name} · "
-        f"{inputs.teachers[lesson.teacher_id].full_name} · {lesson.weekly_hours} saat"
+        f"{', '.join(inputs.teachers[id_].full_name for id_ in lesson.teacher_ids)} · {lesson.weekly_hours} saat"
         for lesson in inputs.lessons if lesson.id in relevant_lessons
     ]
+    lessons = {lesson.id: lesson for lesson in inputs.lessons}
+    slots = {slot.id: slot for slot in inputs.slots}
+    for index, (lesson_id, slot_id) in (fixed_assumptions or {}).items():
+        if index not in conflict:
+            continue
+        lesson, slot = lessons[lesson_id], slots[slot_id]
+        names = ", ".join(inputs.teachers[id_].full_name for id_ in lesson.teacher_ids)
+        details.append(
+            f"Sabit saat · {sections[lesson.section_id]} · {lesson.name} · {names} · "
+            f"{weekdays[slot.weekday - 1]}, {slot.period_number}. ders"
+        )
     return [
         "Bu ders ihtiyaçları aynı anda karşılanamıyor. Öğretmen uygunluğunu, ders saatlerini ve günlük sınırları birlikte kontrol edin.",
-        *details[:8],
-        *([f"{len(details) - 8} ders daha çakışma grubunda."] if len(details) > 8 else []),
+        *details,
     ]
 
 

@@ -11,6 +11,10 @@ export type LessonSlot = LessonSlotInput & { id: number }
 
 export const weekdays = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar']
 
+export function placementTeacherNames(item: { teacher_name: string; co_teacher_name?: string | null; third_teacher_name?: string | null }) {
+  return [item.teacher_name, item.co_teacher_name, item.third_teacher_name].filter(Boolean).join(', ')
+}
+
 const schoolDateFormat = new Intl.DateTimeFormat('tr-TR', {
   day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
 })

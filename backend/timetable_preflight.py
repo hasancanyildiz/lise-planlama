@@ -1,7 +1,9 @@
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from hashlib import sha256
 from itertools import groupby
+import json
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
@@ -33,6 +35,20 @@ class TimetableInputs:
             if slot_rules.get(slot.id) != "unavailable" and day_rules.get(slot.weekday) != "required"
         ]
 
+    def lesson_slots(self, lesson: SectionLesson) -> list[LessonSlot]:
+        available = [{slot.id for slot in self.available_slots(teacher_id)} for teacher_id in lesson.teacher_ids]
+        return [slot for slot in self.slots if all(slot.id in ids for ids in available)]
+
+    def availability_fingerprint(self, teacher_id: int) -> str:
+        data = {
+            "slots": [(slot.id, slot.weekday, slot.period_number, slot.start_time.isoformat(), slot.end_time.isoformat())
+                      for slot in self.slots],
+            "slot_preferences": sorted(self.slot_preferences.get(teacher_id, {}).items()),
+            "day_preferences": sorted(self.day_preferences.get(teacher_id, {}).items()),
+        }
+        packed = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        return sha256(packed.encode("utf-8")).hexdigest()
+
 
 class PreflightIssue(BaseModel):
     code: str
@@ -49,7 +65,10 @@ class PreflightReport(BaseModel):
     issues: list[PreflightIssue]
 
 
-def load_timetable_inputs(db: Database, term_id: int, *, lock_sources: bool = False) -> TimetableInputs:
+def load_timetable_inputs(
+    db: Database, term_id: int, *, lock_sources: bool = False, extra_teacher_id: int | None = None,
+    extra_teacher_ids: set[int] | None = None,
+) -> TimetableInputs:
     slots = term_slots(db, term_id)
     if lock_sources:
         # Lesson edits lock their section, then the affected teachers.
@@ -65,7 +84,10 @@ def load_timetable_inputs(db: Database, term_id: int, *, lock_sources: bool = Fa
     ).all()
     sections = list(dict.fromkeys(section for section, _ in section_lessons))
     lessons = [lesson for _, lesson in section_lessons if lesson is not None]
-    assigned_ids = {lesson.teacher_id for lesson in lessons if lesson.teacher_id is not None}
+    assigned_ids = {teacher_id for lesson in lessons for teacher_id in lesson.teacher_ids}
+    assigned_ids.update(extra_teacher_ids or ())
+    if extra_teacher_id is not None:
+        assigned_ids.add(extra_teacher_id)
     teachers = {}
     slot_preferences = defaultdict(dict)
     day_preferences = defaultdict(dict)
@@ -126,8 +148,8 @@ def check_timetable_inputs(inputs: TimetableInputs) -> PreflightReport:
     by_teacher = defaultdict(list)
     for lesson in inputs.lessons:
         by_section[lesson.section_id].append(lesson)
-        if lesson.teacher_id in inputs.teachers:
-            by_teacher[lesson.teacher_id].append(lesson)
+        for teacher_id in lesson.teacher_ids:
+            by_teacher[teacher_id].append(lesson)
     available = {key: inputs.available_slots(key) for key in inputs.teachers}
 
     for section in inputs.sections:
@@ -144,19 +166,19 @@ def check_timetable_inputs(inputs: TimetableInputs) -> PreflightReport:
                 message=f"{section.name} şubesi için haftada {required} ders saati gerekiyor. Takvimde {slots} saat var.",
             ))
         for lesson in lessons:
-            teacher = inputs.teachers.get(lesson.teacher_id)
-            if teacher is None:
+            if not lesson.teacher_ids or any(teacher_id not in inputs.teachers for teacher_id in lesson.teacher_ids):
                 issues.append(PreflightIssue(
                     code="missing_teacher", target="sections",
                     message=f"{section.name} · {lesson.name} dersine öğretmen atayın.",
                 ))
                 continue
-            capacity = lesson_capacity(available[teacher.id], lesson)
+            names = ", ".join(inputs.teachers[teacher_id].full_name for teacher_id in lesson.teacher_ids)
+            capacity = lesson_capacity(inputs.lesson_slots(lesson), lesson)
             if slots and capacity < lesson.weekly_hours:
                 issues.append(PreflightIssue(
                     code="lesson_capacity", target="sections",
                     message=(
-                        f"{section.name} · {lesson.name} ({teacher.full_name}) haftada {lesson.weekly_hours} saat. "
+                        f"{section.name} · {lesson.name} ({names}) haftada {lesson.weekly_hours} saat. "
                         f"Mevcut uygunluk, günlük sınır ve blok ayarıyla en fazla {capacity} saat yerleşebilir."
                     ),
                 ))

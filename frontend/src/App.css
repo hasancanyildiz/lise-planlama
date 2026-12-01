@@ -186,6 +186,7 @@ td .secondary { white-space: nowrap; }
 .timetable-week .timetable-lesson-cell { background: #edf5ee; }
 .timetable-week td :is(small, strong, span) { display: block; }
 .timetable-slot-time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timetable-day-preference { display: block; margin-top: 0.25rem; color: var(--muted); font-weight: normal; }
 .timetable-lesson-button { text-align: left; font-size: inherit; }
 .timetable-edit { width: min(calc(100% - 2rem), 34rem); max-height: calc(100dvh - 2rem); color: inherit; }
 .timetable-edit::backdrop { background: #15383066; }

@@ -5,7 +5,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from accounts import Database, require_admin, require_app_header
-from models import LessonSlot, SchoolTerm, Teacher, TeacherDayPreference, TeacherSlotPreference
+from models import (LessonSlot, SchoolTerm, Teacher, TeacherAvailabilityConfirmation,
+                     TeacherDayPreference, TeacherSlotPreference)
+from timetable_preflight import load_timetable_inputs
 
 
 router = APIRouter(
@@ -35,6 +37,17 @@ class DayPreferenceRead(DayPreferenceInput):
 class AvailabilityInput(BaseModel):
     preferences: list[PreferenceInput]
     day_preferences: list[DayPreferenceInput] | None = None
+
+
+class AvailabilityConfirmationRead(BaseModel):
+    confirmed: bool
+
+
+def availability_confirmation(db: Database, teacher_id: int, term_id: int) -> AvailabilityConfirmationRead:
+    record = db.get(TeacherAvailabilityConfirmation, (teacher_id, term_id))
+    inputs = load_timetable_inputs(db, term_id, extra_teacher_id=teacher_id)
+    confirmed = record is not None and record.fingerprint == inputs.availability_fingerprint(teacher_id)
+    return AvailabilityConfirmationRead(confirmed=confirmed)
 
 
 def require_teacher_and_term(
@@ -121,6 +134,27 @@ def get_day_preferences(
         DayPreferenceRead.model_validate(preference)
         for preference in term_day_preferences(db, teacher_id, term_id)
     ]
+
+
+@router.get("/{teacher_id}/terms/{term_id}/availability/confirmation")
+def get_availability_confirmation(teacher_id: int, term_id: int, db: Database) -> AvailabilityConfirmationRead:
+    require_teacher_and_term(db, teacher_id, term_id)
+    return availability_confirmation(db, teacher_id, term_id)
+
+
+@router.put("/{teacher_id}/terms/{term_id}/availability/confirmation",
+            dependencies=[Depends(require_app_header)])
+def confirm_availability(teacher_id: int, term_id: int, db: Database) -> AvailabilityConfirmationRead:
+    require_teacher_and_term(db, teacher_id, term_id, lock_term=True)
+    inputs = load_timetable_inputs(db, term_id, extra_teacher_id=teacher_id)
+    record = db.get(TeacherAvailabilityConfirmation, (teacher_id, term_id))
+    fingerprint = inputs.availability_fingerprint(teacher_id)
+    if record is None:
+        db.add(TeacherAvailabilityConfirmation(teacher_id=teacher_id, term_id=term_id, fingerprint=fingerprint))
+    else:
+        record.fingerprint = fingerprint
+    db.commit()
+    return AvailabilityConfirmationRead(confirmed=True)
 
 
 @router.put(

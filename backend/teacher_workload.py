@@ -1,20 +1,28 @@
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from models import Section, SectionLesson, Teacher
 
 
 def term_loads():
+    assignments = select(
+        SectionLesson.teacher_id.label("teacher_id"), SectionLesson.section_id, SectionLesson.weekly_hours,
+    ).where(SectionLesson.teacher_id.is_not(None)).union_all(
+        select(SectionLesson.co_teacher_id, SectionLesson.section_id, SectionLesson.weekly_hours)
+        .where(SectionLesson.co_teacher_id.is_not(None)),
+        select(SectionLesson.third_teacher_id, SectionLesson.section_id, SectionLesson.weekly_hours)
+        .where(SectionLesson.third_teacher_id.is_not(None)),
+    ).subquery()
     return (
         select(
-            SectionLesson.teacher_id,
+            assignments.c.teacher_id,
             Section.term_id,
-            func.sum(SectionLesson.weekly_hours).label("weekly_hours"),
+            func.sum(assignments.c.weekly_hours).label("weekly_hours"),
         )
-        .join(Section, Section.id == SectionLesson.section_id)
-        .where(SectionLesson.teacher_id.is_not(None), Section.deleted_at.is_(None))
-        .group_by(SectionLesson.teacher_id, Section.term_id)
+        .join(Section, Section.id == assignments.c.section_id)
+        .where(Section.deleted_at.is_(None))
+        .group_by(assignments.c.teacher_id, Section.term_id)
     )
 
 
@@ -31,7 +39,8 @@ def check_assignment_hours(
         .where(
             Section.term_id == term_id,
             Section.deleted_at.is_(None),
-            SectionLesson.teacher_id == teacher.id,
+            or_(SectionLesson.teacher_id == teacher.id, SectionLesson.co_teacher_id == teacher.id,
+                SectionLesson.third_teacher_id == teacher.id),
         )
     )
     if lesson_id is not None:
@@ -46,8 +55,8 @@ def check_assignment_hours(
 
 
 def check_teacher_limit(db: Session, teacher_id: int, limit: int | None) -> None:
-    loads = term_loads().where(SectionLesson.teacher_id == teacher_id).subquery()
-    highest = db.scalar(select(func.max(loads.c.weekly_hours))) or 0
+    loads = term_loads().subquery()
+    highest = db.scalar(select(func.max(loads.c.weekly_hours)).where(loads.c.teacher_id == teacher_id)) or 0
     if highest and (limit is None or limit < highest):
         raise HTTPException(
             status_code=422,

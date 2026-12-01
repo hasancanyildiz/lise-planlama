@@ -118,7 +118,7 @@ def personal_timetables(user: CurrentUser, db: Database, response: Response) -> 
         schedule = TimetableSchedule.model_validate(published.schedule)
         own = [
             PersonalLesson.model_validate(item)
-            for item in schedule.placements if item.teacher_id == teacher_id
+            for item in schedule.placements if teacher_id in item.teacher_ids
         ]
         if own:
             result.append(PersonalTimetable(

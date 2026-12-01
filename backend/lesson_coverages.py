@@ -39,6 +39,8 @@ class PublishedLesson(BaseModel):
 
 class LessonOption(PublishedLesson):
     slot_id: int
+    co_teacher_id: int | None = None
+    third_teacher_id: int | None = None
     coverage_id: int | None = None
     status: CoverageStatus | None = None
     assigned_teacher_name: str | None = None
@@ -111,7 +113,9 @@ def published_lessons(publication: TimetablePublication, lesson_date: date) -> l
             lessons.append(LessonOption(
                 slot_id=slot.id, section_id=item.section_id, section_name=item.section_name,
                 lesson_id=item.lesson_id, lesson_name=item.lesson_name,
-                original_teacher_id=item.teacher_id, original_teacher_name=item.teacher_name,
+                original_teacher_id=item.teacher_id, original_teacher_name=item.teacher_label,
+                co_teacher_id=item.co_teacher_id,
+                third_teacher_id=item.third_teacher_id,
                 period_number=slot.period_number, start_time=slot.start_time, end_time=slot.end_time,
             ))
     return sorted(lessons, key=lambda lesson: (lesson.section_name, lesson.section_id, lesson.period_number))
@@ -191,7 +195,7 @@ def create_lesson_coverage(term_id: int, data: CoverageCreate, db: Database) -> 
     row = LessonCoverage(
         term_id=term_id, timetable_version=publication.version, lesson_date=data.lesson_date,
         reported_at=datetime.now(UTC), status="pending",
-        **lesson.model_dump(exclude={"slot_id", "status", "coverage_id", "assigned_teacher_name"}),
+        **lesson.model_dump(exclude={"slot_id", "status", "coverage_id", "assigned_teacher_name", "co_teacher_id", "third_teacher_id"}),
     )
     db.add(row)
     try:
@@ -229,8 +233,9 @@ def available_for_coverage(
 ) -> set[int]:
     # Touching endpoints are consecutive lessons, so a minute of shared time is a conflict.
     occupied = {
-        item.original_teacher_id for item in lessons
+        teacher_id for item in lessons
         if item.start_time < coverage.end_time and item.end_time > coverage.start_time
+        for teacher_id in (item.original_teacher_id, item.co_teacher_id, item.third_teacher_id) if teacher_id is not None
     }
     other_coverages = select(LessonCoverage.assigned_teacher_id).where(
         LessonCoverage.lesson_date == coverage.lesson_date,

@@ -5,13 +5,14 @@ from secrets import token_urlsafe
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import AuthSession, Teacher, User
+from models import AuthSession, LessonCoverage, SectionLesson, Teacher, User
 from security import hash_password, verify_password
 from teacher_workload import check_teacher_limit
 
@@ -36,10 +37,21 @@ class NewAccount(LoginInput):
     password: SecretStr = Field(min_length=12, max_length=128)
 
 
-class NewTeacher(NewAccount):
+class TeacherAccountInput(BaseModel):
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=50)]
+    password: SecretStr | None = Field(default=None, min_length=12, max_length=128)
+
+
+class NewTeacher(TeacherAccountInput):
     full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     branch: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None
+    target_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    max_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
+
+
+class ResetTeacherPassword(BaseModel):
+    password: SecretStr | None = Field(default=None, min_length=12, max_length=128)
 
 
 class AccountView(BaseModel):
@@ -55,7 +67,12 @@ class TeacherView(BaseModel):
     phone: str | None
     username: str | None
     max_weekly_lessons: int | None
+    target_weekly_lessons: int | None
     duty_exempt: bool
+
+
+class TeacherCredentials(TeacherView):
+    temporary_password: str | None
 
 
 class TeacherUpdate(BaseModel):
@@ -67,6 +84,7 @@ class TeacherUpdate(BaseModel):
     ]
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None
     max_weekly_lessons: int | None = Field(ge=0, le=2_147_483_647)
+    target_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
     duty_exempt: bool
 
 def require_app_header(
@@ -125,6 +143,11 @@ def login(data: LoginInput, request: Request, response: Response, db: Database) 
     if user is None or not valid:
         raise HTTPException(status_code=401, detail="Kullanıcı adı veya parola yanlış.")
 
+    # Serialize session creation with an administrator's password reset.
+    user = db.get(User, user.id, with_for_update=True, populate_existing=True)
+    if user is None or user.password_hash != stored_hash:
+        raise HTTPException(status_code=401, detail="Kullanıcı adı veya parola yanlış.")
+
     now = datetime.now(timezone.utc)
     db.execute(delete(AuthSession).where(AuthSession.expires_at <= now))
     previous_token = request.cookies.get(COOKIE_NAME)
@@ -180,6 +203,7 @@ def teacher_view(teacher: Teacher, username: str | None) -> TeacherView:
         phone=teacher.phone,
         username=username,
         max_weekly_lessons=teacher.max_weekly_lessons,
+        target_weekly_lessons=teacher.target_weekly_lessons,
         duty_exempt=teacher.duty_exempt,
     )
 
@@ -187,6 +211,10 @@ def teacher_view(teacher: Teacher, username: str | None) -> TeacherView:
 @router.get("/teachers", dependencies=admin_access)
 def list_teachers(db: Database, response: Response) -> list[TeacherView]:
     response.headers["Cache-Control"] = "no-store"
+    return teacher_profiles(db)
+
+
+def teacher_profiles(db: Database) -> list[TeacherView]:
     rows = db.execute(
         select(Teacher, User.username)
         .outerjoin(User, Teacher.user_id == User.id)
@@ -220,33 +248,111 @@ def add_teacher_user(db: Session, data: NewAccount) -> User:
         raise
 
 
-@router.post("/teachers", status_code=201, dependencies=admin_access + app_request)
-def create_teacher(data: NewTeacher, db: Database) -> TeacherView:
-    user = add_teacher_user(db, data)
+def provision_teacher_user(db: Session, data: TeacherAccountInput) -> tuple[User, str | None]:
+    generated = token_urlsafe(18) if data.password is None else None
+    account = NewAccount(username=data.username, password=data.password if generated is None else generated)
+    return add_teacher_user(db, account), generated
+
+
+def credential_view(teacher: Teacher, username: str, generated: str | None) -> TeacherCredentials:
+    return TeacherCredentials(**teacher_view(teacher, username).model_dump(), temporary_password=generated)
+
+
+def teacher_password_cipher() -> Fernet:
+    try:
+        return Fernet(os.environ["TEACHER_PASSWORD_KEY"].encode("ascii"))
+    except (KeyError, ValueError) as error:
+        raise HTTPException(503, "Geçici parola saklama anahtarı yapılandırılmamış.") from error
+
+
+def encrypted_teacher_password(password: str | None) -> str | None:
+    return teacher_password_cipher().encrypt(password.encode()).decode("ascii") if password else None
+
+
+@router.get("/teachers/generated-passwords", dependencies=admin_access + app_request)
+def read_generated_passwords(db: Database, response: Response) -> list[TeacherCredentials]:
+    response.headers["Cache-Control"] = "no-store"
+    rows = db.execute(
+        select(Teacher, User.username).join(User, Teacher.user_id == User.id)
+        .where(User.role == "teacher", Teacher.generated_password_token.is_not(None))
+        .order_by(Teacher.full_name, Teacher.id)
+    ).all()
+    if not rows:
+        return []
+    cipher = teacher_password_cipher()
+    result = []
+    for teacher, username in rows:
+        try:
+            password = cipher.decrypt(teacher.generated_password_token.encode("ascii")).decode()
+        except InvalidToken as error:
+            raise HTTPException(503, "Geçici parola anahtarı kayıtlarla eşleşmiyor.") from error
+        result.append(credential_view(teacher, username, password))
+    return result
+
+
+def validate_target(target: int | None, limit: int | None) -> None:
+    if target is not None and limit is not None and target > limit:
+        raise HTTPException(422, "Haftalık ders hedefi, haftalık üst sınırı aşamaz.")
+
+
+def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherCredentials:
+    limit = data.max_weekly_lessons if data.max_weekly_lessons is not None else data.target_weekly_lessons
+    validate_target(data.target_weekly_lessons, limit)
+    user, generated = provision_teacher_user(db, data)
     teacher = Teacher(
         full_name=data.full_name,
         branch=data.branch,
         phone=data.phone or None,
+        target_weekly_lessons=data.target_weekly_lessons,
+        max_weekly_lessons=limit,
+        generated_password_token=encrypted_teacher_password(generated),
         user_id=user.id,
     )
     db.add(teacher)
     db.flush()
-    result = teacher_view(teacher, user.username)
+    return credential_view(teacher, user.username, generated)
+
+
+@router.post("/teachers", status_code=201, dependencies=admin_access + app_request)
+def create_teacher(data: NewTeacher, db: Database, response: Response) -> TeacherCredentials:
+    response.headers["Cache-Control"] = "no-store"
+    result = add_teacher_profile(data, db)
     db.commit()
     return result
 
 
 @router.post("/teachers/{teacher_id}/account", status_code=201, dependencies=admin_access + app_request)
-def link_teacher_account(teacher_id: int, data: NewAccount, db: Database) -> TeacherView:
+def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Database, response: Response) -> TeacherCredentials:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
     if teacher is None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
     if teacher.user_id is not None:
         raise HTTPException(status_code=409, detail="Bu öğretmenin zaten bir hesabı var.")
 
-    user = add_teacher_user(db, data)
+    user, generated = provision_teacher_user(db, data)
     teacher.user_id = user.id
-    result = teacher_view(teacher, user.username)
+    teacher.generated_password_token = encrypted_teacher_password(generated)
+    result = credential_view(teacher, user.username, generated)
+    response.headers["Cache-Control"] = "no-store"
+    db.commit()
+    return result
+
+
+@router.put("/teachers/{teacher_id}/password", dependencies=admin_access + app_request)
+def reset_teacher_password(
+    teacher_id: int, data: ResetTeacherPassword, db: Database, response: Response,
+) -> TeacherCredentials:
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+    user = db.get(User, teacher.user_id, with_for_update=True) if teacher and teacher.user_id else None
+    if user is None or user.role != "teacher":
+        raise HTTPException(404, "Öğretmenin bağlı hesabı bulunamadı.")
+    generated = token_urlsafe(18) if data.password is None else None
+    new_password = data.password.get_secret_value() if data.password is not None else generated
+    user.password_hash = hash_password(new_password)
+    teacher.generated_password_token = encrypted_teacher_password(generated)
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
+    result = credential_view(teacher, user.username, generated)
+    response.headers["Cache-Control"] = "no-store"
     db.commit()
     return result
 
@@ -263,11 +369,14 @@ def update_teacher(
     if teacher is None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
 
+    target = data.target_weekly_lessons if "target_weekly_lessons" in data.model_fields_set else teacher.target_weekly_lessons
+    validate_target(target, data.max_weekly_lessons)
     check_teacher_limit(db, teacher_id, data.max_weekly_lessons)
     teacher.full_name = data.full_name
     teacher.branch = data.branch
     teacher.phone = data.phone or None
     teacher.max_weekly_lessons = data.max_weekly_lessons
+    teacher.target_weekly_lessons = target
     teacher.duty_exempt = data.duty_exempt
 
     db.commit()
@@ -275,3 +384,31 @@ def update_teacher(
 
     user = db.get(User, teacher.user_id) if teacher.user_id is not None else None
     return teacher_view(teacher, user.username if user is not None else None)
+
+
+@router.delete("/teachers/{teacher_id}", status_code=204, dependencies=admin_access + app_request)
+def delete_teacher(teacher_id: int, db: Database) -> Response:
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+    if teacher is None:
+        raise HTTPException(404, "Öğretmen bulunamadı.")
+
+    assigned_lesson = db.scalar(select(SectionLesson.id).where(
+        (SectionLesson.teacher_id == teacher_id) | (SectionLesson.co_teacher_id == teacher_id)
+        | (SectionLesson.third_teacher_id == teacher_id)
+    ).limit(1))
+    if assigned_lesson is not None:
+        raise HTTPException(409, "Önce öğretmenin ders atamalarını kaldırın. Çöp kutusundaki şubeleri de kontrol edin.")
+
+    coverage = db.scalar(select(LessonCoverage.id).where(
+        LessonCoverage.assigned_teacher_id == teacher_id
+    ).limit(1))
+    if coverage is not None:
+        raise HTTPException(409, "Öğretmene bağlı boş ders görevlendirmesi bulunduğu için kayıt silinemiyor.")
+
+    user = db.get(User, teacher.user_id, with_for_update=True) if teacher.user_id is not None else None
+    db.delete(teacher)
+    db.flush()
+    if user is not None and user.role == "teacher":
+        db.delete(user)
+    db.commit()
+    return Response(status_code=204)

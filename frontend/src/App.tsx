@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { Dispatch, FormEvent, SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove } from './api'
 import type { Account, Teacher, TeacherCredentials } from './api'
 import SchoolCalendar from './SchoolCalendar'
@@ -19,7 +19,7 @@ function value(form: FormData, field: string) {
   return String(form.get(field) ?? '')
 }
 
-function Login({ onLogin }: { onLogin: (account: Account) => void }) {
+function Login({ onLogin, notice }: { onLogin: (account: Account) => void; notice: string }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
 
@@ -49,6 +49,7 @@ function Login({ onLogin }: { onLogin: (account: Account) => void }) {
       </div>
       <section className="card login-card" aria-labelledby="login-heading">
         <h2 id="login-heading">Hesabınıza giriş yapın</h2>
+        {notice && <p className="message success" role="status">{notice}</p>}
         <form onSubmit={submit}>
           <label>
             Kullanıcı adı
@@ -68,22 +69,132 @@ function Login({ onLogin }: { onLogin: (account: Account) => void }) {
   )
 }
 
+function InitialTeacherPassword({ onSaved, onSessionExpired }: {
+  onSaved: () => void
+  onSessionExpired: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const newPassword = value(data, 'new_password')
+    if (newPassword !== value(data, 'confirm_password')) {
+      setError('Yeni parolalar eşleşmiyor.')
+      return
+    }
+    setPending(true)
+    setError('')
+    try {
+      await post<void>('/api/auth/change-password', {
+        current_password: value(data, 'current_password'), new_password: newPassword,
+      })
+      onSaved()
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <main className="workspace">
+    <section className="card teacher-password-card" aria-labelledby="initial-password-heading">
+      <h1 id="initial-password-heading">Kendi parolanızı belirleyin</h1>
+      <p>İdarenin verdiği geçici parolayı girin ve en az 12 karakterli yeni bir parola seçin.</p>
+      <form onSubmit={(event) => void submit(event)}>
+        <label>Geçici parola<input name="current_password" type="password" autoComplete="current-password" maxLength={128} required /></label>
+        <label>Yeni parola<input name="new_password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+        <label>Yeni parola tekrar<input name="confirm_password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required /></label>
+        {error && <p className="message error" role="alert">{error}</p>}
+        <button className="primary" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Parolayı Kaydet'}</button>
+      </form>
+    </section>
+  </main>
+}
+
+type PasswordAction = 'show' | 'export' | 'reset'
+
+const passwordActionLabel: Record<PasswordAction, string> = {
+  show: 'Parolaları Göster',
+  export: 'Parolaları Excel’e İndir',
+  reset: 'Öğretmen Parolalarını Yenile',
+}
+
+function AdminPasswordDialog({ action, teacherCount, onConfirm, onCancel }: {
+  action: PasswordAction
+  teacherCount: number
+  onConfirm: (password: string) => Promise<void>
+  onCancel: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+
+  useEffect(() => {
+    const node = dialog.current
+    node?.showModal()
+    return () => node?.close()
+  }, [])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const password = value(new FormData(event.currentTarget), 'admin_password')
+    setPending(true)
+    setError('')
+    try {
+      await onConfirm(password)
+      onCancel()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <dialog ref={dialog} className="card teacher-create-dialog" aria-labelledby="admin-password-heading"
+    onCancel={(event) => { event.preventDefault(); if (!pending) onCancel() }}>
+    <h2 id="admin-password-heading">{passwordActionLabel[action]}</h2>
+    {action === 'reset' && <p>{teacherCount} öğretmen hesabı için yeni parola oluşturulacak.
+      Eski parolalar geçersiz olacak ve açık öğretmen oturumları kapanacak.</p>}
+    <form onSubmit={(event) => void submit(event)}>
+      <label>Mevcut yönetici parolanız
+        <input name="admin_password" type="password" autoComplete="current-password" maxLength={128} disabled={pending} required />
+      </label>
+      {error && <p className="message error" role="alert">{error}</p>}
+      <div className="actions">
+        <button className="primary" disabled={pending}>{pending ? 'İşlem sürüyor…' : 'Onayla'}</button>
+        <button className="secondary" type="button" disabled={pending} onClick={onCancel}>Vazgeç</button>
+      </div>
+    </form>
+  </dialog>
+}
+
 type TeacherFormProps = {
   teacher: Teacher | null
   resetPassword: boolean
-  onSaved: (teacher: TeacherCredentials) => void
+  onSaved: (teacher: Teacher) => void
   onCancel: () => void
 }
 
 function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormProps) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const [automaticPassword, setAutomaticPassword] = useState(true)
+  const dialog = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const node = dialog.current
+    node?.showModal()
+    return () => node?.close()
+  }, [])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const fields = new FormData(form)
-    const password = value(fields, 'password') || null
+    const password = automaticPassword ? null : value(fields, 'password')
     const account = { username: value(fields, 'username'), password }
     setError('')
     setPending(true)
@@ -91,9 +202,11 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
     try {
       const saved = teacher
         ? resetPassword
-          ? await put<TeacherCredentials>('/api/teachers/' + teacher.id + '/password', { password })
-          : await post<TeacherCredentials>('/api/teachers/' + teacher.id + '/account', account)
-        : await post<TeacherCredentials>('/api/teachers', {
+          ? await put<Teacher>('/api/teachers/' + teacher.id + '/password', {
+              password, admin_password: value(fields, 'admin_password'),
+            })
+          : await post<Teacher>('/api/teachers/' + teacher.id + '/account', account)
+        : await post<Teacher>('/api/teachers', {
             ...account,
             full_name: value(fields, 'full_name'),
             branch: value(fields, 'branch'),
@@ -109,8 +222,8 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
     }
   }
 
-  return (
-    <section className="card" aria-labelledby="teacher-form-heading">
+  const content = (
+    <>
       <h2 id="teacher-form-heading">{resetPassword ? 'Parolayı yenile' : teacher ? 'Hesap bağla' : 'Yeni öğretmen hesabı'}</h2>
       {teacher && <p className="muted linked-teacher">{teacher.full_name} · {teacher.branch}</p>}
       <form onSubmit={submit} autoComplete="off">
@@ -138,22 +251,39 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
           Kullanıcı adı
           <input name="username" minLength={3} maxLength={50} required />
         </label>}
-        <label>
-          Parola
-          <input name="password" type="password" autoComplete="new-password"
-            minLength={12} maxLength={128} aria-describedby="password-help" />
-          <small className="muted" id="password-help">Boş bırakırsan uygulama rastgele parola üretir. Kendi parolanı girersen en az 12 karakter kullan.</small>
+        <label className="checkbox-label">
+          <input type="checkbox" checked={automaticPassword} disabled={pending}
+            onChange={(event) => setAutomaticPassword(event.target.checked)} />
+          Otomatik parola oluştur
         </label>
+        {automaticPassword ? <p className="muted">Oluşturulan parola 7 gün geçerli. Geçici Parolalar bölümünden görüntüleyebilir veya indirebilirsin.</p> : (
+          <label>
+            Parola
+            <input name="password" type="password" autoComplete="new-password" required
+              minLength={12} maxLength={128} aria-describedby="password-help" />
+            <small className="muted" id="password-help">En az 12 karakter kullan.</small>
+          </label>
+        )}
+        {resetPassword && <label>Mevcut yönetici parolanız
+          <input type="password" name="admin_password" autoComplete="current-password" maxLength={128} required />
+        </label>}
         {error && <p className="message error" role="alert">{error}</p>}
         <div className="actions">
           <button className="primary" disabled={pending}>
             {pending ? 'Kaydediliyor…' : resetPassword ? 'Parolayı yenile' : 'Hesabı oluştur'}
           </button>
-          {teacher && <button className="secondary" type="button" onClick={onCancel} disabled={pending}>Vazgeç</button>}
+          <button className="secondary" type="button" onClick={onCancel} disabled={pending}>Vazgeç</button>
         </div>
       </form>
-    </section>
+    </>
   )
+
+  if (teacher) return <section className="card" aria-labelledby="teacher-form-heading">{content}</section>
+
+  return <dialog ref={dialog} className="card teacher-create-dialog" aria-labelledby="teacher-form-heading"
+    onCancel={(event) => { event.preventDefault(); if (!pending) onCancel() }}>
+    {content}
+  </dialog>
 }
 
 function TeacherEditForm({ teacher, onSaved, onCancel }: {
@@ -219,16 +349,14 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
   )
 }
 
-function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
+function AdminPanel({ onSessionExpired }: {
   onSessionExpired: () => void
-  credentials: TeacherCredentials[]
-  setCredentials: Dispatch<SetStateAction<TeacherCredentials[]>>
 }) {
+  const accountForm = useRef<HTMLDivElement>(null)
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
   const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password'; teacher: Teacher } | null>(null)
-  const [passwordsVisible, setPasswordsVisible] = useState(false)
-  const [loadingPasswords, setLoadingPasswords] = useState(false)
-  const [passwordError, setPasswordError] = useState('')
+  const [credentials, setCredentials] = useState<TeacherCredentials[] | null>(null)
+  const [passwordAction, setPasswordAction] = useState<PasswordAction | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [deleteError, setDeleteError] = useState('')
@@ -236,6 +364,14 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
   const [exportingTeachers, setExportingTeachers] = useState(false)
   const [exportError, setExportError] = useState('')
   const [showAllTeachers, setShowAllTeachers] = useState(false)
+  const [showCreateTeacher, setShowCreateTeacher] = useState(false)
+  const teacherAccountCount = teachers?.filter((teacher) => teacher.username !== null).length ?? 0
+
+  useEffect(() => {
+    if (selection && selection.mode !== 'availability') {
+      accountForm.current?.scrollIntoView({ block: 'nearest' })
+    }
+  }, [selection])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -259,19 +395,11 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
     setNotice(teacher.full_name + message)
   }
 
-  function accountsSaved(accounts: TeacherCredentials[]) {
+  function accountsSaved(accounts: Teacher[]) {
     const ids = new Set(accounts.map((teacher) => teacher.id))
-    const profiles = accounts.map(({ temporary_password, ...profile }) => {
-      void temporary_password
-      return profile
-    })
-    setTeachers((previous) => [...(previous ?? []).filter((teacher) => !ids.has(teacher.id)), ...profiles]
+    setTeachers((previous) => [...(previous ?? []).filter((teacher) => !ids.has(teacher.id)), ...accounts]
       .sort((a, b) => a.full_name.localeCompare(b.full_name, 'tr')))
-    setCredentials((current) => [
-      ...current.filter((teacher) => !ids.has(teacher.id)),
-      ...accounts.filter((teacher) => teacher.temporary_password !== null),
-    ])
-    if (accounts.some((teacher) => teacher.temporary_password !== null)) setPasswordsVisible(true)
+    setCredentials(null)
     setNotice(selection?.mode === 'password' ? 'Öğretmenin parolası yenilendi.' : `${accounts.length} öğretmen hesabı oluşturuldu.`)
     setSelection(null)
   }
@@ -286,7 +414,7 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
     try {
       await remove('/api/teachers/' + teacher.id)
       setTeachers((current) => current?.filter((item) => item.id !== teacher.id) ?? null)
-      setCredentials((current) => current.filter((item) => item.id !== teacher.id))
+      setCredentials((current) => current?.filter((item) => item.id !== teacher.id) ?? null)
       setSelection((current) => current?.teacher.id === teacher.id ? null : current)
       setNotice(`${teacher.full_name} silindi.`)
     } catch (failure) {
@@ -310,23 +438,34 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
     }
   }
 
-  async function togglePasswords() {
-    if (passwordsVisible) {
-      setPasswordsVisible(false)
-      return
-    }
-    setLoadingPasswords(true)
-    setPasswordError('')
+  async function confirmPasswordAction(password: string) {
+    setNotice('')
+    const path = '/api/teachers/generated-passwords'
+    const confirmation = { admin_password: password }
     try {
-      setCredentials(await api<TeacherCredentials[]>('/api/teachers/generated-passwords', {
-        headers: { 'X-Lise-Request': '1' },
-      }))
-      setPasswordsVisible(true)
+      if (passwordAction === 'show') {
+        setCredentials(await post<TeacherCredentials[]>(path, confirmation))
+      } else if (passwordAction === 'export') {
+        await downloadFile(path + '/export', 'ogretmen-parolalari.xlsx', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Lise-Request': '1' },
+          body: JSON.stringify(confirmation),
+        })
+      } else if (passwordAction === 'reset') {
+        const result = await post<{ updated_count: number }>(path + '/reset-all', {
+          ...confirmation, confirmed: true, expected_count: teacherAccountCount,
+        })
+        setCredentials(null)
+        setNotice(`${result.updated_count} öğretmenin parolası yenilendi. Yeni parolaları görüntüleyebilir veya Excel’e indirebilirsin.`)
+      }
     } catch (failure) {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
-      else setPasswordError(errorMessage(failure))
-    } finally {
-      setLoadingPasswords(false)
+      else {
+        if (passwordAction === 'reset' && failure instanceof HttpError && failure.status === 409) {
+          setTeachers(await api<Teacher[]>('/api/teachers'))
+        }
+        throw failure
+      }
     }
   }
 
@@ -342,10 +481,10 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
       {deleteError && <p className="message error" role="alert">{deleteError}</p>}
       <section className="card section-lessons">
         <h2>Geçici parolalar</h2>
-        {passwordsVisible && credentials.length === 0 && <p className="muted">
-          Görüntülenebilen geçici parola yok. Bir öğretmen için Parolayı yenile seçeneğini kullanıp parola alanını boş bırakın.
+        {credentials?.length === 0 && <p className="muted">
+          Görüntülenebilen geçici parola yok. Bir öğretmen için Parolayı yenile düğmesini kullanıp Otomatik parola oluştur seçeneğini işaretli bırakın.
         </p>}
-        {credentials.length > 0 && passwordsVisible && <>
+        {credentials && credentials.length > 0 && <>
         <p className="muted">Uygulamanın oluşturduğu ve hâlâ geçerli olan geçici parolalar.</p>
         <div className="table-scroll"><table>
           <thead><tr><th scope="col">Öğretmen</th><th scope="col">Kullanıcı adı</th><th scope="col">Parola</th></tr></thead>
@@ -354,15 +493,29 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
           </tr>)}</tbody>
         </table></div>
         </>}
-        {passwordError && <p className="message error" role="alert">{passwordError}</p>}
-        <div><button type="button" className="secondary" aria-expanded={passwordsVisible} disabled={loadingPasswords}
-          onClick={() => void togglePasswords()}>
-          {loadingPasswords ? 'Parolalar alınıyor…' : passwordsVisible ? 'Parolaları gizle' : 'Parolaları göster'}
-        </button></div>
+        <div className="actions"><button type="button" className="secondary" aria-expanded={credentials !== null}
+          onClick={() => credentials ? setCredentials(null) : setPasswordAction('show')}>
+          {credentials ? 'Parolaları gizle' : 'Parolaları göster'}
+        </button>
+          <button type="button" className="secondary" aria-haspopup="dialog"
+            onClick={() => setPasswordAction('export')}>
+            Öğretmen Parolalarını Excel’e İndir
+          </button>
+          <button type="button" className="secondary" aria-haspopup="dialog" disabled={!teacherAccountCount}
+            onClick={() => setPasswordAction('reset')}>
+            Tüm Öğretmenlere Rastgele Parola Oluştur
+          </button>
+        </div>
       </section>
+      {passwordAction && <AdminPasswordDialog action={passwordAction} teacherCount={teacherAccountCount}
+        onConfirm={confirmPasswordAction} onCancel={() => setPasswordAction(null)} />}
       <div className="admin-grid">
         <section className="card roster" aria-labelledby="roster-heading">
-          <h2 id="roster-heading">Öğretmenler</h2>
+          <div className="actions roster-heading">
+            <h2 id="roster-heading">Öğretmenler</h2>
+            <button type="button" className="primary" aria-haspopup="dialog"
+              onClick={() => setShowCreateTeacher(true)}>Yeni Öğretmen Hesabı</button>
+          </div>
           <div className="actions">
             <button type="button" className="secondary" disabled={!teachers?.length || exportingTeachers || deletingId !== null}
               onClick={() => void exportTeachers()}>
@@ -380,7 +533,7 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
             : teachers === null ? <p className="muted" role="status">Yükleniyor…</p>
             : teachers.length === 0 ? <p className="muted empty">Henüz öğretmen kaydı yok.</p>
             : (
-              <div className="table-scroll">
+              <div className="table-scroll" role="region" aria-label="Öğretmen listesi" tabIndex={0}>
                 <table id="teacher-roster-table">
                     <thead>
                       <tr>
@@ -426,15 +579,22 @@ function AdminPanel({ onSessionExpired, credentials, setCredentials }: {
               </div>
             )}
         </section>
-        {selection?.mode === 'edit' ? (
-          <TeacherEditForm key={selection.teacher.id} teacher={selection.teacher}
-            onSaved={(teacher) => saved(teacher, ' bilgileri güncellendi.')} onCancel={() => setSelection(null)} />
-        ) : (
-          <TeacherForm key={selection ? selection.mode + '/' + selection.teacher.id : 'new'} teacher={selection?.teacher ?? null}
-            resetPassword={selection?.mode === 'password'}
-            onSaved={(teacher) => accountsSaved([teacher])} onCancel={() => setSelection(null)} />
-        )}
+        {selection && <div ref={accountForm}>
+          {selection.mode === 'edit' ? (
+            <TeacherEditForm key={selection.teacher.id} teacher={selection.teacher}
+              onSaved={(teacher) => saved(teacher, ' bilgileri güncellendi.')} onCancel={() => setSelection(null)} />
+          ) : (
+            <TeacherForm key={selection.mode + '/' + selection.teacher.id} teacher={selection.teacher}
+              resetPassword={selection.mode === 'password'}
+              onSaved={(teacher) => accountsSaved([teacher])} onCancel={() => setSelection(null)} />
+          )}
+        </div>}
       </div>
+      {showCreateTeacher && <TeacherForm teacher={null} resetPassword={false}
+        onSaved={(teacher) => {
+          setShowCreateTeacher(false)
+          accountsSaved([teacher])
+        }} onCancel={() => setShowCreateTeacher(false)} />}
       <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />
       <TeacherTimetableImport onSessionExpired={onSessionExpired} />
     </main>
@@ -468,13 +628,12 @@ function ServiceStatus() {
 
 function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined)
-  const [credentials, setCredentials] = useState<TeacherCredentials[]>([])
+  const [loginNotice, setLoginNotice] = useState('')
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
   const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files'>('teachers')
   const handleExpired = useCallback(() => {
-    setCredentials([])
     setAccount(null)
   }, [])
 
@@ -512,8 +671,9 @@ function App() {
       ) : account === null ? (
         <>
           {startupError && <p className="startup-error message error" role="alert">{startupError}</p>}
-          <Login onLogin={(signedIn) => {
+          <Login notice={loginNotice} onLogin={(signedIn) => {
             setStartupError('')
+            setLoginNotice('')
             setAdminPage('teachers')
             setAccount(signedIn)
           }} />
@@ -561,7 +721,12 @@ function App() {
                       ? <VacantLessons onSessionExpired={handleExpired} />
                       : adminPage === 'files'
                         ? <Files onSessionExpired={handleExpired} />
-                        : <AdminPanel onSessionExpired={handleExpired} credentials={credentials} setCredentials={setCredentials} />
+                        : <AdminPanel onSessionExpired={handleExpired} />
+            : account.password_change_required ? <InitialTeacherPassword onSessionExpired={handleExpired}
+              onSaved={() => {
+                setLoginNotice('Parolanız güncellendi. Yeni parolanızla giriş yapın.')
+                handleExpired()
+              }} />
             : <TeacherProgram onSessionExpired={handleExpired} />}
         </>
       )}

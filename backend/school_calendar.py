@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from accounts import Database, require_admin, require_app_header
-from models import LessonSlot, SchoolTerm, Section
+from models import DutyPlace, LessonSlot, SchoolTerm, Section
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
@@ -18,6 +18,7 @@ DEFAULT_LESSON_PERIODS = (
     (time(13, 35), time(14, 15)), (time(14, 15), time(14, 55)),
 )
 DEFAULT_SECTION_NAMES = tuple(f"{grade}-{letter}" for grade in range(9, 13) for letter in "ABCDEF")
+DEFAULT_DUTY_PLACES = (("1. Kat", 3), ("2. Kat", 2), ("3. Kat", 2), ("Bahçe", 3), ("Zemin Kat", 1))
 
 
 class TermCreate(BaseModel):
@@ -87,6 +88,8 @@ def create_term(data: TermCreate, db: Database) -> TermRead:
     db.add(term)
     db.flush()
     db.add_all(Section(term_id=term.id, name=name) for name in DEFAULT_SECTION_NAMES)
+    db.add_all(DutyPlace(term_id=term.id, name=name, required_teachers=count)
+               for name, count in DEFAULT_DUTY_PLACES)
     db.add_all([
         LessonSlot(
             term_id=term.id, weekday=weekday, period_number=period,

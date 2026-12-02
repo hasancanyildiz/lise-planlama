@@ -1,14 +1,16 @@
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.middleware.httpsredirect import HTTPSRedirectMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from accounts import router as accounts_router
+from accounts import PRODUCTION, router as accounts_router, validate_production_security
 from database import engine
 from duty_drafts import router as duty_drafts_router
 from duty_publications import router as duty_publications_router
 from duty_settings import router as duty_settings_router
+from duty_weeks import router as duty_weeks_router
 from file_templates import router as file_templates_router
 from file_imports import router as file_imports_router
 from lesson_coverages import router as lesson_coverages_router
@@ -24,13 +26,17 @@ from timetable_drafts import router as timetable_drafts_router
 from timetable_preflight import router as timetable_preflight_router
 from timetable_publications import router as timetable_publications_router
 
+validate_production_security()
 app = FastAPI()
+if PRODUCTION:
+    app.add_middleware(HTTPSRedirectMiddleware)
 app.include_router(accounts_router)
 app.include_router(duty_settings_router)
 app.include_router(file_templates_router)
 app.include_router(file_imports_router)
 app.include_router(duty_drafts_router)
 app.include_router(duty_publications_router)
+app.include_router(duty_weeks_router)
 app.include_router(lesson_coverages_router)
 app.include_router(school_calendar_router)
 app.include_router(schedule_exports_router)
@@ -53,6 +59,15 @@ async def invalid_request(
         status_code=422,
         content={"detail": "Lütfen formdaki alanları kontrol edin."},
     )
+
+
+if PRODUCTION:
+    @app.middleware("http")
+    async def secure_transport_headers(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.scheme == "https":
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
 
 
 @app.get("/health")

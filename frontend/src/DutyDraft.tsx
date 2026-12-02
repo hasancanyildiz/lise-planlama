@@ -17,7 +17,7 @@ type DutyDay = {
   posts: DutyPost[]
   cancelled: boolean
 }
-type DutyWeek = { starts_on: string; partial: boolean; days: DutyDay[] }
+export type DutyWeek = { starts_on: string; partial: boolean; days: DutyDay[]; duty_notes?: string[] }
 type DateChange = {
   cancelled: boolean
   start_time?: string
@@ -31,10 +31,20 @@ type Draft = {
   weeks: DutyWeek[]
   totals: { teacher: Teacher; assignments: number }[]
   overrides: DateOverride[]
+  reference_week?: boolean
+  duty_notes?: string[]
 }
 
 type Publication = { version: number; draft_revision: number; published_at: string }
 type PublishedSchedule = Publication & Pick<Draft, 'weeks' | 'totals' | 'overrides'>
+
+export function DutyNotes({ notes }: { notes?: string[] }) {
+  if (!notes?.length) return null
+  return <details>
+    <summary>Nöbetçi öğretmenin görevleri</summary>
+    <ol>{notes.map((note) => <li key={note}>{note}</li>)}</ol>
+  </details>
+}
 
 const dateTimeFormat = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
@@ -42,10 +52,11 @@ const dateTimeFormat = new Intl.DateTimeFormat('tr-TR', {
 
 type AssignmentOption = { teacher: Teacher; assignment: AssignmentKey; label: string; locked: boolean }
 
-function WeekTable({ week, pending = false, teachers = [], onLock, onAssign }: {
+export function WeekTable({ week, pending = false, teachers = [], allowReplacement = false, onLock, onAssign }: {
   week: DutyWeek
   pending?: boolean
   teachers?: Teacher[]
+  allowReplacement?: boolean
   onLock?: (assignment: AssignmentKey, locked: boolean) => void
   onAssign?: (assignment: AssignmentKey, teacherId: number, other?: AssignmentKey) => void
 }) {
@@ -70,7 +81,7 @@ function WeekTable({ week, pending = false, teachers = [], onLock, onAssign }: {
   const candidates = editing ? assignments.filter(({ assignment, locked }) =>
     !locked && (assignment.date !== editing.date || assignment.place_id !== editing.place_id),
   ) : []
-  const free = week.partial ? teachers.filter((teacher) =>
+  const free = week.partial || allowReplacement ? teachers.filter((teacher) =>
     !assignments.some((item) => item.teacher.id === teacher.id),
   ) : []
   const selection = candidates.find(({ teacher }) => String(teacher.id) === selected)
@@ -320,21 +331,25 @@ function PublicationPanel({ path, revision, disabled, onSessionExpired }: {
   )
 }
 
-export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
+export default function DutyDraft({ termPath, teachers, onSessionExpired, onReferenceSaved }: {
   termPath: string
   teachers: TeacherProfile[]
   onSessionExpired: () => void
+  onReferenceSaved: () => void
 }) {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loading, setLoading] = useState(true)
-  const [pending, setPending] = useState<'generate' | 'assign' | 'lock' | 'special' | null>(null)
+  const [pending, setPending] = useState<'generate' | 'reference' | 'empty' | 'assign' | 'lock' | 'special' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [weekStart, setWeekStart] = useState('')
+  const [referenceDate, setReferenceDate] = useState('')
   const path = termPath + '/duty-draft'
   const week = draft?.weeks.find((item) => item.starts_on === weekStart) ?? draft?.weeks[0]
   const hasLocks = draft?.weeks.some((week) => week.days.some((day) =>
     day.posts.some((post) => post.teachers.some((teacher) => teacher.locked))))
+  const hasAssignments = draft?.weeks.some((week) => week.days.some((day) =>
+    day.posts.some((post) => post.teachers.length > 0))) ?? false
 
   const report = useCallback((failure: unknown) => {
     if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
@@ -366,14 +381,53 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
     }
   }
 
+  async function loadReference(start = referenceDate) {
+    if (draft && !window.confirm('Mevcut nöbet taslağı kaynak haftayla değiştirilsin mi?')) return
+    await update('reference', async () => {
+      const result = await post<Draft>(path + '/reference-week', {
+        week_start: start || null, revision: draft?.revision ?? null,
+      })
+      onReferenceSaved()
+      return result
+    }, 'Okulun nöbet çizelgesi taslak olarak kaydedildi.')
+  }
+
+  function emptyDraft() {
+    if (draft && !window.confirm('Taslağın tüm haftalarındaki nöbetçi isimleri temizlensin mi?')) return
+    void update('empty', () => post<Draft>(path + '/empty', { revision: draft?.revision ?? null }),
+      draft ? 'Öğretmen atamaları silindi.' : 'Boş nöbet taslağı kaydedildi.')
+  }
+
   return (
     <section className="card section-lessons">
       <h2>Nöbet taslağı</h2>
       <p className="muted">Taslak, kaydedilen nöbet ve öğretmen ayarlarıyla üretilir. Yalnızca idare tarafından görülebilir.</p>
       <div className="actions">
+        <label>Başlangıç haftası (isteğe bağlı)
+          <input type="date" value={referenceDate} disabled={pending !== null}
+            onChange={(event) => setReferenceDate(event.target.value)} />
+        </label>
+        <button className="secondary" type="button" disabled={loading || pending !== null}
+          onClick={() => void loadReference()}>
+          {pending === 'reference' ? 'Kaydediliyor…' : 'Okulun nöbet çizelgesini taslağa al'}
+        </button>
+      </div>
+      <p className="muted">Tarih seçmezseniz PDF’deki 23–27 Kasım 2026 haftası kullanılır.</p>
+      <div className="actions">
         <button className="primary" type="button" disabled={loading || pending !== null}
-          onClick={() => void update('generate', () => post<Draft>(path), 'Nöbet taslağı kaydedildi.')}>
-          {pending === 'generate' ? 'Taslak üretiliyor…' : draft ? 'Taslağı yeniden üret' : 'Nöbet taslağı üret'}
+          onClick={() => {
+            if (draft?.reference_week && week) {
+              void loadReference(week.starts_on)
+            } else {
+              void update('generate', () => post<Draft>(path), 'Nöbet taslağı kaydedildi.')
+            }
+          }}>
+          {pending === 'generate' ? 'Taslak üretiliyor…' : draft?.reference_week
+            ? 'Bu Haftayı Yeniden Yükle' : draft ? 'Taslağı yeniden üret' : 'Nöbet taslağı üret'}
+        </button>
+        <button className="secondary" type="button" disabled={loading || pending !== null || Boolean(draft && !hasAssignments)}
+          onClick={emptyDraft}>
+          {pending === 'empty' ? 'Kaydediliyor…' : draft ? 'Tüm Atamaları Sil' : 'Boş Tablo Oluştur'}
         </button>
       </div>
       {hasLocks && <p className="muted">Yeniden üretimde sabit atamalar korunur.</p>}
@@ -382,6 +436,7 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
       {notice && <p className="message success" role="status">{notice}</p>}
       {draft && week && (
         <>
+          {!hasAssignments && <p className="muted">Taslakta öğretmen ataması yok.</p>}
           <p className="muted">Son üretim {dateTimeFormat.format(new Date(draft.generated_at))}</p>
           <label className="duty-draft-week">Gösterilen hafta
             <select value={week.starts_on} disabled={pending !== null}
@@ -394,6 +449,7 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
             </select>
           </label>
           <WeekTable key={week.starts_on + '/' + draft.revision} week={week} pending={pending !== null}
+            allowReplacement={draft.reference_week}
             teachers={teachers.filter((teacher) => !teacher.duty_exempt)}
             onAssign={(assignment, teacherId, other) => {
               const context = { week_start: week.starts_on, revision: draft.revision }
@@ -406,11 +462,12 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
             onLock={(assignment, locked) => void update('lock',
               () => put<Draft>(path + '/lock', { week_start: week.starts_on, assignment, locked }),
               locked ? 'Atama sabitlendi.' : 'Atamanın sabitlemesi kaldırıldı.')} />
-          <SpecialDayEditor key={'special-' + week.starts_on} week={week} draft={draft} pending={pending !== null}
+          <DutyNotes notes={draft.duty_notes} />
+          {hasAssignments && !draft.reference_week && <SpecialDayEditor key={'special-' + week.starts_on} week={week} draft={draft} pending={pending !== null}
             onSave={(date, change) => void update('special',
               () => put<Draft>(path + '/special-day', { date, change }),
-              'Özel gün değişikliği taslağa kaydedildi.')} />
-          <details className="duty-draft-totals">
+              'Özel gün değişikliği taslağa kaydedildi.')} />}
+          {hasAssignments && <details className="duty-draft-totals">
             <summary>Öğretmenlerin dönemlik nöbet sayıları</summary>
             <table aria-label="Dönemlik nöbet sayıları">
               <thead><tr><th scope="col">Öğretmen</th><th scope="col">Toplam nöbet</th></tr></thead>
@@ -420,9 +477,9 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired }: {
                 ))}
               </tbody>
             </table>
-          </details>
+          </details>}
           <PublicationPanel path={termPath + '/duty-publications'} revision={draft.revision}
-            disabled={pending !== null} onSessionExpired={onSessionExpired} />
+            disabled={pending !== null || !hasAssignments} onSessionExpired={onSessionExpired} />
         </>
       )}
     </section>

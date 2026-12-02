@@ -5,8 +5,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 
 from accounts import CurrentUser, Database, require_admin, require_app_header
-from duty_drafts import DutyInputs, destination_issue, load_inputs
-from duty_solver import DutyConflict, DutySchedule, duty_calendar
+from duty_drafts import DutyInputs, destination_issue, load_inputs, week_rules
+from duty_solver import DutyConflict, DutySchedule, DutyWeek, duty_calendar
 from models import DutyDraft, DutyPublication, SchoolTerm, Teacher
 from school_calendar import get_term
 
@@ -42,6 +42,8 @@ class PersonalSchedule(BaseModel):
     term_name: str
     version: int
     assignments: list[PersonalDuty]
+    weekly_chart: list[DutyWeek] = Field(default_factory=list)
+    duty_notes: list[str] = Field(default_factory=list)
 
 
 def publication_info(row: DutyPublication) -> PublicationInfo:
@@ -58,6 +60,27 @@ def latest_duty_publication(db: Database, term_id: int) -> DutyPublication | Non
 
 
 def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyInputs) -> None:
+    if not any(post.teachers for week in schedule.weeks for day in week.days for post in day.posts):
+        raise HTTPException(422, "Boş nöbet taslağı yayımlanamaz. Önce öğretmen atamalarını oluşturun.")
+    if schedule.reference_week:
+        if len(schedule.weeks) != 1:
+            raise HTTPException(422, "Yayımlanacak kaynak çizelgede bir hafta bulunmalı.")
+        week = schedule.weeks[0]
+        rules = week_rules(term, inputs, schedule, week)
+        places = {place.id: place for place in inputs.places}
+        seen = set()
+        for day in week.days:
+            for post in day.posts:
+                for teacher in post.teachers:
+                    if teacher.id in seen:
+                        raise HTTPException(422, f"{teacher.full_name} aynı haftada iki kez atanmış.")
+                    seen.add(teacher.id)
+                    issue = destination_issue(inputs.teachers.get(teacher.id), teacher.full_name, term, day,
+                                              post, rules.get(day.date), places.get(post.place_id), inputs,
+                                              reference_week=True)
+                    if issue:
+                        raise HTTPException(422, issue)
+        return
     try:
         calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
     except DutyConflict as error:
@@ -130,6 +153,8 @@ def publish_duty_schedule(term_id: int, data: PublishInput, db: Database) -> Pub
     if latest and latest.draft_revision == data.revision:
         return publication_info(latest)
     schedule = DutySchedule.model_validate(draft.schedule)
+    if any(week.edit_revision for week in schedule.weeks):
+        raise HTTPException(409, "Hafta bazında düzenlenen taslaklar Bu Haftayı Yayımla işlemiyle yayımlanır.")
     validate_publication(term, schedule, load_inputs(db, term_id))
     publication = DutyPublication(
         term_id=term_id,
@@ -194,9 +219,14 @@ def personal_duty_schedules(user: CurrentUser, db: Database, response: Response)
             for week in schedule.weeks for day in week.days for post in day.posts
             if any(teacher.id == teacher_id for teacher in post.teachers)
         ]
-        if assignments:
+        show_chart = bool(schedule.weeks) and (
+            schedule.reference_week or schedule.published_week_start is not None or schedule.withdrawn_week_start is not None
+        )
+        if assignments or show_chart:
             result.append(PersonalSchedule(
                 term_id=published.term_id, term_name=published.term_name,
                 version=published.version, assignments=assignments,
+                weekly_chart=schedule.weeks if show_chart else [],
+                duty_notes=schedule.duty_notes,
             ))
     return result

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage, HttpError, post, put } from './api'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
 import { formatSchoolDate } from './calendarData'
 import type { Term } from './calendarData'
 
@@ -329,6 +329,8 @@ function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessio
 
 function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps) {
   const [rows, setRows] = useState<CoverageRecord[] | null>(null)
+  const [deleted, setDeleted] = useState<CoverageRecord[]>([])
+  const [undoIds, setUndoIds] = useState<number[]>([])
   const [filter, setFilter] = useState<CoverageStatus | ''>('')
   const [editing, setEditing] = useState<CoverageRecord | null>(null)
   const [pending, setPending] = useState(false)
@@ -339,8 +341,13 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   useEffect(() => {
     const controller = new AbortController()
-    void api<CoverageRecord[]>(path, { signal: controller.signal })
-      .then(setRows)
+    const options = { signal: controller.signal }
+    void Promise.all([api<CoverageRecord[]>(path, options), api<CoverageRecord[]>(path + '?deleted=true', options)])
+      .then(([active, removed]) => {
+        if (controller.signal.aborted) return
+        setRows(active)
+        setDeleted(removed)
+      })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
   }, [path, changes, reportError])
@@ -379,6 +386,62 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
     }
   }
 
+  async function changeTrash(action: () => Promise<void>) {
+    setPending(true)
+    setNotice('')
+    setError('')
+    try {
+      await action()
+      onChanged()
+    } catch (failure) {
+      reportError(failure)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  function deleteRecord(row?: CoverageRecord) {
+    const prompt = row
+      ? row.section_name + ' · ' + row.lesson_name + ' kaydı çöp kutusuna taşınsın mı?'
+      : 'Seçili dönemdeki tüm boş ders kayıtları çöp kutusuna taşınsın mı?'
+    if (!window.confirm(prompt)) return
+    void changeTrash(async () => {
+      let ids: number[]
+      if (row) {
+        await remove(path + '/' + row.id + '?revision=' + row.revision)
+        ids = [row.id]
+      } else {
+        ids = await api<number[]>(path, { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
+      }
+      const idSet = new Set(ids)
+      setRows((current) => current?.filter((item) => !idSet.has(item.id)) ?? null)
+      setUndoIds(ids)
+      setNotice(ids.length ? ids.length + ' kayıt çöp kutusuna taşındı.' : 'Silinecek kayıt kalmadı.')
+    })
+  }
+
+  function restoreRecords(ids: number[]) {
+    if (!ids.length) return
+    void changeTrash(async () => {
+      const count = await put<number>(path + '/restore', { ids })
+      const restored = new Set(ids)
+      setDeleted((current) => current.filter((row) => !restored.has(row.id)))
+      setUndoIds((current) => current.filter((id) => !restored.has(id)))
+      setNotice(count + ' kayıt geri alındı.')
+    })
+  }
+
+  function emptyTrash() {
+    if (!window.confirm('Bu dönemin çöp kutusundaki tüm kayıtlar kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return
+    void changeTrash(async () => {
+      const removed = await api<number[]>(path + '/trash', { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
+      const ids = new Set(removed)
+      setDeleted((current) => current.filter((row) => !ids.has(row.id)))
+      setUndoIds((current) => current.filter((id) => !ids.has(id)))
+      setNotice(removed.length ? removed.length + ' kayıt kalıcı olarak silindi.' : 'Çöp kutusu zaten boş.')
+    })
+  }
+
   return (
     <section className="card section-lessons" aria-labelledby="coverage-list-heading">
       <h2 id="coverage-list-heading">Görevlendirme listesi</h2>
@@ -395,6 +458,10 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
           setRows(null)
           onChanged()
         }}>Listeyi yenile</button>
+        <button className="secondary" type="button" disabled={pending || !rows?.length}
+          onClick={() => deleteRecord()}>Tümünü Sil</button>
+        {undoIds.length > 0 && <button className="secondary" type="button" disabled={pending}
+          onClick={() => restoreRecords(undoIds)}>Son Silmeyi Geri Al</button>}
       </div>
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
@@ -422,6 +489,9 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
                       }}>{row.status === 'assigned' ? 'Öğretmeni değiştir' : 'Öğretmen ata'}</button>
                       <button className="secondary" type="button" disabled={pending} onClick={() => void cancel(row)}>Kaydı iptal et</button>
                     </div>}
+                    <button className="text-button" type="button" disabled={pending}
+                      aria-label={row.section_name + ' · ' + row.lesson_name + ' kaydını sil'}
+                      onClick={() => deleteRecord(row)}>Sil</button>
                     {row.status === 'assigned' && (
                       row.whatsapp_available ? (
                         <a className="text-button coverage-whatsapp"
@@ -436,6 +506,16 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
           </table>
         </div>
       )}
+      {deleted.length > 0 && <details>
+        <summary>Çöp Kutusu ({deleted.length})</summary>
+        <button className="secondary" type="button" disabled={pending} onClick={emptyTrash}>Çöp Kutusunu Boşalt</button>
+        <ul className="duty-assignments">
+          {deleted.map((row) => <li key={row.id}>
+            <span>{formatSchoolDate(row.lesson_date)} · {row.period_number}. ders · {row.section_name} · {row.lesson_name}</span>
+            <button className="secondary" type="button" disabled={pending} onClick={() => restoreRecords([row.id])}>Geri Al</button>
+          </li>)}
+        </ul>
+      </details>}
       {editing && (
         <CoverageEditDialog record={editing} path={path + '/' + editing.id} pending={pending}
           onAssign={(teacherId, selection) => assign(editing, teacherId, selection)}
@@ -445,6 +525,62 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
   )
 }
 
+type TeacherCoverageTotal = {
+  teacher_id: number
+  full_name: string
+  assignments: number
+  duty_status: 'on_roster' | 'no_published_duty' | 'exempt'
+}
+
+const dutyStatusLabel = {
+  on_roster: 'Yayımlanmış nöbeti var',
+  no_published_duty: 'Yayımlanmış nöbeti yok',
+  exempt: 'Nöbetten muaf',
+}
+
+const coverageDutyOrder: Record<TeacherCoverageTotal['duty_status'], number> = {
+  on_roster: 0,
+  no_published_duty: 1,
+  exempt: 2,
+}
+
+function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermProps, 'onChanged'>) {
+  const [totals, setTotals] = useState<TeacherCoverageTotal[] | null>(null)
+  const { error, setError, reportError } = useRequestError(onSessionExpired)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<TeacherCoverageTotal[]>('/api/terms/' + term.id + '/lesson-coverages/teacher-totals', { signal: controller.signal })
+      .then((items) => {
+        if (!controller.signal.aborted) {
+          setError('')
+          setTotals(items.sort((a, b) => coverageDutyOrder[a.duty_status] - coverageDutyOrder[b.duty_status]
+            || a.full_name.localeCompare(b.full_name, 'tr')))
+        }
+      })
+      .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
+    return () => controller.abort()
+  }, [term.id, changes, reportError, setError])
+
+  return <details className="card section-lessons duty-panel">
+    <summary>Öğretmenlerin Boş Ders Toplamları</summary>
+    <p className="muted">Seçili dönemdeki etkin boş ders görevlendirmeleri sayılır. Nöbet durumu yayımlanmış çizelgeye göre gösterilir.</p>
+    {error && <p className="message error" role="alert">{error}</p>}
+    {!totals && !error && <p role="status">Öğretmen listesi yükleniyor…</p>}
+    {totals?.length === 0 && <p className="muted">Henüz öğretmen kaydı yok.</p>}
+    {totals && totals.length > 0 && <div className="table-scroll">
+      <table aria-label="Öğretmenlerin boş ders görevlendirme sayıları">
+        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Boş Ders Toplamı</th><th scope="col">Nöbet Durumu</th></tr></thead>
+        <tbody>{totals.map((item) => <tr key={item.teacher_id}>
+          <th scope="row">{item.full_name}</th>
+          <td>{item.assignments}</td>
+          <td>{item.duty_status === 'on_roster' ? dutyStatusLabel.on_roster : <strong>{dutyStatusLabel[item.duty_status]}</strong>}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+  </details>
+}
+
 function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
   const [changes, setChanges] = useState(0)
   const onChanged = () => setChanges((value) => value + 1)
@@ -452,6 +588,7 @@ function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
     <>
       <ReportLesson term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
       <CoverageList term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
+      <TeacherCoverageTotals term={term} changes={changes} onSessionExpired={onSessionExpired} />
     </>
   )
 }

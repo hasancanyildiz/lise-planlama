@@ -28,6 +28,15 @@ class SectionRead(SectionInput):
     term_id: int
 
 
+class TrashedSectionRead(SectionRead):
+    deleted_at: datetime
+
+
+class UndoSectionTrashInput(BaseModel):
+    section_ids: set[PositiveInteger] = Field(min_length=1)
+    deleted_at: datetime
+
+
 class LessonInput(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     weekly_hours: PositiveInteger
@@ -141,13 +150,13 @@ def list_sections(term_id: int, db: Database) -> list[SectionRead]:
 
 
 @router.get("/terms/{term_id}/sections/trash")
-def list_deleted_sections(term_id: int, db: Database) -> list[SectionRead]:
+def list_deleted_sections(term_id: int, db: Database) -> list[TrashedSectionRead]:
     require_term(db, term_id)
     query = (
         select(Section).where(Section.term_id == term_id, Section.deleted_at.is_not(None))
-        .order_by(Section.name, Section.id)
+        .order_by(Section.deleted_at.desc(), Section.name, Section.id)
     )
-    return [SectionRead.model_validate(section) for section in db.scalars(query)]
+    return [TrashedSectionRead.model_validate(section) for section in db.scalars(query)]
 
 
 @router.post("/terms/{term_id}/sections/trash/empty", dependencies=write_access)
@@ -283,6 +292,21 @@ def restore_all_sections(term_id: int, db: Database) -> list[SectionRead]:
         select(Section).where(Section.term_id == term_id, Section.deleted_at.is_not(None))
         .order_by(Section.id).with_for_update()
     ))
+    return restore_sections(db, term_id, sections)
+
+
+@router.post("/terms/{term_id}/sections/trash/undo", dependencies=write_access)
+def undo_section_trash(term_id: int, data: UndoSectionTrashInput, db: Database) -> list[SectionRead]:
+    require_term(db, term_id, lock=True)
+    latest = db.scalar(select(func.max(Section.deleted_at)).where(Section.term_id == term_id))
+    if latest is None or latest != data.deleted_at:
+        raise HTTPException(409, "Son silme işlemi değişti. Güncel çöp kutusunu kontrol edin.")
+    sections = list(db.scalars(
+        select(Section).where(Section.term_id == term_id, Section.deleted_at == latest)
+        .order_by(Section.id).with_for_update()
+    ))
+    if {section.id for section in sections} != data.section_ids:
+        raise HTTPException(409, "Son silme işlemi değişti. Güncel çöp kutusunu kontrol edin.")
     return restore_sections(db, term_id, sections)
 
 

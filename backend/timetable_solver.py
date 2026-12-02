@@ -93,6 +93,25 @@ def requested_preferences(inputs: TimetableInputs) -> list[UnmetPreference]:
     return result
 
 
+def unmet_preferences_for_placements(
+    inputs: TimetableInputs, placements: list[TimetablePlacement],
+) -> list[UnmetPreference]:
+    slots = {slot.id: slot for slot in inputs.slots}
+    occupied = {
+        (teacher_id, slot.weekday, slot.period_number)
+        for placement in placements
+        if (slot := slots.get(placement.slot_id)) is not None
+        for teacher_id in placement.teacher_ids
+    }
+    teaching_days = {(teacher_id, weekday) for teacher_id, weekday, _ in occupied}
+    return [
+        item for item in requested_preferences(inputs)
+        if (item.kind == "preferred_slot"
+            and (item.teacher_id, item.weekday, item.period_number) not in occupied)
+        or (item.kind == "preferred_day_off" and (item.teacher_id, item.weekday) in teaching_days)
+    ]
+
+
 def occupied_periods(
     model: cp_model.CpModel,
     periods: dict[tuple[int, int], list[cp_model.IntVar]],
@@ -173,7 +192,6 @@ def summarize(
     lessons = {lesson.id: lesson for lesson in inputs.lessons}
     teacher_days = defaultdict(set)
     section_days = defaultdict(set)
-    placed_teacher_periods = set()
     placements = []
     for lesson_id, slot_id in sorted(selected, key=lambda key: (slots[key[1]].weekday, positions[key[1]], key[0])):
         lesson, slot = lessons[lesson_id], slots[slot_id]
@@ -183,7 +201,6 @@ def summarize(
         third_teacher = others[1] if len(others) > 1 else None
         for assigned in teachers:
             teacher_days[assigned.id, slot.weekday].add(positions[slot_id])
-            placed_teacher_periods.add((assigned.id, slot.weekday, slot.period_number))
         section_days[lesson.section_id, slot.weekday].add(positions[slot_id])
         placements.append(TimetablePlacement(
             lesson_id=lesson.id, lesson_name=lesson.name, slot_id=slot_id,
@@ -194,15 +211,9 @@ def summarize(
             third_teacher_id=third_teacher.id if third_teacher else None,
             third_teacher_name=third_teacher.full_name if third_teacher else None,
         ))
-    unmet = [
-        item for item in requested_preferences(inputs)
-        if (item.kind == "preferred_slot"
-            and (item.teacher_id, item.weekday, item.period_number) not in placed_teacher_periods)
-        or (item.kind == "preferred_day_off" and (item.teacher_id, item.weekday) in teacher_days)
-    ]
     return TimetableSchedule(
         slots=[SlotRead.model_validate(slot) for slot in inputs.slots],
-        placements=placements, unmet_preferences=unmet,
+        placements=placements, unmet_preferences=unmet_preferences_for_placements(inputs, placements),
         teacher_gaps=sum(max(day) - min(day) + 1 - len(day) for day in teacher_days.values()),
         section_gaps=sum(max(day) - min(day) + 1 - len(day) for day in section_days.values()),
         optimal=False,

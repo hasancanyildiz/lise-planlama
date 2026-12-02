@@ -54,7 +54,7 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
     setDownloadMessage('')
     setDownloadError('')
     try {
-      await downloadFile('/api/files/import-template', 'lise-planlama-veri-sablonu.xlsx')
+      await downloadFile('/api/files/import-template', 'bos-sube-ve-ders-sablonu.xlsx')
       setDownloadMessage('Excel şablonu indirildi.')
     } catch (cause) {
       if (cause instanceof HttpError && cause.status === 401) onSessionExpired()
@@ -127,11 +127,17 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
     <section className="card file-template-card" aria-labelledby="upload-heading">
       <h2 id="upload-heading">Excel'den şube ve ders yükle</h2>
       <div><button className="secondary" type="button" onClick={() => void downloadTemplate()} disabled={pending}>
-        Okul verisi Excel şablonunu indir
+        Boş şube ve ders şablonunu indir
       </button></div>
       {downloadError && <p className="message error" role="alert">{downloadError}</p>}
       {downloadMessage && <p className="message success" role="status">{downloadMessage}</p>}
-      <p>Okul verisi şablonunu veya “Sınıf Kodu”, “Ders”, “HDS” ve “Öğretmen Adı” başlıklarını içeren sınıf programı raporunu yükleyin.</p>
+      <p>Şablonda tek bir şube için boş ders tablosu var. <strong>B1</strong> hücresine şube kodunu yazın ve dersleri listeleyin.
+        Örneğin şube <strong>9-A</strong>, ders <strong>Matematik</strong>, haftalık ders saati (<strong>HDS</strong>) <strong>4</strong>.</p>
+      <ul>
+        <li>25 satırın tamamını doldurmanız gerekmez. Her ders için adını ve haftalık saatini yazın. Kullanmadığınız satırları boş bırakın.</li>
+        <li>Birden fazla şubeyi tek dosyada yüklemek için her şubeye bir Excel sayfası kopyalayın ve <strong>B1</strong> hücresini değiştirin.
+          Şubeler aynı sayfada alt altaysa her şube için <strong>Sınıf Kodu</strong> satırını ve ders tablosunun başlıklarını tekrarlayın.</li>
+      </ul>
       <p className="muted">Sınıf programı raporundan şube, ders ve haftalık ders saati aktarılır. Rapordaki öğretmen adları önizlemede gösterilir. Atamaları Öğretmenler ekranından yapabilirsiniz.</p>
       <form onSubmit={(event) => void inspectFile(event)}>
         <label>

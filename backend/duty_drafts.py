@@ -1,7 +1,10 @@
 from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+import json
+from pathlib import Path
 from typing import Annotated
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -26,18 +29,29 @@ from duty_solver import (
     fixed_for_schedule,
     unavailable_for_day,
 )
-from models import DutyDraft, LessonSlot, SchoolTerm, Teacher, TeacherDayPreference, TeacherSlotPreference
-from school_calendar import get_term
+from models import DutyDay, DutyDraft, DutyPlace, LessonSlot, SchoolTerm, Teacher, TeacherDayPreference, TeacherSlotPreference
+from school_calendar import DEFAULT_LESSON_PERIODS, get_term, term_slots
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
 write_access = [Depends(require_app_header)]
 Identifier = Annotated[int, Field(ge=1, le=2_147_483_647)]
+REFERENCE_PATH = Path(__file__).with_name("data") / "duty_reference.local.json"
 
 
 class DutyDraftRead(DutySchedule):
     generated_at: datetime
     revision: int
+
+
+class ReferenceWeekInput(BaseModel):
+    week_start: date | None = None
+    revision: Identifier | None = None
+    preserve_weeks: bool = False
+
+
+class EmptyDraftInput(BaseModel):
+    revision: Identifier | None = None
 
 
 class AssignmentKey(BaseModel):
@@ -163,6 +177,8 @@ def destination_issue(
     day_rule: DutyDayInput | None,
     place: DutyPlaceRead | None,
     inputs: DutyInputs,
+    *,
+    reference_week: bool = False,
 ) -> str | None:
     target = f"{teacher_name} · {day.date:%d.%m.%Y} · {post.place_name}"
     if teacher is None:
@@ -173,7 +189,7 @@ def destination_issue(
         return f"{target}: tarih veya nöbet yeri güncel dönem ayarlarında bulunamadı."
     if (
         (day.start_time, day.end_time) != (day_rule.start_time, day_rule.end_time)
-        or len(post.teachers) != place.required_teachers
+        or (not reference_week and len(post.teachers) != place.required_teachers)
     ):
         return f"{target}: nöbet saati veya gereken öğretmen sayısı değişmiş."
     if teacher.id in place.excluded_teacher_ids:
@@ -184,6 +200,12 @@ def destination_issue(
 
 
 def week_rules(term: SchoolTerm, inputs: DutyInputs, schedule: DutySchedule, week: DutyWeek):
+    if schedule.reference_week:
+        return {
+            day.date: DutyDayInput(weekday=day.weekday, start_time=day.start_time, end_time=day.end_time,
+                                   deputy_principal=day.deputy_principal)
+            for day in week.days
+        }
     try:
         calendar = duty_calendar(term.start_date, term.end_date, inputs.days, schedule.overrides)
     except DutyConflict as error:
@@ -196,6 +218,102 @@ def check_draft_revision(saved: DutyDraft, revision: int | None) -> None:
         raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyip tekrar seçin.")
 
 
+def duty_name_key(name: str) -> str:
+    normalized = unicodedata.normalize("NFKD", name.casefold().replace("ı", "i"))
+    return " ".join("".join(char for char in normalized if not unicodedata.combining(char)).split())
+
+
+@router.post("/{term_id}/duty-draft/reference-week", dependencies=write_access)
+def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) -> DutyDraftRead:
+    if not REFERENCE_PATH.is_file():
+        raise HTTPException(404, "Bu kurulumda okulun başlangıç nöbet çizelgesi bulunmuyor.")
+    reference = json.loads(REFERENCE_PATH.read_text(encoding="utf-8"))
+    term = get_term(db, term_id, lock=True)
+    monday = data.week_start or date.fromisoformat(reference["week_start"])
+    if monday.weekday() != 0 or monday < term.start_date or (term.end_date - monday).days < 4:
+        raise HTTPException(422, "Seçili dönemin içinde pazartesiden cumaya tamamı yer alan bir hafta seçin.")
+    saved = db.get(DutyDraft, term_id)
+    if (saved.revision if saved else None) != data.revision:
+        raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyin.")
+    previous = DutySchedule.model_validate(saved.schedule) if saved else DutySchedule(weeks=[], totals=[])
+    if not data.preserve_weeks and any(week.edit_revision for week in previous.weeks):
+        raise HTTPException(409, "PDF örneğini seçili haftaya uygulamak için Nöbet Taslağı ekranını kullanın.")
+
+    inputs = load_inputs(db, term_id)
+    by_name = {}
+    for teacher in inputs.teachers.values():
+        by_name.setdefault(duty_name_key(teacher.full_name), []).append(teacher)
+    reference_names = {name for days in reference["places"].values() for names in days for name in names}
+    missing = sorted(name for name in reference_names if len(by_name.get(duty_name_key(name), [])) != 1)
+    if missing:
+        raise HTTPException(422, "Öğretmenler ekranında bu isimleri tek bir kayıtla eşleştirin:\n" + "\n".join(missing))
+    teachers = {name: by_name[duty_name_key(name)][0] for name in reference_names}
+    if len({teacher.id for teacher in teachers.values()}) != len(teachers):
+        raise HTTPException(422, "Çizelgedeki bazı isimler aynı öğretmen kaydıyla eşleşiyor.")
+
+    places = {duty_name_key(place.name): place for place in inputs.places}
+    new_places: dict[str, DutyPlace] = {}
+    for name, days in reference["places"].items():
+        if duty_name_key(name) not in places:
+            place = DutyPlace(term_id=term_id, name=name, required_teachers=max(map(len, days)))
+            db.add(place)
+            new_places[name] = place
+    db.flush()
+    place_ids = {name: place.id for name, place in new_places.items()}
+    place_ids.update({name: places[duty_name_key(name)].id for name in reference["places"] if name not in new_places})
+    configured_days = {day.weekday: day for day in inputs.days}
+    slots = term_slots(db, term_id)
+    days = []
+    for offset, deputy in enumerate(reference["deputies"]):
+        weekday = offset + 1
+        configured = configured_days.get(weekday)
+        weekday_slots = [slot for slot in slots if slot.weekday == weekday]
+        if configured is not None:
+            start, end = configured.start_time, configured.end_time
+        else:
+            start = min((slot.start_time for slot in weekday_slots), default=DEFAULT_LESSON_PERIODS[0][0])
+            end = max((slot.end_time for slot in weekday_slots), default=DEFAULT_LESSON_PERIODS[-1][1])
+            db.add(DutyDay(term_id=term_id, weekday=weekday, start_time=start, end_time=end, deputy_principal=deputy))
+        posts = [
+            DutyPost(place_id=place_ids[name], place_name=name, teachers=[
+                DutyAssignment(id=teachers[teacher].id, full_name=teachers[teacher].full_name)
+                for teacher in assignments[offset]
+            ], required_teachers=len(assignments[offset]))
+            for name, assignments in reference["places"].items()
+        ]
+        days.append(ScheduledDay(date=monday + timedelta(days=offset), weekday=weekday, start_time=start,
+                                 end_time=end, deputy_principal=deputy, posts=posts))
+    totals = [DutyTotal(teacher=DutyTeacher(id=teacher.id, full_name=teacher.full_name), assignments=1)
+              for teacher in sorted(teachers.values(), key=lambda item: item.full_name)]
+    notes = reference.get("duties", [])
+    week = DutyWeek(starts_on=monday, partial=False, days=days, duty_notes=notes)
+    schedule = DutySchedule(weeks=[week], totals=totals, reference_week=True, duty_notes=notes)
+    if data.preserve_weeks:
+        prior_week = next((item for item in previous.weeks if item.starts_on == monday), None)
+        week.edit_revision = max(prior_week.edit_revision if prior_week else 0, saved.revision if saved else 0) + 1
+        remaining = [item for item in previous.weeks if item.starts_on != monday]
+        if previous.reference_week:
+            configured_counts = {place.id: place.required_teachers for place in inputs.places}
+            for existing in remaining:
+                existing.duty_notes = existing.duty_notes or previous.duty_notes
+                for day in existing.days:
+                    for post in day.posts:
+                        post.required_teachers = post.required_teachers or len(post.teachers) or configured_counts.get(post.place_id, 1)
+        schedule.weeks = sorted([*remaining, week], key=lambda item: item.starts_on)
+        schedule.reference_week = False
+        schedule.duty_notes = previous.duty_notes
+        schedule.overrides = [item for item in previous.overrides if not monday <= item.date <= monday + timedelta(days=6)]
+        counts = Counter(teacher.id for part in schedule.weeks for day in part.days
+                         for post in day.posts for teacher in post.teachers)
+        roster = {teacher.id: teacher for teacher in inputs.eligible_teachers()}
+        schedule.totals = [DutyTotal(teacher=teacher, assignments=counts[teacher.id]) for teacher in roster.values()]
+    if saved is None:
+        saved = DutyDraft(term_id=term_id)
+        db.add(saved)
+    saved.generated_at = datetime.now(UTC)
+    return save_draft(db, saved, schedule)
+
+
 @router.get("/{term_id}/duty-draft")
 def get_duty_draft(term_id: int, db: Database, response: Response) -> DutyDraftRead | None:
     response.headers["Cache-Control"] = "no-store"
@@ -206,11 +324,68 @@ def get_duty_draft(term_id: int, db: Database, response: Response) -> DutyDraftR
     return draft_view(saved)
 
 
+@router.post("/{term_id}/duty-draft/empty", dependencies=write_access)
+def empty_duty_draft(term_id: int, data: EmptyDraftInput, db: Database) -> DutyDraftRead:
+    term = get_term(db, term_id, lock=True)
+    saved = db.get(DutyDraft, term_id)
+    if data.revision != (saved.revision if saved else None):
+        raise HTTPException(409, "Taslak değişmiş. Sayfayı yenileyip tekrar deneyin.")
+    if saved:
+        schedule = DutySchedule.model_validate(saved.schedule)
+        if any(week.edit_revision for week in schedule.weeks):
+            raise HTTPException(409, "Kayıtlı haftaları tek tek açıp temizleyin.")
+        for week in schedule.weeks:
+            for day in week.days:
+                day.deputy_principal = None
+                for post in day.posts:
+                    post.teachers.clear()
+        schedule.totals.clear()
+    else:
+        inputs = load_inputs(db, term_id)
+        if not inputs.places:
+            raise HTTPException(422, "Önce en az bir nöbet yeri ekleyin.")
+        rules = inputs.days
+        if not rules:
+            by_day: dict[int, list[LessonSlot]] = {}
+            for slot in term_slots(db, term_id):
+                by_day.setdefault(slot.weekday, []).append(slot)
+            rules = [
+                DutyDayInput(weekday=day, start_time=min(slot.start_time for slot in slots),
+                             end_time=max(slot.end_time for slot in slots))
+                for day, slots in sorted(by_day.items())
+            ]
+        try:
+            calendar = duty_calendar(term.start_date, term.end_date, rules)
+        except DutyConflict as error:
+            raise HTTPException(422, str(error)) from error
+        if not calendar:
+            raise HTTPException(422, "Önce nöbet günlerini veya okul takvimini tanımlayın.")
+        weeks = [
+            DutyWeek(starts_on=monday, partial=len(dates) < len(rules), days=[
+                ScheduledDay(
+                    date=current, weekday=rule.weekday, start_time=rule.start_time, end_time=rule.end_time,
+                    deputy_principal=None, posts=[
+                        DutyPost(place_id=place.id, place_name=place.name, teachers=[]) for place in inputs.places
+                    ],
+                ) for current, rule in dates
+            ]) for monday, dates in calendar.items()
+        ]
+        schedule = DutySchedule(weeks=weeks, totals=[])
+        saved = DutyDraft(term_id=term_id)
+        db.add(saved)
+    saved.generated_at = datetime.now(UTC)
+    return save_draft(db, saved, schedule)
+
+
 @router.post("/{term_id}/duty-draft", dependencies=write_access)
 def generate_duty_draft(term_id: int, db: Database) -> DutyDraftRead:
     term = get_term(db, term_id, lock=True)
     saved = db.get(DutyDraft, term_id)
     previous = DutySchedule.model_validate(saved.schedule) if saved else DutySchedule(weeks=[], totals=[])
+    if previous.reference_week:
+        raise HTTPException(409, "Bu taslak tek haftalık bir kaynak çizelge. Bu Haftayı Yeniden Yükle düğmesini kullanın.")
+    if any(week.edit_revision for week in previous.weeks):
+        raise HTTPException(409, "Hafta bazında kaydedilen taslaklar var. Nöbet Taslağı ekranında ilgili haftayı açın.")
     inputs = load_inputs(db, term_id)
     schedule = solve(
         term.start_date, term.end_date, inputs,
@@ -265,7 +440,7 @@ def swap_duty_assignments(term_id: int, data: SwapInput, db: Database) -> DutyDr
     for assignment, day, post in ((first, second_day, second_post), (second, first_day, first_post)):
         issue = destination_issue(
             inputs.teachers.get(assignment.id), assignment.full_name, term, day, post,
-            day_rules.get(day.date), places.get(post.place_id), inputs,
+            day_rules.get(day.date), places.get(post.place_id), inputs, reference_week=schedule.reference_week,
         )
         if issue:
             issues.append(issue)
@@ -289,7 +464,7 @@ def replace_duty_assignment(term_id: int, data: ReplaceInput, db: Database) -> D
     inputs = load_inputs(db, term_id)
     rules = week_rules(term, inputs, schedule, week)
     cancelled = {item.date for item in schedule.overrides if item.cancelled}
-    if sum(day_date not in cancelled for day_date in rules) >= len(inputs.days):
+    if not schedule.reference_week and sum(day_date not in cancelled for day_date in rules) >= len(inputs.days):
         raise HTTPException(422, "Tam haftada her öğretmen bir kez nöbet tutar. İki öğretmenin nöbetini takas edin.")
     if day.cancelled or day.date in cancelled:
         raise HTTPException(422, "İptal edilen günde atama yapılamaz.")
@@ -299,7 +474,8 @@ def replace_duty_assignment(term_id: int, data: ReplaceInput, db: Database) -> D
     place = next((item for item in inputs.places if item.id == post.place_id), None)
     if teacher is None:
         raise HTTPException(422, "Seçilen öğretmen bulunamadı.")
-    issue = destination_issue(teacher, teacher.full_name, term, day, post, rules.get(day.date), place, inputs)
+    issue = destination_issue(teacher, teacher.full_name, term, day, post, rules.get(day.date), place, inputs,
+                              reference_week=schedule.reference_week)
     if issue:
         raise HTTPException(422, issue)
     replacement = DutyAssignment(id=teacher.id, full_name=teacher.full_name)
@@ -330,6 +506,8 @@ def change_duty_date(term_id: int, data: DateChangeInput, db: Database) -> DutyD
     term = get_term(db, term_id, lock=True)
     monday = data.date - timedelta(days=data.date.weekday())
     saved, schedule, week = get_draft_week(db, term_id, monday)
+    if schedule.reference_week:
+        raise HTTPException(422, "Kaynak haftada özel gün yerine öğretmen atamalarını düzenleyin.")
     inputs = load_inputs(db, term_id)
     overrides = {item.date: item for item in schedule.overrides}
     change = data.change

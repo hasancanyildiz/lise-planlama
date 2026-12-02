@@ -1,9 +1,14 @@
 import { formatSchoolDate, weekdays } from './calendarData'
+import { useState } from 'react'
+import { DutyNotes, WeekTable } from './DutyDraft'
+import type { DutyWeek } from './DutyDraft'
 
 export type PersonalDutySchedule = {
   term_id: number
   term_name: string
   version: number
+  weekly_chart?: DutyWeek[]
+  duty_notes?: string[]
   assignments: {
     date: string
     place_name: string
@@ -16,6 +21,9 @@ export default function TeacherDutySchedule({ schedule, error }: {
   schedule: PersonalDutySchedule | undefined
   error: string
 }) {
+  const [selectedWeek, setSelectedWeek] = useState('')
+  const charts = schedule?.weekly_chart ?? []
+  const chart = charts.find((week) => week.starts_on === selectedWeek) ?? charts.at(-1)
   return (
     <section className="card section-lessons">
       <h2>Nöbetlerim</h2>
@@ -23,7 +31,9 @@ export default function TeacherDutySchedule({ schedule, error }: {
         : !schedule ? <p className="muted">Henüz yayımlanmış nöbetiniz yok.</p>
         : <>
             <p className="muted">Yayımlanmış sürüm {schedule.version}</p>
-            <div className="table-scroll">
+            {schedule.assignments.length === 0
+              ? <p className="muted">Bu çizelgede size atanmış nöbet yok.</p>
+              : <div className="table-scroll">
               <table aria-label="Nöbetlerim">
                 <thead><tr><th scope="col">Gün</th><th scope="col">Saat</th><th scope="col">Yer</th></tr></thead>
                 <tbody>
@@ -39,7 +49,16 @@ export default function TeacherDutySchedule({ schedule, error }: {
                   })}
                 </tbody>
               </table>
-            </div>
+            </div>}
+            {chart && <details>
+              <summary>Okulun haftalık nöbet çizelgesi</summary>
+              <label>Hafta<select value={chart.starts_on} onChange={(event) => setSelectedWeek(event.target.value)}>
+                {charts.map((week) => <option key={week.starts_on} value={week.starts_on}>{formatSchoolDate(week.starts_on)}</option>)}
+              </select></label>
+              <WeekTable week={chart} />
+              <DutyNotes notes={chart.duty_notes} />
+            </details>}
+            <DutyNotes notes={schedule.duty_notes} />
           </>}
     </section>
   )

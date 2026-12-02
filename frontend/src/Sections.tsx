@@ -5,6 +5,7 @@ import type { Term } from './calendarData'
 import SchoolDataImport from './SchoolDataImport'
 
 type Section = { id: number; term_id: number; name: string }
+type TrashedSection = Section & { deleted_at: string }
 type CurriculumApplyResult = {
   sections: Section[]
   added_sections: number
@@ -204,7 +205,7 @@ function LessonEditor({ section, sources, onSessionExpired }: SessionProps & {
 function TermSections({ termId, onSessionExpired }: SessionProps & { termId: number }) {
   const [sections, setSections] = useState<Section[] | null>(null)
   const [lessonRefresh, setLessonRefresh] = useState(0)
-  const [trash, setTrash] = useState<Section[]>([])
+  const [trash, setTrash] = useState<TrashedSection[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [pending, setPending] = useState(false)
@@ -212,15 +213,17 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
   const [notice, setNotice] = useState('')
   const path = '/api/terms/' + termId + '/sections'
   const selected = sections?.find((section) => section.id === selectedId)
+  const latestDeletion = trash[0]?.deleted_at
+  const lastDeletedSections = trash.filter((section) => section.deleted_at === latestDeletion)
 
   useEffect(() => {
     const controller = new AbortController()
     const options = { signal: controller.signal }
-    void Promise.all([api<Section[]>(path, options), api<Section[]>(path + '/trash', options)])
+    void Promise.all([api<Section[]>(path, options), api<TrashedSection[]>(path + '/trash', options)])
       .then(([items, deleted]) => {
         const ordered = sortSections(items)
         setSections(ordered)
-        setTrash(sortSections(deleted))
+        setTrash(deleted)
         setSelectedId(ordered[0]?.id ?? null)
       })
       .catch((failure: unknown) => {
@@ -268,9 +271,17 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
       setSections(remaining)
       setSelectedId(remaining[0]?.id ?? null)
       setRenaming(false)
-      setTrash((current) => sortSections([...current, ...affected]))
+      setTrash(await api<TrashedSection[]>(path + '/trash'))
       setNotice(section ? `${section.name} çöp kutusuna taşındı.` : 'Tüm şubeler çöp kutusuna taşındı.')
     })
+  }
+
+  function applyRestoredSections(restored: Section[]) {
+    const ids = new Set(restored.map((item) => item.id))
+    setTrash((current) => current.filter((item) => !ids.has(item.id)))
+    setSections((current) => sortSections([...(current ?? []).filter((item) => !ids.has(item.id)), ...restored]))
+    if (restored[0]) setSelectedId(restored[0].id)
+    setRenaming(false)
   }
 
   async function restore(section?: Section) {
@@ -278,12 +289,26 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
       const restored = section
         ? [await post<Section>('/api/sections/' + section.id + '/restore')]
         : await post<Section[]>(path + '/restore')
-      const ids = new Set(restored.map((item) => item.id))
-      setTrash((current) => current.filter((item) => !ids.has(item.id)))
-      setSections((current) => sortSections([...(current ?? []).filter((item) => !ids.has(item.id)), ...restored]))
-      if (restored[0]) setSelectedId(restored[0].id)
-      setRenaming(false)
+      applyRestoredSections(restored)
       setNotice(section ? `${section.name} geri yüklendi.` : `${restored.length} şube geri yüklendi.`)
+    })
+  }
+
+  async function undoLastDelete() {
+    if (!latestDeletion) return
+    await changeSections(async () => {
+      try {
+        const restored = await post<Section[]>(path + '/trash/undo', {
+          deleted_at: latestDeletion, section_ids: lastDeletedSections.map((item) => item.id),
+        })
+        applyRestoredSections(restored)
+        setNotice(`Son silme geri alındı. ${restored.length} şube geri yüklendi.`)
+      } catch (failure) {
+        if (failure instanceof HttpError && failure.status === 409) {
+          setTrash(await api<TrashedSection[]>(path + '/trash'))
+        }
+        throw failure
+      }
     })
   }
 
@@ -300,11 +325,11 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
         setNotice(`${result.deleted_count} şube kalıcı olarak silindi.`)
       } catch (failure) {
         if (failure instanceof HttpError && failure.status === 409) {
-          const [active, deleted] = await Promise.all([api<Section[]>(path), api<Section[]>(path + '/trash')])
+          const [active, deleted] = await Promise.all([api<Section[]>(path), api<TrashedSection[]>(path + '/trash')])
           const ordered = sortSections(active)
           setSections(ordered)
           setSelectedId((id) => ordered.some((item) => item.id === id) ? id : ordered[0]?.id ?? null)
-          setTrash(sortSections(deleted))
+          setTrash(deleted)
         }
         throw failure
       }
@@ -388,6 +413,8 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
                 onClick={() => void trashSections(selected)}>Seçili şubeyi sil</button>}
               {sections.length > 0 && <button className="secondary" type="button" disabled={pending}
                 onClick={() => void trashSections()}>Tüm şubeleri sil</button>}
+              {latestDeletion && <button className="secondary" type="button" disabled={pending}
+                onClick={() => void undoLastDelete()}>Son Silmeyi Geri Al ({lastDeletedSections.length})</button>}
             </div>
             <div className="section-lessons">
               <p className="muted">Örnek okul şablonu, 9–12. sınıflar için eksik şubeleri ve haftalık ders ihtiyaçlarını ekler. Mevcut ders saatleri korunur.</p>
@@ -400,7 +427,7 @@ function TermSections({ termId, onSessionExpired }: SessionProps & { termId: num
                 {trash.length > 1 && <button className="secondary" type="button" disabled={pending}
                   onClick={() => void restore()}>Tümünü geri yükle</button>}
                 <button className="secondary" type="button" disabled={pending}
-                  onClick={() => void emptyTrash()}>Çöp kutusunu boşalt</button>
+                  onClick={() => void emptyTrash()}>Şube Çöp Kutusunu Boşalt</button>
               </div>}
               {trash.length === 0 ? <p className="muted">Çöp kutusu boş.</p> : <ul className="duty-assignments">
                 {trash.map((section) => <li key={section.id}>

@@ -12,7 +12,10 @@ from school_calendar import SlotRead, get_term, weekdays
 from timetable_demo import generate_demo_schedule
 from timetable_edits import Identifier, MoveLesson, PlacementKey, StaleTimetable, SwapLessons, edit_timetable, validate_timetable_placements
 from timetable_preflight import TimetableInputs, load_timetable_inputs
-from timetable_solver import TimetableConflict, TimetablePlacement, TimetableSchedule, generate_timetable, summarize
+from timetable_solver import (
+    TimetableConflict, TimetablePlacement, TimetableSchedule, generate_timetable, summarize,
+    unmet_preferences_for_placements,
+)
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
@@ -345,7 +348,10 @@ def read_timetable_draft(term_id: int, db: Database, response: Response) -> Time
     draft = db.get(TimetableDraft, term_id)
     if draft is None:
         return None
-    return draft_view(draft)
+    view = draft_view(draft)
+    inputs = load_timetable_inputs(db, term_id)
+    view.unmet_preferences = unmet_preferences_for_placements(inputs, view.placements)
+    return view
 
 
 @router.post("/{term_id}/timetable/draft", dependencies=write_access)

@@ -1,16 +1,18 @@
 import os
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from pathlib import Path
 from secrets import token_urlsafe
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from auth_guardrails import audit_auth_action, limit_auth_attempt
 from database import get_db
 from models import AuthSession, LessonCoverage, SectionLesson, Teacher, User
 from security import hash_password, verify_password
@@ -20,6 +22,8 @@ from teacher_workload import check_teacher_limit
 COOKIE_NAME = "lise_session"
 COOKIE_PATH = "/api"
 SESSION_LIFETIME = timedelta(hours=8)
+TEMPORARY_PASSWORD_LIFETIME = timedelta(days=7)
+PRODUCTION = os.environ.get("APP_ENV", "").strip().lower() == "production"
 SECURE_COOKIE = os.environ.get("SESSION_COOKIE_SECURE", "false").lower() == "true"
 UNKNOWN_USER_HASH = hash_password(token_urlsafe(32))
 Database = Annotated[Session, Depends(get_db)]
@@ -50,14 +54,24 @@ class NewTeacher(TeacherAccountInput):
     max_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
-class ResetTeacherPassword(BaseModel):
+class AdminPasswordConfirmation(BaseModel):
+    admin_password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class ResetTeacherPassword(AdminPasswordConfirmation):
     password: SecretStr | None = Field(default=None, min_length=12, max_length=128)
+
+
+class ChangeTeacherPassword(BaseModel):
+    current_password: SecretStr = Field(min_length=1, max_length=128)
+    new_password: SecretStr = Field(min_length=12, max_length=128)
 
 
 class AccountView(BaseModel):
     username: str
     role: Literal["admin", "teacher"]
     full_name: str | None = None
+    password_change_required: bool = False
 
 
 class TeacherView(BaseModel):
@@ -111,6 +125,11 @@ def get_current_user(request: Request, db: Database) -> User:
             )
         )
         if user is not None:
+            if user.role == "teacher" and user.temporary_password_expires_at is not None:
+                if user.temporary_password_expires_at <= datetime.now(timezone.utc):
+                    raise HTTPException(401, "Geçici parolanın süresi doldu. İdareden yeni parola isteyin.")
+                if request.url.path not in {"/api/auth/me", "/api/auth/change-password"}:
+                    raise HTTPException(403, "Devam etmek için önce kendi parolanızı belirleyin.")
             return user
     raise HTTPException(status_code=401, detail="Lütfen giriş yapın.")
 
@@ -124,19 +143,28 @@ def require_admin(user: CurrentUser) -> User:
     return user
 
 
+AdminUser = Annotated[User, Depends(require_admin)]
 admin_access = [Depends(require_admin)]
 app_request = [Depends(require_app_header)]
+
+
+def confirm_admin_password(db: Session, request: Request, admin: User, password: SecretStr) -> None:
+    limit_auth_attempt(db, request, "admin-confirmation", admin.username)
+    if not verify_password(password.get_secret_value(), admin.password_hash):
+        raise HTTPException(403, "Yönetici parolası doğrulanamadı.")
 
 
 def account_view(user: User, db: Session) -> AccountView:
     full_name = None
     if user.role == "teacher":
         full_name = db.scalar(select(Teacher.full_name).where(Teacher.user_id == user.id))
-    return AccountView(username=user.username, role=user.role, full_name=full_name)
+    return AccountView(username=user.username, role=user.role, full_name=full_name,
+                       password_change_required=user.role == "teacher" and user.temporary_password_expires_at is not None)
 
 
 @router.post("/auth/login", dependencies=app_request)
 def login(data: LoginInput, request: Request, response: Response, db: Database) -> AccountView:
+    limit_auth_attempt(db, request, "login", data.username)
     user = db.scalar(select(User).where(User.username == data.username))
     stored_hash = user.password_hash if user is not None else UNKNOWN_USER_HASH
     valid = verify_password(data.password.get_secret_value(), stored_hash)
@@ -149,6 +177,9 @@ def login(data: LoginInput, request: Request, response: Response, db: Database) 
         raise HTTPException(status_code=401, detail="Kullanıcı adı veya parola yanlış.")
 
     now = datetime.now(timezone.utc)
+    temporary_expiry = user.temporary_password_expires_at if user.role == "teacher" else None
+    if temporary_expiry is not None and temporary_expiry <= now:
+        raise HTTPException(401, "Geçici parolanın süresi doldu. İdareden yeni parola isteyin.")
     db.execute(delete(AuthSession).where(AuthSession.expires_at <= now))
     previous_token = request.cookies.get(COOKIE_NAME)
     if previous_token:
@@ -158,7 +189,8 @@ def login(data: LoginInput, request: Request, response: Response, db: Database) 
     token = token_urlsafe(32)
     db.add(
         AuthSession(
-            token_hash=digest_token(token), user_id=user.id, expires_at=now + SESSION_LIFETIME
+            token_hash=digest_token(token), user_id=user.id,
+            expires_at=min(now + SESSION_LIFETIME, temporary_expiry) if temporary_expiry else now + SESSION_LIFETIME,
         )
     )
     result = account_view(user, db)
@@ -193,6 +225,40 @@ def logout(request: Request, db: Database) -> Response:
 def current_account(user: CurrentUser, response: Response, db: Database) -> AccountView:
     response.headers["Cache-Control"] = "no-store"
     return account_view(user, db)
+
+
+@router.post("/auth/change-password", status_code=204, dependencies=app_request)
+def change_teacher_password(
+    data: ChangeTeacherPassword, request: Request, user: CurrentUser, db: Database,
+) -> Response:
+    if user.role != "teacher":
+        raise HTTPException(403, "Bu işlem öğretmen hesaplarına açıktır.")
+    user_id = user.id
+    limit_auth_attempt(db, request, "change-password", user.username)
+    teacher = db.scalar(select(Teacher).where(Teacher.user_id == user_id).with_for_update())
+    current = db.get(User, user_id, with_for_update=True, populate_existing=True)
+    token = request.cookies.get(COOKIE_NAME)
+    session = db.get(AuthSession, digest_token(token)) if token else None
+    now = datetime.now(timezone.utc)
+    if current is None or session is None or session.user_id != user_id or session.expires_at <= now:
+        raise HTTPException(401, "Lütfen tekrar giriş yapın.")
+    if current.temporary_password_expires_at is not None and current.temporary_password_expires_at <= now:
+        raise HTTPException(401, "Geçici parolanın süresi doldu. İdareden yeni parola isteyin.")
+    previous, new = data.current_password.get_secret_value(), data.new_password.get_secret_value()
+    if not verify_password(previous, current.password_hash):
+        raise HTTPException(403, "Mevcut parola doğrulanamadı.")
+    if new == previous:
+        raise HTTPException(422, "Yeni parola mevcut paroladan farklı olmalı.")
+    current.password_hash = hash_password(new)
+    current.temporary_password_expires_at = None
+    if teacher:
+        teacher.generated_password_token = None
+    db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
+    audit_auth_action(db, user_id, "teacher_password_changed", 1)
+    db.commit()
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    response.delete_cookie(COOKIE_NAME, path=COOKIE_PATH, secure=SECURE_COOKIE, httponly=True, samesite="lax")
+    return response
 
 
 def teacher_view(teacher: Teacher, username: str | None) -> TeacherView:
@@ -251,7 +317,9 @@ def add_teacher_user(db: Session, data: NewAccount) -> User:
 def provision_teacher_user(db: Session, data: TeacherAccountInput) -> tuple[User, str | None]:
     generated = token_urlsafe(18) if data.password is None else None
     account = NewAccount(username=data.username, password=data.password if generated is None else generated)
-    return add_teacher_user(db, account), generated
+    user = add_teacher_user(db, account)
+    user.temporary_password_expires_at = datetime.now(timezone.utc) + TEMPORARY_PASSWORD_LIFETIME
+    return user, generated
 
 
 def credential_view(teacher: Teacher, username: str, generated: str | None) -> TeacherCredentials:
@@ -260,21 +328,48 @@ def credential_view(teacher: Teacher, username: str, generated: str | None) -> T
 
 def teacher_password_cipher() -> Fernet:
     try:
-        return Fernet(os.environ["TEACHER_PASSWORD_KEY"].encode("ascii"))
-    except (KeyError, ValueError) as error:
+        key_path = os.environ.get("TEACHER_PASSWORD_KEY_FILE")
+        if PRODUCTION and not key_path:
+            raise ValueError("Production requires a key file")
+        key = Path(key_path).read_bytes().strip() if key_path else os.environ["TEACHER_PASSWORD_KEY"].encode("ascii")
+        return Fernet(key)
+    except (KeyError, OSError, ValueError) as error:
         raise HTTPException(503, "Geçici parola saklama anahtarı yapılandırılmamış.") from error
+
+
+def validate_production_security() -> None:
+    if not PRODUCTION:
+        return
+    if not SECURE_COOKIE:
+        raise RuntimeError("Production requires SESSION_COOKIE_SECURE=true.")
+    try:
+        teacher_password_cipher()
+    except HTTPException as error:
+        raise RuntimeError("Production requires a valid TEACHER_PASSWORD_KEY_FILE.") from error
 
 
 def encrypted_teacher_password(password: str | None) -> str | None:
     return teacher_password_cipher().encrypt(password.encode()).decode("ascii") if password else None
 
 
-@router.get("/teachers/generated-passwords", dependencies=admin_access + app_request)
-def read_generated_passwords(db: Database, response: Response) -> list[TeacherCredentials]:
+@router.post("/teachers/generated-passwords", dependencies=app_request)
+def read_generated_passwords(
+    data: AdminPasswordConfirmation, request: Request, admin: AdminUser, db: Database, response: Response,
+) -> list[TeacherCredentials]:
+    confirm_admin_password(db, request, admin, data.admin_password)
     response.headers["Cache-Control"] = "no-store"
+    result = generated_teacher_credentials(db)
+    audit_auth_action(db, admin.id, "teacher_passwords_viewed", len(result))
+    db.commit()
+    return result
+
+
+def generated_teacher_credentials(db: Database) -> list[TeacherCredentials]:
+    now = datetime.now(timezone.utc)
     rows = db.execute(
         select(Teacher, User.username).join(User, Teacher.user_id == User.id)
-        .where(User.role == "teacher", Teacher.generated_password_token.is_not(None))
+        .where(User.role == "teacher", Teacher.generated_password_token.is_not(None),
+               or_(User.temporary_password_expires_at.is_(None), User.temporary_password_expires_at > now))
         .order_by(Teacher.full_name, Teacher.id)
     ).all()
     if not rows:
@@ -295,7 +390,7 @@ def validate_target(target: int | None, limit: int | None) -> None:
         raise HTTPException(422, "Haftalık ders hedefi, haftalık üst sınırı aşamaz.")
 
 
-def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherCredentials:
+def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherView:
     limit = data.max_weekly_lessons if data.max_weekly_lessons is not None else data.target_weekly_lessons
     validate_target(data.target_weekly_lessons, limit)
     user, generated = provision_teacher_user(db, data)
@@ -310,11 +405,11 @@ def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherCredentials:
     )
     db.add(teacher)
     db.flush()
-    return credential_view(teacher, user.username, generated)
+    return teacher_view(teacher, user.username)
 
 
 @router.post("/teachers", status_code=201, dependencies=admin_access + app_request)
-def create_teacher(data: NewTeacher, db: Database, response: Response) -> TeacherCredentials:
+def create_teacher(data: NewTeacher, db: Database, response: Response) -> TeacherView:
     response.headers["Cache-Control"] = "no-store"
     result = add_teacher_profile(data, db)
     db.commit()
@@ -322,7 +417,7 @@ def create_teacher(data: NewTeacher, db: Database, response: Response) -> Teache
 
 
 @router.post("/teachers/{teacher_id}/account", status_code=201, dependencies=admin_access + app_request)
-def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Database, response: Response) -> TeacherCredentials:
+def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Database, response: Response) -> TeacherView:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
     if teacher is None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
@@ -332,16 +427,17 @@ def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Databas
     user, generated = provision_teacher_user(db, data)
     teacher.user_id = user.id
     teacher.generated_password_token = encrypted_teacher_password(generated)
-    result = credential_view(teacher, user.username, generated)
+    result = teacher_view(teacher, user.username)
     response.headers["Cache-Control"] = "no-store"
     db.commit()
     return result
 
 
-@router.put("/teachers/{teacher_id}/password", dependencies=admin_access + app_request)
+@router.put("/teachers/{teacher_id}/password", dependencies=app_request)
 def reset_teacher_password(
-    teacher_id: int, data: ResetTeacherPassword, db: Database, response: Response,
-) -> TeacherCredentials:
+    teacher_id: int, data: ResetTeacherPassword, request: Request, admin: AdminUser, db: Database, response: Response,
+) -> TeacherView:
+    confirm_admin_password(db, request, admin, data.admin_password)
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
     user = db.get(User, teacher.user_id, with_for_update=True) if teacher and teacher.user_id else None
     if user is None or user.role != "teacher":
@@ -349,12 +445,57 @@ def reset_teacher_password(
     generated = token_urlsafe(18) if data.password is None else None
     new_password = data.password.get_secret_value() if data.password is not None else generated
     user.password_hash = hash_password(new_password)
+    user.temporary_password_expires_at = datetime.now(timezone.utc) + TEMPORARY_PASSWORD_LIFETIME
     teacher.generated_password_token = encrypted_teacher_password(generated)
     db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
-    result = credential_view(teacher, user.username, generated)
+    result = teacher_view(teacher, user.username)
     response.headers["Cache-Control"] = "no-store"
+    audit_auth_action(db, admin.id, "teacher_password_reset", 1)
     db.commit()
     return result
+
+
+class BulkTeacherPasswordReset(AdminPasswordConfirmation):
+    confirmed: Literal[True]
+    expected_count: int = Field(ge=1)
+
+
+class BulkTeacherPasswordResetResult(BaseModel):
+    updated_count: int
+
+
+@router.post("/teachers/generated-passwords/reset-all", dependencies=app_request)
+def reset_all_teacher_passwords(
+    data: BulkTeacherPasswordReset, request: Request, admin: AdminUser, db: Database, response: Response,
+) -> BulkTeacherPasswordResetResult:
+    confirm_admin_password(db, request, admin, data.admin_password)
+    response.headers["Cache-Control"] = "no-store"
+    teachers = list(db.scalars(
+        select(Teacher).join(User, Teacher.user_id == User.id)
+        .where(User.role == "teacher").order_by(Teacher.id).with_for_update(of=Teacher)
+    ))
+    if len(teachers) != data.expected_count:
+        raise HTTPException(409, "Öğretmen hesabı sayısı değişti. Listeyi yenileyip yeniden onaylayın.")
+
+    users = {
+        user.id: user for user in db.scalars(
+            select(User).where(User.id.in_([teacher.user_id for teacher in teachers]), User.role == "teacher")
+            .order_by(User.id).with_for_update()
+        )
+    }
+    cipher = teacher_password_cipher()
+    expiration = datetime.now(timezone.utc) + TEMPORARY_PASSWORD_LIFETIME
+    for teacher in teachers:
+        user = users[teacher.user_id]
+        password = token_urlsafe(18)
+        user.password_hash = hash_password(password)
+        user.temporary_password_expires_at = expiration
+        teacher.generated_password_token = cipher.encrypt(password.encode()).decode("ascii")
+
+    db.execute(delete(AuthSession).where(AuthSession.user_id.in_(users)))
+    audit_auth_action(db, admin.id, "teacher_passwords_bulk_reset", len(teachers))
+    db.commit()
+    return BulkTeacherPasswordResetResult(updated_count=len(teachers))
 
 
 @router.put(

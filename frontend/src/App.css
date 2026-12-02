@@ -115,11 +115,19 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .workspace { padding-block: 2rem 3rem; flex: 1; }
 .workspace h1 { font-size: clamp(1.9rem, 5vw, 3rem); letter-spacing: -0.045em; margin-bottom: 1.25rem; }
 .admin-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
+.admin-grid > .roster { grid-column: 1 / -1; min-width: 0; }
+.roster-heading { align-items: center; justify-content: space-between; }
 .empty { padding-block: 1rem; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { border-bottom: 1px solid var(--line); padding: 0.7rem 0.45rem; overflow-wrap: anywhere; }
 th { color: var(--muted); font-size: 0.875rem; }
+#teacher-roster-table { min-width: 50rem; }
+#teacher-roster-table thead th,
+#teacher-roster-table td:nth-child(4),
+#teacher-roster-table td:nth-child(5),
+#teacher-roster-table td:nth-child(6) { white-space: nowrap; }
+#teacher-roster-table td:last-child { min-width: 15rem; }
 td .secondary { white-space: nowrap; }
 
 .calendar { display: grid; gap: 1rem; align-content: start; }
@@ -157,6 +165,10 @@ td .secondary { white-space: nowrap; }
 .duty-week-grid { table-layout: fixed; }
 .duty-week-grid th, .duty-week-grid td { vertical-align: top; }
 .duty-week-grid thead th { width: 10rem; }
+.duty-save-actions { align-items: flex-start; }
+.duty-week-controls { align-items: flex-start; }
+.duty-saved-weeks { display: grid; gap: 0.65rem; margin-inline-start: auto; }
+.duty-save-stack { display: grid; gap: 0.65rem; }
 .duty-cell-editor { display: grid; width: 100%; min-width: 0; gap: 0.45rem; }
 .duty-cell-editor select { width: 100%; min-width: 0; }
 .duty-assignments { display: grid; gap: 0.6rem; list-style: none; padding: 0; margin: 0; }
@@ -203,8 +215,9 @@ td .secondary { white-space: nowrap; }
 .coverage-candidate-count { display: block; }
 .coverage-list-scroll { min-width: 0; }
 .coverage-list-scroll table { min-width: 38rem; }
-.coverage-edit { width: min(calc(100% - 2rem), 34rem); max-height: calc(100dvh - 2rem); color: inherit; }
-.coverage-edit::backdrop { background: #15383066; }
+.coverage-edit, .teacher-create-dialog { width: min(calc(100% - 2rem), 34rem); max-height: calc(100dvh - 2rem); color: inherit; }
+.coverage-edit::backdrop, .teacher-create-dialog::backdrop { background: #15383066; }
+.teacher-password-card { max-width: 36rem; margin-inline: auto; }
 .coverage-edit > section, .coverage-edit > div { margin-top: 0.85rem; }
 .coverage-whatsapp { display: inline-block; margin-top: 0.45rem; }
 .file-template-card { display: grid; gap: 0.75rem; }

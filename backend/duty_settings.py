@@ -3,11 +3,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from accounts import Database, require_admin, require_app_header
 from models import DutyDay, DutyPlace, DutyPlaceExclusion, Teacher
-from school_calendar import get_term, weekdays
+from school_calendar import DEFAULT_DUTY_PLACES, get_term, weekdays
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
@@ -154,6 +154,30 @@ def save_place(
     result = read_place(place, sorted(data.excluded_teacher_ids))
     db.commit()
     return result
+
+
+@router.post("/{term_id}/duty-places/defaults", dependencies=write_access)
+def restore_default_places(term_id: int, db: Database) -> list[DutyPlaceRead]:
+    get_term(db, term_id, lock=True)
+    existing = {name.casefold() for name in db.scalars(
+        select(DutyPlace.name).where(DutyPlace.term_id == term_id)
+    )}
+    db.add_all(
+        DutyPlace(term_id=term_id, name=name, required_teachers=count)
+        for name, count in DEFAULT_DUTY_PLACES if name.casefold() not in existing
+    )
+    db.flush()
+    result = list_places(term_id, db)
+    db.commit()
+    return result
+
+
+@router.delete("/{term_id}/duty-places", status_code=204, dependencies=write_access)
+def delete_all_places(term_id: int, db: Database) -> Response:
+    get_term(db, term_id, lock=True)
+    db.execute(delete(DutyPlace).where(DutyPlace.term_id == term_id))
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.delete("/{term_id}/duty-places/{place_id}", status_code=204, dependencies=write_access)

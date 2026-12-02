@@ -4,7 +4,7 @@ import { api, errorMessage, HttpError, post, put, remove } from './api'
 import type { Teacher } from './api'
 import { weekdays } from './calendarData'
 import type { Term } from './calendarData'
-import DutyDraft from './DutyDraft'
+import WeeklyDutyPlanner from './WeeklyDutyPlanner'
 
 type DutyDay = {
   weekday: number
@@ -43,9 +43,10 @@ function dayDrafts(days: DutyDay[]): DayDraft[] {
   })
 }
 
-function DutyWeek({ path, initialDays, onSessionExpired }: SessionProps & {
+function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps & {
   path: string
   initialDays: DutyDay[]
+  onSaved: (days: DutyDay[]) => void
 }) {
   const [days, setDays] = useState(() => dayDrafts(initialDays))
   const [pending, setPending] = useState(false)
@@ -66,7 +67,9 @@ function DutyWeek({ path, initialDays, onSessionExpired }: SessionProps & {
       weekday, start_time, end_time, deputy_principal,
     }) => ({ weekday, start_time, end_time, deputy_principal }))
     try {
-      setDays(dayDrafts(await put<DutyDay[]>(path, { days: data })))
+      const saved = await put<DutyDay[]>(path, { days: data })
+      setDays(dayDrafts(saved))
+      onSaved(saved)
       setNotice('Haftalık nöbet düzeni kaydedildi.')
     } catch (error) {
       report(error)
@@ -76,8 +79,8 @@ function DutyWeek({ path, initialDays, onSessionExpired }: SessionProps & {
   }
 
   return (
-    <section className="card section-lessons">
-      <h2>Haftalık nöbet düzeni</h2>
+    <details className="card section-lessons duty-panel">
+      <summary>Haftalık Nöbet Düzeni</summary>
       <p className="muted">Seçilen gün ve saatler dönem boyunca tekrar eder. Nöbetçi müdür yardımcısı ayrı gösterilir.</p>
       <form onSubmit={save}>
         <div className="availability-days">
@@ -108,7 +111,7 @@ function DutyWeek({ path, initialDays, onSessionExpired }: SessionProps & {
         {notice && <p className="message success" role="status">{notice}</p>}
         <div><button className="primary" disabled={pending}>Haftalık nöbeti kaydet</button></div>
       </form>
-    </section>
+    </details>
   )
 }
 
@@ -169,10 +172,50 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
     }
   }
 
+  async function deleteAllPlaces() {
+    if (!window.confirm('Seçili dönemdeki tüm nöbet yerleri silinsin mi? Mevcut taslak yeniden düzenlenmeli.')) return
+    setPending(true)
+    setNotice('')
+    setError('')
+    try {
+      await remove(path)
+      setPlaces([])
+      setEditing(null)
+      setNotice('Bu dönemdeki tüm nöbet yerleri silindi.')
+    } catch (error) {
+      report(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function restoreDefaults() {
+    setPending(true)
+    setNotice('')
+    setError('')
+    try {
+      const updated = await post<DutyPlace[]>(path + '/defaults')
+      setPlaces(updated)
+      setNotice('Varsayılan nöbet yerleri hazır.')
+    } catch (error) {
+      report(error)
+    } finally {
+      setPending(false)
+    }
+  }
+
   return (
-    <section className="card section-lessons">
-      <h2>Nöbet yerleri</h2>
+    <details className="card section-lessons duty-panel">
+      <summary>Nöbet Yerleri</summary>
       <p className="muted">Her yer için belirlenen öğretmen sayısı, seçili dönemin tüm nöbet günlerinde geçerlidir.</p>
+      <div className="actions">
+        <button className="secondary" type="button" disabled={pending} onClick={() => void restoreDefaults()}>
+          Varsayılanları Oluştur
+        </button>
+        {places.length > 0 && <button className="secondary" type="button" disabled={pending} onClick={() => void deleteAllPlaces()}>
+          Tümünü Sil
+        </button>}
+      </div>
       {places.length === 0 ? <p className="muted">Henüz nöbet yeri eklenmedi.</p> : (
         <div className="table-scroll">
           <table>
@@ -230,14 +273,15 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
             onClick={() => { setNotice(''); setError(''); setEditing(null) }}>Vazgeç</button>}
         </div>
       </form>
-    </section>
+    </details>
   )
 }
 
-function TermDutySettings({ termId, onSessionExpired }: SessionProps & { termId: number }) {
+function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Term }) {
   const [settings, setSettings] = useState<{ days: DutyDay[]; places: DutyPlace[]; teachers: Teacher[] } | null>(null)
+  const [settingsVersion, setSettingsVersion] = useState(0)
   const { error, report } = useDutyError(onSessionExpired)
-  const path = '/api/terms/' + termId
+  const path = '/api/terms/' + term.id
 
   useEffect(() => {
     const controller = new AbortController()
@@ -249,16 +293,18 @@ function TermDutySettings({ termId, onSessionExpired }: SessionProps & { termId:
     ]).then(([days, places, teachers]) => setSettings({ days, places, teachers }))
       .catch((failure: unknown) => { if (!controller.signal.aborted) report(failure) })
     return () => controller.abort()
-  }, [path, report])
+  }, [path, report, settingsVersion])
 
   return (
     <>
       {error && <p className="message error" role="alert">{error}</p>}
       {settings ? <>
-        <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired} />
-        <DutyPlaces path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
+        <DutyWeek key={'days-' + settingsVersion} path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired}
+          onSaved={(days) => setSettings((current) => current ? { ...current, days } : current)} />
+        <DutyPlaces key={'places-' + settingsVersion} path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
           onSessionExpired={onSessionExpired} />
-        <DutyDraft termPath={path} teachers={settings.teachers} onSessionExpired={onSessionExpired} />
+        <WeeklyDutyPlanner term={term} teachers={settings.teachers} dutyDays={settings.days} onSessionExpired={onSessionExpired}
+          onReferenceSaved={() => setSettingsVersion((version) => version + 1)} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )
@@ -268,6 +314,7 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
   const [terms, setTerms] = useState<Term[] | null>(null)
   const [termId, setTermId] = useState<number | null>(null)
   const { error, report } = useDutyError(onSessionExpired)
+  const term = terms?.find((item) => item.id === termId)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -288,7 +335,7 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
               {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
             </select>
           </label>}
-      {termId !== null && <TermDutySettings key={termId} termId={termId} onSessionExpired={onSessionExpired} />}
+      {term && <TermDutySettings key={term.id} term={term} onSessionExpired={onSessionExpired} />}
     </main>
   )
 }

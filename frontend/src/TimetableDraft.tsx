@@ -156,14 +156,16 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
           onClick={() => { setError(''); setEditing(null); reloadDraft() }}>Üretim kontrolünü yenile</button>
       </div>
       {readiness && readiness.teacher_count > 0 && (
-        <section className="timetable-issues">
-          <h3>Öğretmen uygunluk onayı</h3>
-          <p>{readiness.teacher_count - readiness.missing_teachers.length}/{readiness.teacher_count} öğretmen onaylandı.</p>
+        <details className="timetable-issues duty-panel">
+          <summary>
+            Öğretmen Uygunluk Onayı · {readiness.teacher_count - readiness.missing_teachers.length}/{readiness.teacher_count} öğretmen onaylandı
+          </summary>
           {readiness.missing_teachers.length > 0 && <>
             <p>Öğretmenler → Program ve uygunluk ekranından şu öğretmenlerin uygunluğunu onaylayın.</p>
             <ul>{readiness.missing_teachers.map((name, index) => <li key={index}>{name}</li>)}</ul>
           </>}
-        </section>
+          {readiness.missing_teachers.length === 0 && <p>Tüm öğretmenlerin uygunluğu onaylandı.</p>}
+        </details>
       )}
       {readiness && readiness.invalid_placements.length > 0 && (
         <section className="timetable-issues">

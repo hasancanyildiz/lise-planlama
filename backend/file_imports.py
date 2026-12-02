@@ -188,15 +188,19 @@ def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
     for sheet in workbook.worksheets:
         if sheet.max_column is not None and sheet.max_column < 5:
             continue
+        reported_rows = sheet.max_row or 0
         section = None
         in_summary = False
         for number, cells in enumerate(sheet.iter_rows(max_row=5001, max_col=5), start=1):
             first, lesson, hours, _room, teacher = [cell.value for cell in cells]
             if number == 5001:
-                if any(cell.value is not None for cell in cells) or (sheet.max_row or 0) > 5000:
+                if any(cell.value is not None for cell in cells) or reported_rows > 5000:
                     issues.append(f"{sheet.title}: Okul raporu en fazla 5000 satır olabilir.")
                 break
-            match = section_pattern.fullmatch(first.strip()) if isinstance(first, str) else None
+            heading = first.strip() if isinstance(first, str) else ""
+            if heading.rstrip(":").strip() == "Sınıf Kodu" and isinstance(lesson, str):
+                heading = f"Sınıf Kodu: {lesson.strip()}"
+            match = section_pattern.fullmatch(heading)
             if match:
                 section = re.sub(r"\s+", "", match[1]).replace("/", "-").upper()
                 if section in found:
@@ -211,6 +215,9 @@ def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
                 in_summary = True
                 continue
             if not in_summary or not re.fullmatch(r"\d+(?:\.0)?", str(first)):
+                continue
+            if all(value is None or (isinstance(value, str) and not value.strip())
+                   for value in (lesson, hours, teacher)):
                 continue
             state = RowState("Dersler", number, {
                 "Şube": section, "Ders": school_lesson_name(lesson) if isinstance(lesson, str) else lesson,

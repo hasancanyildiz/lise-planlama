@@ -26,6 +26,7 @@ class DutyPost(BaseModel):
     place_id: int
     place_name: str
     teachers: list[DutyAssignment]
+    required_teachers: int | None = Field(default=None, ge=1)
 
 
 class ScheduledDay(BaseModel):
@@ -42,6 +43,8 @@ class DutyWeek(BaseModel):
     starts_on: date
     partial: bool
     days: list[ScheduledDay]
+    edit_revision: int = Field(default=0, ge=0)
+    duty_notes: list[str] = Field(default_factory=list)
 
 
 class DutyTotal(BaseModel):
@@ -64,6 +67,11 @@ class DutySchedule(BaseModel):
     weeks: list[DutyWeek]
     totals: list[DutyTotal]
     overrides: list[DutyDateOverride] = Field(default_factory=list)
+    reference_week: bool = False
+    duty_notes: list[str] = Field(default_factory=list)
+    published_week_start: date | None = None
+    withdrawn_week_start: date | None = None
+    hidden_history_weeks: list[date] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)

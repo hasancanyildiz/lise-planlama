@@ -2,6 +2,7 @@ export type Account = {
   username: string
   role: 'admin' | 'teacher'
   full_name: string | null
+  password_change_required: boolean
 }
 
 export type Teacher = {
@@ -59,8 +60,8 @@ export function uploadFile<T>(path: string, body: FormData): Promise<T> {
   })
 }
 
-export async function downloadFile(path: string, filename: string): Promise<void> {
-  const response = await fetch(path)
+export async function downloadFile(path: string, filename: string, options?: RequestInit): Promise<void> {
+  const response = await fetch(path, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const message = typeof body?.detail === 'string'

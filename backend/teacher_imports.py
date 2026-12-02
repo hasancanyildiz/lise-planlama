@@ -2,15 +2,17 @@ from collections import Counter
 from hashlib import sha256
 from io import BytesIO
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from accounts import (
-    Database, NewTeacher, TeacherCredentials, add_teacher_profile, require_admin, require_app_header, teacher_profiles,
+    AdminPasswordConfirmation, AdminUser, Database, NewTeacher, TeacherView, add_teacher_profile,
+    confirm_admin_password, generated_teacher_credentials, require_admin, require_app_header, teacher_profiles,
 )
+from auth_guardrails import audit_auth_action
 from file_imports import read_upload
 from models import User
 from timetable_imports import safe_workbook
@@ -96,10 +98,10 @@ def parse_teacher_list(contents: bytes, db: Database) -> tuple[TeacherImportPrev
     ), [data for row, data in entries if data is not None and not row.errors]
 
 
-def write_roster_header(sheet) -> None:
-    sheet.append(HEADERS)
+def write_roster_header(sheet, headers=HEADERS, widths=(27, 22, 24, 30, 22)) -> None:
+    sheet.append(headers)
     sheet.freeze_panes = "A2"
-    for cell, width in zip(sheet[1], (27, 22, 24, 30, 22)):
+    for cell, width in zip(sheet[1], widths, strict=True):
         cell.font = Font(bold=True, color="FFFFFF")
         cell.fill = PatternFill("solid", fgColor="245646")
         sheet.column_dimensions[cell.column_letter].width = width
@@ -127,6 +129,30 @@ def export_teacher_list(db: Database) -> Response:
                 cell.data_type = "s"
                 cell.number_format = "@"
     return roster_workbook_response(workbook, "kayitli-ogretmen-listesi.xlsx")
+
+
+@router.post("/generated-passwords/export", dependencies=write_access)
+def export_generated_teacher_passwords(
+    data: AdminPasswordConfirmation, request: Request, admin: AdminUser, db: Database,
+) -> Response:
+    confirm_admin_password(db, request, admin, data.admin_password)
+    credentials = generated_teacher_credentials(db)
+    if not credentials:
+        raise HTTPException(404, "İndirilebilen otomatik parola yok. Önce bir öğretmen için otomatik parola oluşturun.")
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Öğretmen Parolaları"
+    write_roster_header(sheet, ("Ad soyad", "Kullanıcı adı", "Parola"), (34, 30, 36))
+    for teacher in credentials:
+        sheet.append((teacher.full_name, teacher.username, teacher.temporary_password))
+        for cell in sheet[sheet.max_row]:
+            cell.data_type = "s"
+            cell.number_format = "@"
+    response = roster_workbook_response(workbook, "ogretmen-parolalari.xlsx")
+    workbook.close()
+    audit_auth_action(db, admin.id, "teacher_passwords_exported", len(credentials))
+    db.commit()
+    return response
 
 
 @router.get("/import-template")
@@ -163,7 +189,7 @@ def preview_teachers(db: Database, response: Response, file: UploadFile = File(.
 @router.post("/import-confirm", dependencies=write_access)
 def import_teachers(
     db: Database, response: Response, file: UploadFile = File(...), file_sha256: str = Form(...),
-) -> list[TeacherCredentials]:
+) -> list[TeacherView]:
     response.headers["Cache-Control"] = "no-store"
     _, contents = read_upload(file)
     preview, teachers = parse_teacher_list(contents, db)

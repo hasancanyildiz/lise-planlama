@@ -1,6 +1,6 @@
 from datetime import date, datetime, time
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint, false
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, String, UniqueConstraint, false, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -19,6 +19,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
+    temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Teacher(Base):
@@ -53,6 +54,24 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), index=True
     )
+
+
+class AuthAttempt(Base):
+    __tablename__ = "auth_attempts"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    attempts: Mapped[int] = mapped_column()
+
+
+class AuthAuditEvent(Base):
+    __tablename__ = "auth_audit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int] = mapped_column()
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    action: Mapped[str] = mapped_column(String(40))
+    affected_count: Mapped[int] = mapped_column()
 
 
 class SchoolTerm(Base):
@@ -295,9 +314,9 @@ class LessonCoverage(Base):
             ["timetable_publications.term_id", "timetable_publications.version"],
             ondelete="CASCADE",
         ),
-        UniqueConstraint(
-            "term_id", "lesson_date", "section_id", "period_number",
-            name="uq_lesson_coverages_section_period",
+        Index(
+            "uq_lesson_coverages_section_period", "term_id", "lesson_date", "section_id", "period_number",
+            unique=True, postgresql_where=text("deleted_at IS NULL"),
         ),
         CheckConstraint("end_time > start_time", name="ck_lesson_coverages_time_order"),
         CheckConstraint("period_number >= 1", name="ck_lesson_coverages_period_number"),
@@ -319,6 +338,7 @@ class LessonCoverage(Base):
     end_time: Mapped[time] = mapped_column()
     status: Mapped[str] = mapped_column(String(12), default="pending", server_default="pending")
     reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assigned_teacher_id: Mapped[int | None] = mapped_column(
         ForeignKey("teachers.id", name="fk_lesson_coverages_assigned_teacher"),
         index=True,

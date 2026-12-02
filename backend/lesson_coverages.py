@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from accounts import Database, require_admin, require_app_header
@@ -81,6 +81,10 @@ class CoverageCancellation(BaseModel):
     revision: Identifier
 
 
+class CoverageRestore(BaseModel):
+    ids: set[Identifier] = Field(min_length=1)
+
+
 class CoverageCandidate(BaseModel):
     teacher_id: int
     full_name: str
@@ -92,6 +96,13 @@ class CandidateReport(BaseModel):
     candidates: list[CoverageCandidate] = Field(default_factory=list)
     manual_candidates: list[CoverageCandidate] = Field(default_factory=list)
     message: str | None = None
+
+
+class CoverageTeacherTotal(BaseModel):
+    teacher_id: int
+    full_name: str
+    assignments: int
+    duty_status: Literal["on_roster", "no_published_duty", "exempt"]
 
 
 def publication_for_date(db: Database, term: SchoolTerm, lesson_date: date) -> TimetablePublication:
@@ -123,7 +134,8 @@ def published_lessons(publication: TimetablePublication, lesson_date: date) -> l
 
 def coverages_on_date(term_id: int, lesson_date: date):
     return select(LessonCoverage).where(
-        LessonCoverage.term_id == term_id, LessonCoverage.lesson_date == lesson_date
+        LessonCoverage.term_id == term_id, LessonCoverage.lesson_date == lesson_date,
+        LessonCoverage.deleted_at.is_(None),
     )
 
 
@@ -135,13 +147,14 @@ def coverage_view(row: LessonCoverage, teacher: Teacher | None = None) -> Covera
 
 
 @router.get("/{term_id}/lesson-coverages")
-def list_coverages(term_id: int, db: Database, response: Response) -> list[CoverageRead]:
+def list_coverages(term_id: int, db: Database, response: Response, deleted: bool = False) -> list[CoverageRead]:
     response.headers["Cache-Control"] = "no-store"
     get_term(db, term_id)
     query = (
         select(LessonCoverage, Teacher)
         .outerjoin(Teacher, Teacher.id == LessonCoverage.assigned_teacher_id)
-        .where(LessonCoverage.term_id == term_id)
+        .where(LessonCoverage.term_id == term_id,
+               LessonCoverage.deleted_at.is_not(None) if deleted else LessonCoverage.deleted_at.is_(None))
         .order_by(
             LessonCoverage.lesson_date.desc(), LessonCoverage.start_time,
             LessonCoverage.section_name, LessonCoverage.id,
@@ -212,7 +225,7 @@ def create_lesson_coverage(term_id: int, data: CoverageCreate, db: Database) -> 
 
 def get_coverage(db: Database, term_id: int, coverage_id: int) -> LessonCoverage:
     coverage = db.get(LessonCoverage, coverage_id)
-    if coverage is None or coverage.term_id != term_id:
+    if coverage is None or coverage.term_id != term_id or coverage.deleted_at is not None:
         raise HTTPException(404, "Boş ders kaydı bulunamadı.")
     return coverage
 
@@ -241,6 +254,7 @@ def available_for_coverage(
         LessonCoverage.lesson_date == coverage.lesson_date,
         LessonCoverage.id != coverage.id,
         LessonCoverage.status == "assigned",
+        LessonCoverage.deleted_at.is_(None),
         LessonCoverage.assigned_teacher_id.in_(teacher_ids),
         LessonCoverage.start_time < coverage.end_time,
         LessonCoverage.end_time > coverage.start_time,
@@ -285,20 +299,52 @@ def duty_places_for_coverage(db: Database, coverage: LessonCoverage) -> tuple[di
     return {teacher.id: post.place_name for post in day.posts for teacher in post.teachers}, None
 
 
+def assignment_counts(db: Database, term_id: int, teacher_ids: set[int] | None = None) -> dict[int, int]:
+    query = (
+        select(LessonCoverage.assigned_teacher_id, func.count(LessonCoverage.id))
+        .where(
+            LessonCoverage.term_id == term_id,
+            LessonCoverage.status == "assigned",
+            LessonCoverage.deleted_at.is_(None),
+            LessonCoverage.assigned_teacher_id.is_not(None),
+        )
+        .group_by(LessonCoverage.assigned_teacher_id)
+    )
+    if teacher_ids is not None:
+        query = query.where(LessonCoverage.assigned_teacher_id.in_(teacher_ids))
+    return dict(db.execute(query).all())
+
+
+@router.get("/{term_id}/lesson-coverages/teacher-totals")
+def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> list[CoverageTeacherTotal]:
+    response.headers["Cache-Control"] = "no-store"
+    get_term(db, term_id)
+    counts = assignment_counts(db, term_id)
+    publication = latest_duty_publication(db, term_id)
+    assigned_duty = set()
+    if publication is not None:
+        schedule = DutySchedule.model_validate(publication.schedule)
+        assigned_duty = {
+            assignment.id for week in schedule.weeks for day in week.days if not day.cancelled
+            for post in day.posts for assignment in post.teachers
+        }
+    return [
+        CoverageTeacherTotal(
+            teacher_id=teacher.id, full_name=teacher.full_name, assignments=counts.get(teacher.id, 0),
+            duty_status="exempt" if teacher.duty_exempt else (
+                "on_roster" if teacher.id in assigned_duty else "no_published_duty"
+            ),
+        )
+        for teacher in db.scalars(select(Teacher).order_by(Teacher.full_name, Teacher.id))
+    ]
+
+
 def rank_candidates(
     db: Database, term_id: int, teacher_ids: set[int], places: dict[int, str]
 ) -> list[CoverageCandidate]:
     if not teacher_ids:
         return []
-    counts = dict(db.execute(
-        select(LessonCoverage.assigned_teacher_id, func.count(LessonCoverage.id))
-        .where(
-            LessonCoverage.term_id == term_id,
-            LessonCoverage.status == "assigned",
-            LessonCoverage.assigned_teacher_id.in_(teacher_ids),
-        )
-        .group_by(LessonCoverage.assigned_teacher_id)
-    ).all())
+    counts = assignment_counts(db, term_id, teacher_ids)
     teachers = list(db.scalars(
         select(Teacher).where(Teacher.id.in_(teacher_ids)).order_by(Teacher.full_name, Teacher.id)
     ))
@@ -389,6 +435,76 @@ def cancel_coverage(
     result = coverage_view(coverage, teacher)
     db.commit()
     return result
+
+
+@router.delete("/{term_id}/lesson-coverages", dependencies=[Depends(require_app_header)])
+def delete_all_coverages(term_id: int, db: Database) -> list[int]:
+    get_term(db, term_id, lock=True)
+    rows = list(db.scalars(select(LessonCoverage).where(
+        LessonCoverage.term_id == term_id, LessonCoverage.deleted_at.is_(None),
+    )))
+    now = datetime.now(UTC)
+    for row in rows:
+        row.deleted_at = now
+        row.revision += 1
+    ids = [row.id for row in rows]
+    db.commit()
+    return ids
+
+
+@router.delete("/{term_id}/lesson-coverages/trash", dependencies=[Depends(require_app_header)])
+def empty_coverage_trash(term_id: int, db: Database) -> list[int]:
+    get_term(db, term_id, lock=True)
+    removed = list(db.scalars(delete(LessonCoverage).where(
+        LessonCoverage.term_id == term_id, LessonCoverage.deleted_at.is_not(None),
+    ).returning(LessonCoverage.id)))
+    db.commit()
+    return removed
+
+
+@router.delete("/{term_id}/lesson-coverages/{coverage_id}", status_code=204, dependencies=[Depends(require_app_header)])
+def delete_coverage(term_id: int, coverage_id: int, revision: Identifier, db: Database) -> Response:
+    get_term(db, term_id, lock=True)
+    row = get_coverage(db, term_id, coverage_id)
+    if row.revision != revision:
+        raise HTTPException(409, "Kayıt değişmiş. Listeyi yenileyip tekrar deneyin.")
+    row.deleted_at = datetime.now(UTC)
+    row.revision += 1
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.put("/{term_id}/lesson-coverages/restore", dependencies=[Depends(require_app_header)])
+def restore_coverages(term_id: int, data: CoverageRestore, db: Database) -> int:
+    term = get_term(db, term_id, lock=True)
+    rows = list(db.scalars(select(LessonCoverage).where(
+        LessonCoverage.term_id == term_id, LessonCoverage.id.in_(data.ids),
+        LessonCoverage.deleted_at.is_not(None),
+    ).order_by(LessonCoverage.id)))
+    if len(rows) != len(data.ids):
+        raise HTTPException(409, "Çöp kutusu değişmiş. Listeyi yenileyip tekrar deneyin.")
+    teacher_ids = {row.assigned_teacher_id for row in rows if row.status == "assigned" and row.assigned_teacher_id is not None}
+    if teacher_ids:
+        db.scalars(select(Teacher.id).where(Teacher.id.in_(teacher_ids))
+                   .order_by(Teacher.id).with_for_update()).all()
+    publication = latest_publication(db, term_id)
+    for row in rows:
+        label = f"{row.section_name} · {row.lesson_date:%d.%m.%Y} · {row.period_number}. ders"
+        duplicate = db.scalar(coverages_on_date(term_id, row.lesson_date).where(
+            LessonCoverage.section_id == row.section_id, LessonCoverage.period_number == row.period_number,
+        ))
+        if duplicate is not None:
+            raise HTTPException(409, f"{label}: Bu saat için yeni bir kayıt var.")
+        if row.status == "assigned":
+            lessons = published_lessons(publication, row.lesson_date) if publication else []
+            if (row.assigned_teacher_id is None or not term.start_date <= row.lesson_date <= term.end_date
+                    or not recorded_lesson_matches(row, lessons)
+                    or not available_for_coverage(db, row, lessons, {row.assigned_teacher_id})):
+                raise HTTPException(409, f"{label}: Ders veya atanmış öğretmen artık uygun olmadığı için kayıt geri alınamadı.")
+        row.deleted_at = None
+        row.revision += 1
+    db.commit()
+    return len(rows)
 
 
 @router.get("/{term_id}/lesson-coverages/{coverage_id}/whatsapp", response_class=RedirectResponse)

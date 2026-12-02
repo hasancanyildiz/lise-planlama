@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import (LessonSlot, SchoolTerm, Teacher, TeacherAvailabilityConfirmation,
                      TeacherDayPreference, TeacherSlotPreference)
 from timetable_preflight import load_timetable_inputs
@@ -12,7 +12,7 @@ from timetable_preflight import load_timetable_inputs
 
 router = APIRouter(
     prefix="/api/teachers",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_management)],
 )
 
 

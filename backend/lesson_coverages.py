@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from coverage_whatsapp import coverage_whatsapp_url, whatsapp_number
 from duty_publications import latest_duty_publication
 from duty_solver import DutySchedule
@@ -20,7 +20,7 @@ from timetable_publications import latest_publication
 from timetable_solver import TimetableSchedule
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 Identifier = Annotated[int, Field(ge=1, le=2_147_483_647)]
 CoverageStatus = Literal["pending", "assigned", "cancelled"]
 
@@ -495,12 +495,14 @@ def restore_coverages(term_id: int, data: CoverageRestore, db: Database) -> int:
         ))
         if duplicate is not None:
             raise HTTPException(409, f"{label}: Bu saat için yeni bir kayıt var.")
-        if row.status == "assigned":
+        if row.status != "cancelled":
             lessons = published_lessons(publication, row.lesson_date) if publication else []
-            if (row.assigned_teacher_id is None or not term.start_date <= row.lesson_date <= term.end_date
-                    or not recorded_lesson_matches(row, lessons)
-                    or not available_for_coverage(db, row, lessons, {row.assigned_teacher_id})):
-                raise HTTPException(409, f"{label}: Ders veya atanmış öğretmen artık uygun olmadığı için kayıt geri alınamadı.")
+            if not term.start_date <= row.lesson_date <= term.end_date or not recorded_lesson_matches(row, lessons):
+                raise HTTPException(409, f"{label}: Ders artık geçerli olmadığı için kayıt geri alınamadı.")
+            if row.status == "assigned" and (
+                row.assigned_teacher_id is None or not available_for_coverage(db, row, lessons, {row.assigned_teacher_id})
+            ):
+                raise HTTPException(409, f"{label}: Atanmış öğretmen artık uygun olmadığı için kayıt geri alınamadı.")
         row.deleted_at = None
         row.revision += 1
     db.commit()
@@ -516,6 +518,12 @@ def open_coverage_whatsapp(
         raise HTTPException(409, "Görevlendirme değişmiş. Listeyi yenileyip güncel kaydı açın.")
     if coverage.status != "assigned" or coverage.assigned_teacher_id is None:
         raise HTTPException(409, "WhatsApp mesajı için etkin bir öğretmen ataması gerekli.")
+    term = get_term(db, term_id)
+    publication = latest_publication(db, term_id)
+    lessons = published_lessons(publication, coverage.lesson_date) if publication else []
+    if (not term.start_date <= coverage.lesson_date <= term.end_date or not recorded_lesson_matches(coverage, lessons)
+            or not available_for_coverage(db, coverage, lessons, {coverage.assigned_teacher_id})):
+        raise HTTPException(409, "Ders veya öğretmen uygunluğu değişmiş. Mesajı açmadan önce atamayı kontrol edin.")
     teacher = db.get(Teacher, coverage.assigned_teacher_id)
     number = whatsapp_number(teacher.phone) if teacher else None
     if teacher is None or number is None:

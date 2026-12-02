@@ -1,0 +1,73 @@
+# Render ve Neon üzerinde okul pilotu
+
+Pilot için Render Free üzerinde tek Docker web servisi ve Neon Free üzerinde boş bir PostgreSQL veritabanı kullanılır. Derlenen React arayüzü ve FastAPI aynı HTTPS adresinden sunulur. İlk denemede örnek öğretmen ve şube kayıtları kullanılır.
+
+## 1. Üretim paketini oluştur
+
+Projenin kök dizininde çalıştır:
+
+```powershell
+docker build --tag lise-planlama-pilot:local .
+```
+
+İmaj proje kaynaklarını ve derlenen React dosyalarını içerir. Yerel `.env`, okulun yerel örnek dosyası ve veritabanı yedekleri Docker bağlamı dışında tutulur.
+
+## 2. Boş Neon veritabanını hazırla
+
+Neon panelinde Free planla ayrı bir proje aç. Yereldeki PostgreSQL ile aynı ana sürüm için PostgreSQL 17 seç. **Connect** ekranından doğrudan bağlantı adresini kopyala ve adresin SSL ayarlarını koru.
+
+Proje kökünden aşağıdaki komutları çalıştır. PowerShell bağlantı adresini gizli giriş olarak ister. Komutlar bitince geçici ortam değişkeni silinir.
+
+```powershell
+$pilotConnection = Read-Host 'Neon dogrudan baglanti adresi' -AsSecureString
+$env:DATABASE_URL = [System.Net.NetworkCredential]::new('', $pilotConnection).Password
+try {
+    docker run --rm --env APP_ENV=production --env DATABASE_URL lise-planlama-pilot:local python -m alembic upgrade head
+    if ($LASTEXITCODE -ne 0) { throw 'Pilot veritabani guncellenemedi.' }
+    docker run --rm -it --env APP_ENV=production --env DATABASE_URL lise-planlama-pilot:local python create_admin.py
+    if ($LASTEXITCODE -ne 0) { throw 'Pilot yonetici hesabi olusturulamadi.' }
+} finally {
+    Remove-Item Env:DATABASE_URL
+    Remove-Variable pilotConnection
+}
+```
+
+Render Free, SSH ve web terminali sunmadığı için bu iki işlem yerel terminalden Neon’a bağlanarak yapılır. Bir sonraki sürümde veritabanı güncellemesi varsa yeni sürümü yayımlamadan önce Neon yedeğini al ve güncellemeyi aynı yöntemle uygula.
+
+## 3. Render web servisini oluştur
+
+Render panelinden **New → Web Service** seçip GitHub deposunu bağla. Kullanacağın dalda üretim Docker dosyalarının ve doğrulanmış uygulama sürümünün bulunması gerekir.
+
+| Ayar | Değer |
+| --- | --- |
+| Runtime | Docker |
+| Instance | Free |
+| Root Directory | Depo kökü |
+| Dockerfile | `./Dockerfile` |
+| Health Check Path | `/health` |
+| Auto-Deploy | Off |
+| `APP_ENV` | `production` |
+| `SESSION_COOKIE_SECURE` | `true` |
+| `DATABASE_URL` | Neon bağlantı adresi |
+| `TEACHER_PASSWORD_KEY_FILE` | `/etc/secrets/teacher-password.key` |
+| `FORWARDED_ALLOW_IPS` | `*` |
+
+Yönlendirme başlıkları için bu değer Render’ın kendi ters vekil sunucusunun arkasındaki servis içindir. İmajı başka bir ortamda çalıştırırken kabul edilen adresleri o ortamın vekil sunucusuna göre sınırla.
+
+Pilot için yeni bir Fernet anahtarı oluştur ve yalnızca senin erişebildiğin bir yerde sakla. Render servisine **Environment → Secret Files** üzerinden `teacher-password.key` adıyla ekle. Böylece dosya çalışma anında `/etc/secrets/teacher-password.key` konumunda bulunur. Anahtarı Git’e veya sohbet mesajına koyma. Veritabanı yedeğinden ayrı sakla.
+
+Anahtarı proje dışına üretmek için aşağıdaki komut benzersiz bir dosya oluşturur ve yalnızca dosyanın yolunu gösterir.
+
+```powershell
+.ackend.venvScriptspython.exe -c "from cryptography.fernet import Fernet; from tempfile import NamedTemporaryFile; f = NamedTemporaryFile(prefix='lise-pilot-',suffix='.key',delete=False); f.write(Fernet.generate_key()); f.close(); print(f.name)"
+```
+
+## 4. Pilot bağlantısını doğrula
+
+1. Render bağlantısını HTTPS ile aç. `/health` uygulamanın, `/health/db` veritabanının hazır olduğunu göstermeli.
+2. Oluşturduğun yöneticiyle giriş yap. İdari Personel ekranını ve örnek bir Excel aktarımını dene.
+3. Deneme öğretmeni oluştur. İlk girişte parola değişimini ve yalnızca kendi yayımlanmış programını gördüğünü kontrol et.
+4. Örnek verilerle bir haftalık nöbet kaydet ve yayımla. Okula bağlantıyı vermeden önce aynı akışı ikinci tarayıcı oturumunda dene.
+5. Gerçek okul verilerini kullanmaya geçmeden önce okulun barındırma onayını al ve veritabanı yedeğinden geri yüklemeyi doğrula.
+
+[Render Docker ayarları](https://render.com/docs/docker) · [Render anahtar dosyaları](https://render.com/docs/docker-secrets) · [Render Free kısıtları](https://render.com/docs/free) · [Neon bağlantısı](https://neon.com/docs/connect/connect-from-any-app)

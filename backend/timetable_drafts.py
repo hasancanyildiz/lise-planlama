@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import TeacherAvailabilityConfirmation, TimetableDraft
 from school_calendar import SlotRead, get_term, weekdays
 from timetable_demo import generate_demo_schedule
@@ -18,7 +18,7 @@ from timetable_solver import (
 )
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 
 

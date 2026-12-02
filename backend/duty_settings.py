@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import DutyDay, DutyPlace, DutyPlaceExclusion, Teacher
 from school_calendar import DEFAULT_DUTY_PLACES, get_term, weekdays
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 
 

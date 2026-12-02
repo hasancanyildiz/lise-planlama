@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import SchoolTerm, Section, SectionLesson, Teacher
 from school_curriculum import school_lesson_key, school_lesson_name, school_section_key
 from teacher_workload import term_loads
@@ -19,7 +19,7 @@ from teacher_workload import term_loads
 
 router = APIRouter(
     prefix="/api/files",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_management)],
 )
 write_access = [Depends(require_app_header)]
 

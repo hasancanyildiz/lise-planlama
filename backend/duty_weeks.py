@@ -8,7 +8,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from duty_drafts import REFERENCE_PATH, DutyInputs, destination_issue, duty_name_key, load_inputs, save_draft
 from duty_publications import PublicationInfo, publication_info
 from duty_settings import DutyDayInput
@@ -19,7 +19,7 @@ from school_calendar import get_term, term_slots, weekdays
 from timetable_imports import safe_workbook
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write = [Depends(require_app_header)]
 base = "/{term_id}/duty-weeks"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -53,16 +53,10 @@ def publications(db: Database, term_id: int) -> list[DutyPublication]:
 
 
 def published_weeks(rows: list[DutyPublication]) -> dict[date, DutyWeek]:
-    result = {}
-    withdrawn = set()
-    for row in rows:
-        schedule = DutySchedule.model_validate(row.schedule)
-        if schedule.withdrawn_week_start is not None:
-            withdrawn.add(schedule.withdrawn_week_start)
-        for week in schedule.weeks:
-            if week.starts_on not in withdrawn:
-                result.setdefault(week.starts_on, week)
-    return result
+    if not rows:
+        return {}
+    schedule = DutySchedule.model_validate(rows[0].schedule)
+    return {week.starts_on: week for week in schedule.weeks}
 
 
 def roster_totals(weeks: list[DutyWeek], inputs: DutyInputs) -> list[DutyTotal]:
@@ -95,7 +89,7 @@ def blank_week(db: Database, term: SchoolTerm, monday: date, inputs: DutyInputs)
         rules = {day: DutyDayInput(
             weekday=day, start_time=min(slot.start_time for slot in periods),
             end_time=max(slot.end_time for slot in periods),
-        ) for day, periods in slots.items() if day <= 5}
+        ) for day, periods in slots.items()}
     dates = [(monday + timedelta(days=day - 1), rule) for day, rule in sorted(rules.items())]
     days = [
         ScheduledDay(date=current, weekday=rule.weekday, start_time=rule.start_time, end_time=rule.end_time,
@@ -329,10 +323,9 @@ def week_versions(rows: list[DutyPublication], monday: date,
     previous = None
     for row in reversed(rows):
         schedule = DutySchedule.model_validate(row.schedule)
-        if schedule.withdrawn_week_start == monday:
-            previous = None
         week = next((item for item in schedule.weeks if item.starts_on == monday), None)
         if week is None:
+            previous = None
             continue
         signature = week_signature(week)
         if signature != previous or schedule.published_week_start == monday:

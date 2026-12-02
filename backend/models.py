@@ -12,13 +12,15 @@ class Base(DeclarativeBase):
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint("role IN ('admin', 'teacher')", name="ck_users_role"),
+        CheckConstraint("role IN ('admin', 'teacher', 'staff')", name="ck_users_role"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(50), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
+    display_name: Mapped[str | None] = mapped_column(String(120))
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import Section, TimetableDraft
 from school_calendar import get_term, term_slots, weekdays
 from timetable_edits import validate_timetable_placements
@@ -20,7 +20,7 @@ from timetable_preflight import TimetableInputs, check_timetable_inputs, load_ti
 from timetable_solver import TimetableConflict, TimetableSchedule, summarize
 
 
-router = APIRouter(prefix="/api/files", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/files", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_FILE_BYTES = 5 * 1024 * 1024

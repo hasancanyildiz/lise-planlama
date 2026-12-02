@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from accounts import (
     AdminPasswordConfirmation, AdminUser, Database, NewTeacher, TeacherView, add_teacher_profile,
-    confirm_admin_password, generated_teacher_credentials, require_admin, require_app_header, teacher_profiles,
+    confirm_admin_password, generated_teacher_credentials, require_admin, require_management, require_app_header, teacher_profiles,
 )
 from auth_guardrails import audit_auth_action
 from file_imports import read_upload
@@ -18,7 +18,7 @@ from models import User
 from timetable_imports import safe_workbook
 
 
-router = APIRouter(prefix="/api/teachers", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/teachers", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 HEADERS = ("Ad soyad", "Branş", "Kullanıcı adı", "Haftalık hedef ders saati", "Telefon")
 EXAMPLE_SHEET = "Örnek Öğretmenler"
@@ -178,7 +178,7 @@ def teacher_template() -> Response:
     return roster_workbook_response(workbook, "ogretmen-listesi.xlsx")
 
 
-@router.post("/import-preview", dependencies=write_access)
+@router.post("/import-preview", dependencies=[Depends(require_admin), *write_access])
 def preview_teachers(db: Database, response: Response, file: UploadFile = File(...)) -> TeacherImportPreview:
     response.headers["Cache-Control"] = "no-store"
     _, contents = read_upload(file)
@@ -186,7 +186,7 @@ def preview_teachers(db: Database, response: Response, file: UploadFile = File(.
     return preview
 
 
-@router.post("/import-confirm", dependencies=write_access)
+@router.post("/import-confirm", dependencies=[Depends(require_admin), *write_access])
 def import_teachers(
     db: Database, response: Response, file: UploadFile = File(...), file_sha256: str = Form(...),
 ) -> list[TeacherView]:

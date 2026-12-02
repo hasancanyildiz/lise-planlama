@@ -7,14 +7,14 @@ from fastapi import APIRouter, Depends, Response
 from ortools.sat.python import cp_model
 from pydantic import BaseModel
 
-from accounts import Database, require_admin
+from accounts import Database, require_management
 from school_calendar import get_term, weekdays
 from timetable_preflight import (
     TimetableInputs, check_timetable_inputs, consecutive_slot_runs, load_timetable_inputs,
 )
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 
 
 @dataclass

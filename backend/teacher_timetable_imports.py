@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from file_imports import read_upload
 from models import Section, SectionLesson, Teacher, TimetableDraft
 from school_calendar import SlotRead, get_term, term_slots, weekdays
@@ -24,7 +24,7 @@ from timetable_preflight import check_timetable_inputs, consecutive_slot_runs, l
 from timetable_solver import TimetableConflict, TimetableSchedule, summarize
 
 
-router = APIRouter(prefix="/api/teachers", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/teachers", dependencies=[Depends(require_management)])
 MAX_ROWS = 5000
 WEEKDAYS = weekdays[:5]
 TEMPLATE_MARKER = "Lise Planlama · Öğretmen Programı Şablonu"

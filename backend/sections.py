@@ -6,14 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import delete, func, select, update
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import SchoolTerm, Section, SectionLesson, Teacher, TimetableDraft
 from school_calendar import DEFAULT_SECTION_NAMES
 from school_curriculum import SCHOOL_CURRICULUM, school_lesson_key, school_lesson_name, school_section_key
 from teacher_workload import check_assignment_hours, term_loads
 
 
-router = APIRouter(prefix="/api", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 PositiveInteger = Annotated[int, Field(ge=1, le=2_147_483_647)]
 

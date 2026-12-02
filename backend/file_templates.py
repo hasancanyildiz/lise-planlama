@@ -4,10 +4,10 @@ from fastapi import APIRouter, Depends, Response
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from accounts import require_admin
+from accounts import require_management
 
 
-router = APIRouter(prefix="/api/files", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/files", dependencies=[Depends(require_management)])
 CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 FILENAME = "bos-sube-ve-ders-sablonu.xlsx"
 

@@ -8,6 +8,7 @@ import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
 import TeacherAccountImport from './TeacherAccountImport'
 import TeacherTimetableImport from './TeacherTimetableImport'
+import StaffAccounts from './StaffAccounts'
 import TeacherProgram from './TeacherProgram'
 import VacantLessons from './VacantLessons'
 import Files from './Files'
@@ -349,8 +350,9 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
   )
 }
 
-function AdminPanel({ onSessionExpired }: {
+function AdminPanel({ onSessionExpired, canManageAccounts }: {
   onSessionExpired: () => void
+  canManageAccounts: boolean
 }) {
   const accountForm = useRef<HTMLDivElement>(null)
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
@@ -479,7 +481,7 @@ function AdminPanel({ onSessionExpired }: {
       <h1>Öğretmen hesapları</h1>
       {notice && <p className="message success" role="status">{notice}</p>}
       {deleteError && <p className="message error" role="alert">{deleteError}</p>}
-      <section className="card section-lessons">
+      {canManageAccounts && <section className="card section-lessons">
         <h2>Geçici parolalar</h2>
         {credentials?.length === 0 && <p className="muted">
           Görüntülenebilen geçici parola yok. Bir öğretmen için Parolayı yenile düğmesini kullanıp Otomatik parola oluştur seçeneğini işaretli bırakın.
@@ -506,15 +508,15 @@ function AdminPanel({ onSessionExpired }: {
             Tüm Öğretmenlere Rastgele Parola Oluştur
           </button>
         </div>
-      </section>
+      </section>}
       {passwordAction && <AdminPasswordDialog action={passwordAction} teacherCount={teacherAccountCount}
         onConfirm={confirmPasswordAction} onCancel={() => setPasswordAction(null)} />}
       <div className="admin-grid">
         <section className="card roster" aria-labelledby="roster-heading">
           <div className="actions roster-heading">
             <h2 id="roster-heading">Öğretmenler</h2>
-            <button type="button" className="primary" aria-haspopup="dialog"
-              onClick={() => setShowCreateTeacher(true)}>Yeni Öğretmen Hesabı</button>
+            {canManageAccounts && <button type="button" className="primary" aria-haspopup="dialog"
+              onClick={() => setShowCreateTeacher(true)}>Yeni Öğretmen Hesabı</button>}
           </div>
           <div className="actions">
             <button type="button" className="secondary" disabled={!teachers?.length || exportingTeachers || deletingId !== null}
@@ -547,14 +549,14 @@ function AdminPanel({ onSessionExpired }: {
                         <td>{teacher.full_name}</td>
                         <td>{teacher.branch}</td>
                         <td>
-                          {teacher.username ?? (
+                          {teacher.username ?? (canManageAccounts ? (
                             <button className="secondary" type="button" onClick={() => {
                               setNotice('')
                               setSelection({ mode: 'link', teacher })
                             }}>
                               Hesap bağla
                             </button>
-                          )}
+                          ) : '—')}
                         </td>
                         <td>{teacher.target_weekly_lessons ?? '—'}</td>
                         <td>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
@@ -565,11 +567,11 @@ function AdminPanel({ onSessionExpired }: {
                               onClick={() => { setNotice(''); setSelection({ mode: 'edit', teacher }) }}>Düzenle</button>
                             <button className="secondary" type="button" aria-label={teacher.full_name + ' programı ve uygunluğu'}
                               onClick={() => { setNotice(''); setSelection({ mode: 'availability', teacher }) }}>Program ve uygunluk</button>
-                            {teacher.username && <button className="secondary" type="button"
+                            {canManageAccounts && teacher.username && <button className="secondary" type="button"
                               onClick={() => { setNotice(''); setSelection({ mode: 'password', teacher }) }}>Parolayı yenile</button>}
-                            <button className="secondary" type="button" disabled={deletingId !== null}
+                            {canManageAccounts && <button className="secondary" type="button" disabled={deletingId !== null}
                               aria-label={teacher.full_name + ' kaydını sil'}
-                              onClick={() => void removeTeacher(teacher)}>{deletingId === teacher.id ? 'Siliniyor…' : 'Sil'}</button>
+                              onClick={() => void removeTeacher(teacher)}>{deletingId === teacher.id ? 'Siliniyor…' : 'Sil'}</button>}
                           </div>
                         </td>
                       </tr>
@@ -595,7 +597,7 @@ function AdminPanel({ onSessionExpired }: {
           setShowCreateTeacher(false)
           accountsSaved([teacher])
         }} onCancel={() => setShowCreateTeacher(false)} />}
-      <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />
+      {canManageAccounts && <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />}
       <TeacherTimetableImport onSessionExpired={onSessionExpired} />
     </main>
   )
@@ -632,7 +634,9 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files'>('teachers')
+  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff'>('teachers')
+  const canManageAccounts = account?.role === 'admin'
+  const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
   const handleExpired = useCallback(() => {
     setAccount(null)
   }, [])
@@ -682,7 +686,7 @@ function App() {
         <>
           <header className="topbar">
             <span className="brand">Lise Planlama</span>
-            {account.role === 'admin' && (
+            {canPlan && (
               <nav className="actions" aria-label="Yönetim">
                 <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
@@ -698,6 +702,8 @@ function App() {
                   aria-pressed={adminPage === 'vacant-lessons'} onClick={() => setAdminPage('vacant-lessons')}>Boş Dersler</button>
                 <button type="button" className={adminPage === 'files' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'files'} onClick={() => setAdminPage('files')}>Dosyalar</button>
+                {canManageAccounts && <button type="button" className={adminPage === 'staff' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'staff'} onClick={() => setAdminPage('staff')}>İdari Personel</button>}
               </nav>
             )}
             <div className="topbar-account">
@@ -708,7 +714,7 @@ function App() {
             </div>
           </header>
           {logoutError && <p className="startup-error message error" role="alert">{logoutError}</p>}
-          {account.role === 'admin'
+          {canPlan
             ? adminPage === 'calendar'
               ? <SchoolCalendar onSessionExpired={handleExpired} />
               : adminPage === 'sections'
@@ -721,7 +727,9 @@ function App() {
                       ? <VacantLessons onSessionExpired={handleExpired} />
                       : adminPage === 'files'
                         ? <Files onSessionExpired={handleExpired} />
-                        : <AdminPanel onSessionExpired={handleExpired} />
+                        : adminPage === 'staff' && canManageAccounts
+                          ? <StaffAccounts onSessionExpired={handleExpired} />
+                          : <AdminPanel onSessionExpired={handleExpired} canManageAccounts={canManageAccounts} />
             : account.password_change_required ? <InitialTeacherPassword onSessionExpired={handleExpired}
               onSaved={() => {
                 setLoginNotice('Parolanız güncellendi. Yeni parolanızla giriş yapın.')

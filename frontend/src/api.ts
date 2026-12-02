@@ -1,6 +1,6 @@
 export type Account = {
   username: string
-  role: 'admin' | 'teacher'
+  role: 'admin' | 'teacher' | 'staff'
   full_name: string | null
   password_change_required: boolean
 }
@@ -48,8 +48,8 @@ export function put<T>(path: string, body: object): Promise<T> {
   return write<T>('PUT', path, body)
 }
 
-export function remove(path: string): Promise<void> {
-  return write<void>('DELETE', path)
+export function remove(path: string, body?: object): Promise<void> {
+  return write<void>('DELETE', path, body)
 }
 
 export function uploadFile<T>(path: string, body: FormData): Promise<T> {

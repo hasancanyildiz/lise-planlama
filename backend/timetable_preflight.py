@@ -10,12 +10,12 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 
-from accounts import Database, require_admin
+from accounts import Database, require_management
 from models import LessonSlot, Section, SectionLesson, Teacher, TeacherDayPreference, TeacherSlotPreference
 from school_calendar import get_term, term_slots
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 
 
 @dataclass

@@ -4,16 +4,16 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from accounts import CurrentUser, Database, require_admin, require_app_header
+from accounts import CurrentUser, Database, require_management, require_app_header
 from models import Teacher, TimetableDraft, TimetablePublication
 from school_calendar import SlotRead, get_term
 from timetable_edits import StaleTimetable, current_schedule_placements, validate_timetable_placements
 from timetable_preflight import load_timetable_inputs
-from timetable_solver import TimetableConflict, TimetableSchedule
+from timetable_solver import TimetableConflict, TimetableSchedule, summarize
 
 
 router = APIRouter(prefix="/api")
-admin_access = [Depends(require_admin)]
+admin_access = [Depends(require_management)]
 
 
 class PublishTimetable(BaseModel):
@@ -82,6 +82,12 @@ def publish_timetable(term_id: int, data: PublishTimetable, db: Database) -> Pub
     except TimetableConflict as error:
         raise HTTPException(422, str(error)) from error
 
+    # The draft stores labels for display. Resolve names again after validating
+    # the placements so renamed teachers, lessons and sections publish correctly.
+    current = summarize(inputs, selected)
+    schedule.slots = current.slots
+    schedule.placements = current.placements
+    schedule.unmet_preferences = current.unmet_preferences
     published = TimetablePublication(
         term_id=term.id, version=latest.version + 1 if latest else 1,
         draft_revision=draft.revision, term_name=term.name, published_at=datetime.now(UTC),

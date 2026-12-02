@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from models import DutyPlace, LessonSlot, SchoolTerm, Section
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 weekdays = ("Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar")
 DEFAULT_LESSON_PERIODS = (
@@ -34,7 +34,7 @@ class TermRead(TermCreate):
 
 class SlotInput(BaseModel):
     weekday: int = Field(ge=1, le=7)
-    period_number: int = Field(ge=1)
+    period_number: int = Field(ge=1, le=2_147_483_647)
     start_time: time
     end_time: time
 

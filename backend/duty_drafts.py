@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from accounts import Database, require_admin, require_app_header
+from accounts import Database, require_management, require_app_header
 from duty_settings import DutyDayInput, DutyPlaceRead, list_days, list_places
 from duty_solver import (
     DutyConflict,
@@ -33,7 +33,7 @@ from models import DutyDay, DutyDraft, DutyPlace, LessonSlot, SchoolTerm, Teache
 from school_calendar import DEFAULT_LESSON_PERIODS, get_term, term_slots
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
 Identifier = Annotated[int, Field(ge=1, le=2_147_483_647)]
 REFERENCE_PATH = Path(__file__).with_name("data") / "duty_reference.local.json"

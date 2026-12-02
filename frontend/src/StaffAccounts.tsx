@@ -1,0 +1,153 @@
+import { useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import { api, errorMessage, HttpError, post, remove } from './api'
+
+type StaffAccount = {
+  id: number
+  display_name: string
+  username: string
+  disabled_at: string | null
+}
+
+type Credentials = StaffAccount & { temporary_password: string }
+type Action = { kind: 'create' } | { kind: 'reset' | 'disable' | 'delete'; account: StaffAccount }
+
+export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: () => void }) {
+  const [accounts, setAccounts] = useState<StaffAccount[]>([])
+  const [action, setAction] = useState<Action>({ kind: 'create' })
+  const [credentials, setCredentials] = useState<Credentials | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const path = '/api/staff-accounts'
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void api<StaffAccount[]>(path, { signal: controller.signal })
+      .then(setAccounts)
+      .catch((failure: unknown) => {
+        if (controller.signal.aborted) return
+        if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+        else setError(errorMessage(failure))
+      }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [onSessionExpired])
+
+  function choose(next: Action) {
+    setAction(next)
+    setError('')
+    setNotice('')
+    setCredentials(null)
+  }
+
+  async function update(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = new FormData(form)
+    const admin_password = String(values.get('admin_password') ?? '')
+    setPending(true)
+    setError('')
+    setNotice('')
+    setCredentials(null)
+    try {
+      if (action.kind === 'delete') {
+        const confirmed = values.has('confirmed')
+        await remove(path + '/' + action.account.id, { admin_password, confirmed })
+        setAccounts((current) => current.filter((account) => account.id !== action.account.id))
+        setNotice('Personel hesabı silindi. Açık oturumlar sonlandırıldı.')
+      } else if (action.kind === 'disable') {
+        await post<void>(path + '/' + action.account.id + '/disable', { admin_password })
+        setAccounts((current) => current.map((account) =>
+          account.id === action.account.id ? { ...account, disabled_at: new Date().toISOString() } : account,
+        ))
+        setNotice('Erişim kapatıldı. Açık oturumlar sonlandırıldı.')
+      } else {
+        const result = await post<Credentials>(action.kind === 'create' ? path : path + '/' + action.account.id + '/reset-password',
+          action.kind === 'create'
+            ? { admin_password, display_name: values.get('display_name'), username: values.get('username') }
+            : { admin_password })
+        const { temporary_password, ...account } = result
+        setAccounts((current) => [...current.filter((row) => row.id !== account.id), account]
+          .sort((first, second) => first.display_name.localeCompare(second.display_name, 'tr')))
+        setCredentials({ ...account, temporary_password })
+      }
+      form.reset()
+      setAction({ kind: 'create' })
+    } catch (failure) {
+      const passwordField = form.querySelector<HTMLInputElement>('[name="admin_password"]')
+      if (passwordField) passwordField.value = ''
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const title = action.kind === 'create' ? 'Yeni idari personel hesabı'
+    : action.kind === 'disable' ? 'Erişimi kapat'
+      : action.kind === 'delete' ? 'Hesabı kalıcı olarak sil'
+        : action.account.disabled_at ? 'Yeniden etkinleştir' : 'Geçici parola oluştur'
+
+  return (
+    <main className="workspace">
+      <h1>İdari Personel</h1>
+      <p>Personel kendi hesabıyla okul takvimini, ders ve nöbet programlarını ve boş dersleri yönetebilir.</p>
+      {error && <p className="message error" role="alert">{error}</p>}
+      {notice && <p className="message success" role="status">{notice}</p>}
+      {credentials && (
+        <section className="card">
+          <h2>{credentials.display_name} için giriş bilgileri</h2>
+          <p>Kullanıcı adı <strong>{credentials.username}</strong></p>
+          <p>Geçici parola <code>{credentials.temporary_password}</code></p>
+          <p>Parola bu ekranda bir kez gösterilir ve 7 gün geçerlidir. Personel ilk girişte kendi parolasını belirler.</p>
+          <button className="secondary" type="button" onClick={() => setCredentials(null)}>Parolayı gizle</button>
+        </section>
+      )}
+      <section className="card">
+        <h2>Personel hesapları</h2>
+        {loading ? <p role="status">Yükleniyor…</p> : accounts.length === 0 ? <p>Henüz idari personel hesabı yok.</p> : (
+          <div className="table-scroll"><table>
+            <thead><tr><th scope="col">Ad soyad</th><th scope="col">Kullanıcı adı</th><th scope="col">Durum</th><th scope="col">İşlem</th></tr></thead>
+            <tbody>{accounts.map((account) => (
+              <tr key={account.id}>
+                <td>{account.display_name}</td><td>{account.username}</td><td>{account.disabled_at ? 'Erişim kapalı' : 'Etkin'}</td>
+                <td><div className="actions">
+                  <button className="secondary" type="button" disabled={pending} onClick={() => choose({ kind: 'reset', account })}>
+                    {account.disabled_at ? 'Yeniden etkinleştir' : 'Parolayı yenile'}
+                  </button>
+                  {!account.disabled_at && <button className="secondary" type="button" disabled={pending}
+                    onClick={() => choose({ kind: 'disable', account })}>Erişimi kapat</button>}
+                  <button className="secondary" type="button" disabled={pending}
+                    aria-label={account.display_name + ' hesabını sil'}
+                    onClick={() => choose({ kind: 'delete', account })}>Sil</button>
+                </div></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </section>
+      <section className="card">
+        <h2>{title}</h2>
+        <form className="stack" key={action.kind === 'create' ? 'new' : action.kind + action.account.id}
+          onSubmit={(event) => void update(event)}>
+          {action.kind === 'create' ? <>
+            <label>Ad soyad<input name="display_name" maxLength={120} required /></label>
+            <label>Kullanıcı adı<input name="username" minLength={3} maxLength={50} required /></label>
+          </> : <p>{action.account.display_name} · {action.account.username}</p>}
+          <label>Kendi yönetici parolanız<input name="admin_password" type="password" autoComplete="current-password"
+            maxLength={128} required /></label>
+          {action.kind === 'delete' && <label className="checkbox-label">
+            <input type="checkbox" name="confirmed" required />
+            <span>Bu hesabın kalıcı olarak silinmesini onaylıyorum.</span>
+          </label>}
+          <div className="actions">
+            <button className="primary" type="submit" disabled={pending}>{pending ? 'İşleniyor…' : title}</button>
+            {action.kind !== 'create' && <button className="secondary" type="button" disabled={pending}
+              onClick={() => choose({ kind: 'create' })}>Vazgeç</button>}
+          </div>
+        </form>
+      </section>
+    </main>
+  )
+}

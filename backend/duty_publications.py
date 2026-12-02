@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 
-from accounts import CurrentUser, Database, require_admin, require_app_header
+from accounts import CurrentUser, Database, require_management, require_app_header
 from duty_drafts import DutyInputs, destination_issue, load_inputs, week_rules
 from duty_solver import DutyConflict, DutySchedule, DutyWeek, duty_calendar
 from models import DutyDraft, DutyPublication, SchoolTerm, Teacher
@@ -12,7 +12,7 @@ from school_calendar import get_term
 
 
 router = APIRouter(prefix="/api")
-admin = [Depends(require_admin)]
+admin = [Depends(require_management)]
 publish_access = admin + [Depends(require_app_header)]
 
 
@@ -57,6 +57,15 @@ def latest_duty_publication(db: Database, term_id: int) -> DutyPublication | Non
         select(DutyPublication).where(DutyPublication.term_id == term_id)
         .order_by(DutyPublication.version.desc()).limit(1)
     )
+
+
+def personal_duty_week(week: DutyWeek, teacher_id: int) -> DutyWeek:
+    own = week.model_copy(deep=True)
+    for day in own.days:
+        day.deputy_principal = None
+        for post in day.posts:
+            post.teachers = [teacher for teacher in post.teachers if teacher.id == teacher_id and not day.cancelled]
+    return own
 
 
 def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyInputs) -> None:
@@ -217,16 +226,16 @@ def personal_duty_schedules(user: CurrentUser, db: Database, response: Response)
                 date=day.date, place_name=post.place_name, start_time=day.start_time, end_time=day.end_time
             )
             for week in schedule.weeks for day in week.days for post in day.posts
-            if any(teacher.id == teacher_id for teacher in post.teachers)
+            if not day.cancelled and any(teacher.id == teacher_id for teacher in post.teachers)
         ]
         show_chart = bool(schedule.weeks) and (
             schedule.reference_week or schedule.published_week_start is not None or schedule.withdrawn_week_start is not None
         )
-        if assignments or show_chart:
+        if assignments:
             result.append(PersonalSchedule(
                 term_id=published.term_id, term_name=published.term_name,
                 version=published.version, assignments=assignments,
-                weekly_chart=schedule.weeks if show_chart else [],
+                weekly_chart=[personal_duty_week(week, teacher_id) for week in schedule.weeks] if show_chart else [],
                 duty_notes=schedule.duty_notes,
             ))
     return result

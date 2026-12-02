@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from accounts import Database, require_admin
+from accounts import Database, require_management
 from duty_publications import latest_duty_publication
 from duty_solver import DutySchedule
 from models import DutyPublication, Section, Teacher, TimetablePublication
@@ -27,7 +27,7 @@ from timetable_publications import latest_publication as latest_timetable_public
 from timetable_solver import TimetableSchedule
 
 
-router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_admin)])
+router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 LOCAL_ZONE = ZoneInfo("Europe/Istanbul")
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -119,6 +119,7 @@ def setup_excel_sheet(sheet, title: str, term_name: str, version: int, published
     sheet.row_dimensions[1].height = 28
     sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headers))
     sheet.cell(2, 1, f"{term_name} · Yayımlanan sürüm {version} · {local_stamp(published_at)}")
+    sheet.cell(2, 1).data_type = "s"
     sheet.cell(2, 1).font = Font(name="Aptos", size=10, color="52615A")
     for column, (header, width) in enumerate(zip(headers, widths), start=1):
         cell = sheet.cell(4, column, header)
@@ -140,6 +141,8 @@ def finish_excel_sheet(sheet, rows: list[list[object]], header_count: int) -> No
         sheet.row_dimensions[row_number].height = 31
         for column in range(1, header_count + 1):
             cell = sheet.cell(row_number, column)
+            if isinstance(cell.value, str):
+                cell.data_type = "s"
             cell.alignment = Alignment(vertical="center", wrap_text=True)
             if row_number % 2 == 0:
                 cell.fill = PatternFill("solid", fgColor=PALE_GRAY)
@@ -273,17 +276,8 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
             finish_excel_sheet(sheet, rows, len(headers))
     else:
         sheet = workbook.active
-        if view == "teacher":
-            sheet.title = "Öğretmen programı"
-            group_name = next(item.teacher_entries[target_id] for item in schedule.placements if target_id in item.teacher_entries)
-            groups = None
-            filter_view = "teacher"
-        else:
-            sheet.title = "Şube programı"
-            group_name = next(item.section_name for item in schedule.placements if item.section_id == target_id)
-            groups = None
-            filter_view = "section"
-        headers, rows, label, _ = timetable_grid_rows(schedule, filter_view, target_id, groups)
+        sheet.title = "Öğretmen programı" if view == "teacher" else "Şube programı"
+        headers, rows, label, group_name = timetable_grid_rows(schedule, view, target_id, None)
         setup_excel_sheet(sheet, f"{label} · {group_name}", term_name, version,
                           published_at, headers, [15] + [28] * (len(headers) - 1))
         finish_excel_sheet(sheet, rows, len(headers))

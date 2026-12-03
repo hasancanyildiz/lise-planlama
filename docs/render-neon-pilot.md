@@ -62,6 +62,12 @@ Anahtarı proje dışına üretmek için aşağıdaki komut benzersiz bir dosya 
 .ackend.venvScriptspython.exe -c "from cryptography.fernet import Fernet; from tempfile import NamedTemporaryFile; f = NamedTemporaryFile(prefix='lise-pilot-',suffix='.key',delete=False); f.write(Fernet.generate_key()); f.close(); print(f.name)"
 ```
 
+### İsteğe bağlı Sentry hata takibi
+
+Sentry panelinde bir FastAPI projesi oluştur ve projenin **Client Keys (DSN)** değerini al. Entegrasyonun bulunduğu sürümü Render'a yayımla. Hata takibini açmak için Render servisinde **Environment → Environment Variables** altında `SENTRY_DSN` değerini kaydet ve servisi yeniden dağıt. Ayar kaldırıldığında ve servis yeniden dağıtıldığında hata takibi kapanır. Bu ayar veritabanı güncellemesi gerektirmez.
+
+Entegrasyon üretimde beklenmeyen FastAPI hatalarının türünü ve kaynak konumunu gönderir. İstek içeriği, çerezler, kullanıcı bilgileri ve hata metni rapora eklenmez. İzlemeyi önce örnek verili pilotta doğrula. Gerçek okul verisiyle kullanım öncesinde hata izleme sağlayıcısını kurumun barındırma değerlendirmesine dahil et.
+
 ## 4. Pilot bağlantısını doğrula
 
 1. Render bağlantısını HTTPS ile aç. `/health` uygulamanın, `/health/db` veritabanının hazır olduğunu göstermeli.

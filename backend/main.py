@@ -14,6 +14,7 @@ from duty_drafts import router as duty_drafts_router
 from duty_publications import router as duty_publications_router
 from duty_settings import router as duty_settings_router
 from duty_weeks import router as duty_weeks_router
+from error_monitoring import configure_error_monitoring
 from file_templates import router as file_templates_router
 from file_imports import router as file_imports_router
 from lesson_coverages import router as lesson_coverages_router
@@ -31,6 +32,7 @@ from timetable_preflight import router as timetable_preflight_router
 from timetable_publications import router as timetable_publications_router
 
 validate_production_security()
+configure_error_monitoring(production=PRODUCTION)
 app = FastAPI(
     docs_url=None if PRODUCTION else "/docs",
     redoc_url=None if PRODUCTION else "/redoc",

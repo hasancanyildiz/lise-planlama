@@ -18,6 +18,7 @@ from school_calendar import get_term, term_slots, weekdays
 from timetable_edits import validate_timetable_placements
 from timetable_preflight import TimetableInputs, check_timetable_inputs, load_timetable_inputs
 from timetable_solver import TimetableConflict, TimetableSchedule, summarize
+from timetable_drafts import write_draft_schedule
 
 
 router = APIRouter(prefix="/api/files", dependencies=[Depends(require_management)])
@@ -436,13 +437,11 @@ async def timetable_import_confirm(
         raise HTTPException(409, "Taslakta korunması gereken sabit ders saatleri var. Önce öğretmen programı ekranından bu saatleri kaldırın.")
     now = datetime.now(UTC)
     if draft is None:
-        draft = TimetableDraft(term_id=term_id, generated_at=now, schedule=parsed.schedule.model_dump(mode="json"), revision=1, edited_at=now)
+        draft = TimetableDraft(term_id=term_id)
         db.add(draft)
-    else:
-        draft.generated_at = now
-        draft.edited_at = now
-        draft.revision = (draft.revision or 0) + 1
-        draft.schedule = parsed.schedule.model_dump(mode="json")
+    draft.generated_at = now
+    draft.edited_at = now
+    write_draft_schedule(db, draft, parsed.schedule)
     try:
         db.commit()
     except Exception:

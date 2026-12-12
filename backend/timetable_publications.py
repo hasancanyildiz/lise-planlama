@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from accounts import CurrentUser, Database, require_management, require_app_header
-from models import Teacher, TimetableDraft, TimetablePublication
+from models import LessonCoverage, Teacher, TimetableDraft, TimetablePublication
 from school_calendar import SlotRead, get_term
 from timetable_edits import StaleTimetable, current_schedule_placements, validate_timetable_placements
 from timetable_preflight import load_timetable_inputs
@@ -55,6 +55,26 @@ def read_timetable_publication(term_id: int, db: Database, response: Response) -
     get_term(db, term_id)
     latest = latest_publication(db, term_id)
     return PublicationInfo.model_validate(latest) if latest else None
+
+
+@router.delete(
+    "/terms/{term_id}/timetable/publications/{version}", status_code=204,
+    dependencies=admin_access + [Depends(require_app_header)],
+)
+def delete_timetable_publication(term_id: int, version: int, db: Database) -> None:
+    get_term(db, term_id, lock=True)
+    latest = latest_publication(db, term_id)
+    publication = db.get(TimetablePublication, (term_id, version))
+    if publication is None:
+        raise HTTPException(404, "Bu ders programı sürümü bulunamadı.")
+    if latest and publication.version == latest.version:
+        raise HTTPException(409, "Şu anda yayında olan sürüm silinemez.")
+    if db.scalar(select(LessonCoverage.id).where(
+        LessonCoverage.term_id == term_id, LessonCoverage.timetable_version == version,
+    ).limit(1)) is not None:
+        raise HTTPException(409, "Bu sürüme bağlı boş ders kayıtları var. Sürüm silinemez.")
+    db.delete(publication)
+    db.commit()
 
 
 @router.post(

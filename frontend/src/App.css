@@ -127,6 +127,9 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .roster-row-menu button { display: block; margin: 0.25rem 0; }
 .roster-disclosure > :not(summary) { margin-top: 0.75rem; }
 .roster-trash-actions { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.duty-total-tools { align-items: end; }
+.duty-total-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; min-width: 12rem; margin: 0; }
+.duty-total-form input { width: 8rem; }
 .secondary.roster-danger { color: #9a322a; }
 .empty { padding-block: 1rem; }
 .table-scroll { overflow-x: auto; }
@@ -175,6 +178,26 @@ td .secondary { white-space: nowrap; }
 .availability-table .availability-status-preferred { border-color: #b97917; background: #fff4dd; }
 .availability-table .availability-status-unavailable { border-color: #b74a42; background: #fff0ed; }
 .availability-table .availability-empty { color: var(--muted); background: #f3f5f4; }
+.teacher-planning-heading { align-items: end; }
+.teacher-planning-heading p { margin: 0.4rem 0 0; }
+.teacher-availability-state { padding: 0.4rem 0.65rem; border: 1px solid var(--line); border-radius: 0.45rem; font-weight: 600; }
+.teacher-availability-confirmed { color: #245646; background: #edf5ee; }
+.teacher-availability-changed, .teacher-availability-pending { color: #764800; background: #fff4dd; }
+.teacher-planning-panel[hidden] { display: none; }
+.teacher-week-controls { align-items: end; }
+.teacher-week-controls label { flex: 1 1 8rem; }
+.teacher-day-view h3 { margin: 0 0 0.45rem; }
+.teacher-day-view ol { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.5rem; }
+.teacher-day-view li { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 0.7rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 0.45rem; }
+.teacher-day-view li small { display: block; }
+.teacher-day-view li select { width: 100%; margin-top: 0.35rem; }
+.teacher-day-view .timetable-lesson-cell { background: #edf5ee; }
+.teacher-day-view .availability-empty, .timetable-week .availability-empty { background: #f3f5f4; }
+.teacher-day-view .availability-status-preferred { border-color: #b97917; background: #fff4dd; }
+.teacher-day-view .availability-status-unavailable { border-color: #b74a42; background: #fff0ed; }
+.teacher-program-summary { margin: 0; font-weight: 650; }
+.teacher-assignment-hint { display: block; }
+.teacher-slot-save { margin-inline-start: auto; }
 .section-lessons { display: grid; gap: 1rem; }
 .section-lessons h2, .section-lessons .message { margin-bottom: 0; }
 .lesson-form { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }

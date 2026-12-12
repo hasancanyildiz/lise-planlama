@@ -31,7 +31,7 @@ class FeasibilityReport(BaseModel):
     messages: list[str]
 
 
-def build_timetable_model(inputs: TimetableInputs) -> TimetableModel:
+def build_timetable_model(inputs: TimetableInputs, *, explain_conflicts: bool = True) -> TimetableModel:
     """Build the hard constraints after the input checks succeed."""
     model = cp_model.CpModel()
     assignments = {}
@@ -50,10 +50,12 @@ def build_timetable_model(inputs: TimetableInputs) -> TimetableModel:
             section_periods[lesson.section_id, slot.id].append(variable)
 
         # Assumptions enforce all weekly hours and identify conflicting lesson demands.
-        required = model.new_bool_var(f"required_lesson_{lesson.id}")
-        model.add(sum(variables.values()) == lesson.weekly_hours).only_enforce_if(required)
-        model.add_assumption(required)
-        required_lessons[required.index] = lesson.id
+        hours = model.add(sum(variables.values()) == lesson.weekly_hours)
+        if explain_conflicts:
+            required = model.new_bool_var(f"required_lesson_{lesson.id}")
+            hours.only_enforce_if(required)
+            model.add_assumption(required)
+            required_lessons[required.index] = lesson.id
 
         for _, day_slots in groupby(slots, key=lambda slot: slot.weekday):
             daily = list(day_slots)
@@ -73,10 +75,12 @@ def build_timetable_model(inputs: TimetableInputs) -> TimetableModel:
     return TimetableModel(model, assignments, required_lessons, dict(teacher_periods), dict(section_periods))
 
 
-def solve_hard_timetable(timetable: TimetableModel) -> tuple[cp_model.CpSolver, cp_model.CpSolverStatus]:
+def solve_hard_timetable(
+    timetable: TimetableModel, *, workers: int = 1, time_limit: int = 5,
+) -> tuple[cp_model.CpSolver, cp_model.CpSolverStatus]:
     solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = 5
-    solver.parameters.num_search_workers = 1
+    solver.parameters.max_time_in_seconds = time_limit
+    solver.parameters.num_search_workers = workers
     return solver, solver.solve(timetable.model)
 
 
@@ -85,17 +89,22 @@ def check_timetable_feasibility(inputs: TimetableInputs) -> FeasibilityReport:
     if not preflight.ready:
         return FeasibilityReport(status="needs_data", messages=[issue.message for issue in preflight.issues])
 
-    timetable = build_timetable_model(inputs)
-    solver, status = solve_hard_timetable(timetable)
+    timetable = build_timetable_model(inputs, explain_conflicts=False)
+    solver, status = solve_hard_timetable(timetable, workers=4, time_limit=12)
     if status in (cp_model.OPTIMAL, cp_model.FEASIBLE):
         return FeasibilityReport(status="feasible", messages=[])
     if status == cp_model.UNKNOWN:
         return FeasibilityReport(status="timed_out", messages=[
-            "Kontrol süre sınırına ulaştı. Sonuç için tekrar deneyebilirsiniz.",
+            "Süre dolmadan kesin sonuç alınamadı. Bu kontrol programın çözümsüz olduğunu göstermiyor.",
         ])
     if status != cp_model.INFEASIBLE:
         raise RuntimeError(f"Ders programı modeli geçersiz: {solver.status_name(status)}")
-    return FeasibilityReport(status="infeasible", messages=conflicting_lesson_messages(inputs, timetable, solver))
+    diagnostic = build_timetable_model(inputs)
+    solver, status = solve_hard_timetable(diagnostic)
+    messages = conflicting_lesson_messages(inputs, diagnostic, solver) if status == cp_model.INFEASIBLE else [
+        "Zorunlu kurallarla geçerli bir program bulunmuyor. Çakışmaya yol açan dersler süre sınırı içinde ayrı ayrı belirlenemedi.",
+    ]
+    return FeasibilityReport(status="infeasible", messages=messages)
 
 
 def conflicting_lesson_messages(

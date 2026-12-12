@@ -43,6 +43,11 @@ class DutyPlaceRead(BaseModel):
     excluded_teacher_ids: list[int]
 
 
+def default_duty_days() -> list[DutyDayInput]:
+    return [DutyDayInput(weekday=weekday, start_time=time(8, 20), end_time=time(14, 55))
+            for weekday in range(1, 6)]
+
+
 def read_place(place: DutyPlace, excluded_ids: list[int]) -> DutyPlaceRead:
     return DutyPlaceRead(
         id=place.id, name=place.name, required_teachers=place.required_teachers,
@@ -54,7 +59,7 @@ def read_place(place: DutyPlace, excluded_ids: list[int]) -> DutyPlaceRead:
 def list_days(term_id: int, db: Database) -> list[DutyDayInput]:
     get_term(db, term_id)
     query = select(DutyDay).where(DutyDay.term_id == term_id).order_by(DutyDay.weekday)
-    return [DutyDayInput.model_validate(day) for day in db.scalars(query)]
+    return [DutyDayInput.model_validate(day) for day in db.scalars(query)] or default_duty_days()
 
 
 @router.put("/{term_id}/duty-days", dependencies=write_access)
@@ -86,7 +91,7 @@ def save_days(term_id: int, data: DutyWeekInput, db: Database) -> list[DutyDayIn
             saved.end_time = day.end_time
             saved.deputy_principal = day.deputy_principal
     db.commit()
-    return [requested[weekday] for weekday in sorted(requested)]
+    return [requested[weekday] for weekday in sorted(requested)] or default_duty_days()
 
 
 @router.get("/{term_id}/duty-places")

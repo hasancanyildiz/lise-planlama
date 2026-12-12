@@ -338,7 +338,7 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
         </label>
         <label className="checkbox-label">
           <input name="duty_exempt" type="checkbox" defaultChecked={teacher.duty_exempt} />
-          Nöbetten muaf
+          Nöbetten Muaf
         </label>
         {error && <p className="message error" role="alert">{error}</p>}
         <div className="actions">
@@ -354,10 +354,15 @@ function compareTeachers(first: Teacher, second: Teacher) {
   return first.full_name.localeCompare(second.full_name, 'tr') || first.id - second.id
 }
 
-function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable }: {
+function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, preferredTermId,
+  onTeacherTermChange, onTeacherDirtyChange, onOpenCalendar }: {
   onSessionExpired: () => void
   canManageAccounts: boolean
   onOpenTimetable: () => void
+  preferredTermId: number | null
+  onTeacherTermChange: (termId: number) => void
+  onTeacherDirtyChange: (dirty: boolean) => void
+  onOpenCalendar: () => void
 }) {
   const accountForm = useRef<HTMLDivElement>(null)
   const importSection = useRef<HTMLDivElement>(null)
@@ -530,7 +535,8 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable }: {
 
   if (selection?.mode === 'availability') {
     return <TeacherAvailability key={selection.teacher.id} teacher={selection.teacher}
-      onBack={() => setSelection(null)} onSessionExpired={onSessionExpired} />
+      preferredTermId={preferredTermId} onTermChange={onTeacherTermChange} onDirtyChange={onTeacherDirtyChange}
+      onOpenCalendar={onOpenCalendar} onBack={() => setSelection(null)} onSessionExpired={onSessionExpired} />
   }
 
   return (
@@ -731,14 +737,18 @@ function ServiceStatus() {
   )
 }
 
+type AdminPage = TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff'
+
 function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined)
   const [loginNotice, setLoginNotice] = useState('')
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | null>(null)
+  const [adminPage, setAdminPage] = useState<AdminPage | null>(null)
   const [setupTermId, setSetupTermId] = useState<number | null>(null)
+  const teacherDirty = useRef(false)
+  const setTeacherDirty = useCallback((dirty: boolean) => { teacherDirty.current = dirty }, [])
   const canManageAccounts = account?.role === 'admin'
   const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
   const handleExpired = useCallback(() => {
@@ -777,6 +787,7 @@ function App() {
   }, [])
 
   async function logout() {
+    if (!canLeaveTeacherEditor()) return
     setLogoutError('')
     setLoggingOut(true)
     try {
@@ -789,7 +800,12 @@ function App() {
     }
   }
 
-  function openPlanningPage(page: TimetableSourcePage, termId?: number) {
+  function canLeaveTeacherEditor() {
+    return !teacherDirty.current || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?')
+  }
+
+  function openPlanningPage(page: AdminPage, termId?: number) {
+    if (page !== adminPage && !canLeaveTeacherEditor()) return
     if (termId !== undefined) setSetupTermId(termId)
     setAdminPage(page)
   }
@@ -816,21 +832,21 @@ function App() {
             {canPlan && (
               <nav className="actions" aria-label="Yönetim">
                 <button type="button" className={adminPage === 'calendar' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'calendar'} onClick={() => setAdminPage('calendar')}>Okul Takvimi</button>
+                  aria-pressed={adminPage === 'calendar'} onClick={() => openPlanningPage('calendar')}>Okul Takvimi</button>
                 <button type="button" className={adminPage === 'sections' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'sections'} onClick={() => setAdminPage('sections')}>Şubeler Ve Dersler</button>
+                  aria-pressed={adminPage === 'sections'} onClick={() => openPlanningPage('sections')}>Şubeler Ve Dersler</button>
                 <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
+                  aria-pressed={adminPage === 'teachers'} onClick={() => openPlanningPage('teachers')}>Öğretmenler</button>
                 <button type="button" className={adminPage === 'timetable' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'timetable'} onClick={() => setAdminPage('timetable')}>Ders Programı</button>
+                  aria-pressed={adminPage === 'timetable'} onClick={() => openPlanningPage('timetable')}>Ders Programı</button>
                 <button type="button" className={adminPage === 'duty' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'duty'} onClick={() => setAdminPage('duty')}>Nöbet Ayarları</button>
+                  aria-pressed={adminPage === 'duty'} onClick={() => openPlanningPage('duty')}>Nöbet Ayarları</button>
                 <button type="button" className={adminPage === 'vacant-lessons' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'vacant-lessons'} onClick={() => setAdminPage('vacant-lessons')}>Boş Dersler</button>
+                  aria-pressed={adminPage === 'vacant-lessons'} onClick={() => openPlanningPage('vacant-lessons')}>Boş Dersler</button>
                 <button type="button" className={adminPage === 'files' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'files'} onClick={() => setAdminPage('files')}>Dosyalar</button>
+                  aria-pressed={adminPage === 'files'} onClick={() => openPlanningPage('files')}>Dosyalar</button>
                 {canManageAccounts && <button type="button" className={adminPage === 'staff' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'staff'} onClick={() => setAdminPage('staff')}>İdari Personel</button>}
+                  aria-pressed={adminPage === 'staff'} onClick={() => openPlanningPage('staff')}>İdari Personel</button>}
               </nav>
             )}
             <div className="topbar-account">
@@ -861,7 +877,9 @@ function App() {
                         : adminPage === 'staff' && canManageAccounts
                           ? <StaffAccounts onSessionExpired={handleExpired} />
                           : <AdminPanel onSessionExpired={handleExpired} canManageAccounts={canManageAccounts}
-                              onOpenTimetable={() => setAdminPage('timetable')} />
+                              preferredTermId={setupTermId} onTeacherTermChange={setSetupTermId}
+                              onTeacherDirtyChange={setTeacherDirty} onOpenCalendar={() => openPlanningPage('calendar', setupTermId ?? undefined)}
+                              onOpenTimetable={() => openPlanningPage('timetable')} />
             : account.password_change_required ? <InitialTeacherPassword onSessionExpired={handleExpired}
               onSaved={() => {
                 setLoginNotice('Parolanız güncellendi. Yeni parolanızla giriş yapın.')

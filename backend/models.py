@@ -89,6 +89,7 @@ class SchoolTerm(Base):
     name: Mapped[str] = mapped_column(String(100))
     start_date: Mapped[date] = mapped_column()
     end_date: Mapped[date] = mapped_column()
+    timetable_draft_revision_floor: Mapped[int] = mapped_column(server_default="0")
 
 
 class LessonSlot(Base):
@@ -252,6 +253,18 @@ class DutyPlaceExclusion(Base):
     teacher_id: Mapped[int] = mapped_column(
         ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True, index=True
     )
+
+
+class DutyCountAdjustment(Base):
+    __tablename__ = "duty_count_adjustments"
+
+    term_id: Mapped[int] = mapped_column(
+        ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True
+    )
+    teacher_id: Mapped[int] = mapped_column(
+        ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True
+    )
+    adjustment: Mapped[int] = mapped_column()
 
 
 class DutyDraft(Base):

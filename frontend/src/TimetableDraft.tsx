@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, errorMessage, HttpError, post, put } from './api'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
 import { weekdays } from './calendarData'
 import type { LessonSlot } from './calendarData'
 import TimetableWeek from './TimetableWeek'
@@ -56,6 +56,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
   const [editing, setEditing] = useState<TimetablePlacement | null>(null)
@@ -65,6 +66,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   const [refresh, setRefresh] = useState(0)
   const path = '/api/terms/' + termId + '/timetable/draft'
   const blocked = !readiness || readiness.missing_teachers.length > 0 || readiness.invalid_placements.length > 0
+  const busy = loading || generating || savingEdit || deleting
 
   const reportError = useCallback((failure: unknown) => {
     if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
@@ -108,6 +110,27 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
     }
   }
 
+  async function deleteDraft() {
+    if (!draft || busy || !window.confirm(
+      `Taslak ve taslaktaki ${draft.placements.length} ders yerleşimi silinsin mi? Yayımlanmış program korunur. Taslağı geri alamazsınız.`,
+    )) return
+    setDeleting(true)
+    setError('')
+    setNotice('')
+    try {
+      await remove(path, { revision: draft.revision })
+      setDraft(null)
+      setEditing(null)
+      setNotice('Taslak silindi.')
+      reloadDraft()
+    } catch (failure) {
+      reportError(failure)
+      if (failure instanceof HttpError && failure.status === 409) reloadDraft()
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   async function removeInvalidPlacement(item: InvalidPlacement) {
     if (!draft || !window.confirm(`${item.label}\nBu yerleşim taslaktan kaldırılsın mı?`)) return
     setSavingEdit(true)
@@ -146,13 +169,17 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
 
   return (
     <section className="card section-lessons" aria-labelledby="timetable-draft-heading">
-      <h2 id="timetable-draft-heading">Haftalık Ders Taslağı</h2>
+      <div className="actions roster-heading">
+        <h2 id="timetable-draft-heading">Haftalık Ders Taslağı</h2>
+        {draft && <button className="secondary roster-danger" type="button" disabled={busy}
+          onClick={() => void deleteDraft()}>{deleting ? 'Taslak siliniyor…' : 'Taslağı Sil'}</button>}
+      </div>
       <div className="actions">
-        <button className="primary" type="button" disabled={loading || generating || savingEdit || !ready || blocked}
+        <button className="primary" type="button" disabled={busy || !ready || blocked}
           onClick={() => void generate()}>
           {generating ? 'Taslak hazırlanıyor…' : draft?.manual ? 'Kalan dersleri otomatik yerleştir' : draft ? 'Taslağı yeniden üret' : 'Ders taslağı üret'}
         </button>
-        <button className="secondary" type="button" disabled={loading || generating || savingEdit}
+        <button className="secondary" type="button" disabled={busy}
           onClick={() => { setError(''); setEditing(null); reloadDraft() }}>Üretim kontrolünü yenile</button>
       </div>
       {readiness && readiness.teacher_count > 0 && (
@@ -173,7 +200,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
           <ul className="duty-assignments">{readiness.invalid_placements.map((item) => (
             <li key={item.lesson_id + '/' + item.slot_id}>
               <span>{item.label}. {item.reason}</span>
-              <button className="secondary" type="button" disabled={loading || generating || savingEdit}
+              <button className="secondary" type="button" disabled={busy}
                 aria-label={item.label + ' yerleşimini kaldır'}
                 onClick={() => void removeInvalidPlacement(item)}>Yerleşimi kaldır</button>
             </li>
@@ -189,6 +216,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       {generating && <p role="status">Zorunlu kurallar, öğretmen tercihleri ve ders boşlukları değerlendiriliyor…</p>}
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
+      {!draft && !loading && !error && <p className="muted">Bu dönem için kayıtlı ders taslağı yok.</p>}
       {draft && (
         <>
           <p className="muted">Son üretim {generatedDate.format(new Date(draft.generated_at))}</p>
@@ -201,7 +229,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             <div><dt>Şube boşlukları</dt><dd>{draft.section_gaps}</dd></div>
             <div><dt>Karşılanamayan tercihler</dt><dd>{draft.unmet_preferences.length}</dd></div>
           </dl>
-          <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || generating || savingEdit}
+          <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || busy}
             onEdit={(item) => { setEditing(item); setEditError(''); setNotice('') }} />
           {editing && <TimetableEdit source={editing} slots={draft.slots} placements={draft.placements}
             pending={savingEdit} error={editError} onClose={() => setEditing(null)}
@@ -219,11 +247,11 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
               </ul>
             </section>
           )}
-          <TimetablePublication termId={termId} revision={draft.revision}
-            disabled={!ready || loading || generating || savingEdit || Boolean(readiness?.invalid_placements.length) ||
-              (draft.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
         </>
       )}
+      <TimetablePublication termId={termId} revision={draft?.revision ?? null}
+        disabled={!ready || busy || Boolean(readiness?.invalid_placements.length)
+          || (draft?.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
     </section>
   )
 }

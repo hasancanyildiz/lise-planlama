@@ -262,7 +262,7 @@ def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) ->
     db.flush()
     place_ids = {name: place.id for name, place in new_places.items()}
     place_ids.update({name: places[duty_name_key(name)].id for name in reference["places"] if name not in new_places})
-    configured_days = {day.weekday: day for day in inputs.days}
+    configured_days = {day.weekday: day for day in db.scalars(select(DutyDay).where(DutyDay.term_id == term_id))}
     slots = term_slots(db, term_id)
     days = []
     for offset, deputy in enumerate(reference["deputies"]):

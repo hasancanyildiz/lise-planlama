@@ -9,7 +9,7 @@ const publicationDate = new Intl.DateTimeFormat('tr-TR', {
 
 export default function TimetablePublication({ termId, revision, disabled, onSessionExpired }: {
   termId: number
-  revision: number
+  revision: number | null
   disabled: boolean
   onSessionExpired: () => void
 }) {
@@ -35,6 +35,7 @@ export default function TimetablePublication({ termId, revision, disabled, onSes
   }, [path, reportError])
 
   async function publish() {
+    if (revision === null) return
     if (!window.confirm('Bu ders programı öğretmenlere yayımlansın mı?')) return
     setPublishing(true)
     setError('')
@@ -55,15 +56,16 @@ export default function TimetablePublication({ termId, revision, disabled, onSes
       <h3 id="timetable-publication-heading">Yayımlama</h3>
       {latest && <p className="muted">Yayındaki ders programı · Sürüm {latest.version} · {
         publicationDate.format(new Date(latest.published_at))}</p>}
-      {latest && !current && <p className="muted">
+      {latest && revision !== null && !current && <p className="muted">
         Bu taslağı yayımlayana kadar öğretmenler {latest.version}. sürümü görür.
       </p>}
-      <div>
+      {revision !== null && <div>
         <button className="primary" type="button" disabled={disabled || loading || publishing || current}
           onClick={() => void publish()}>
           {publishing ? 'Yayımlanıyor…' : current ? 'Bu taslak yayımlandı' : latest ? 'Yeni sürümü yayımla' : 'Ders programını yayımla'}
         </button>
-      </div>
+      </div>}
+      {revision === null && !latest && !loading && !error && <p className="muted">Yayımlanmış program yok.</p>}
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
       {notice && current && <p className="message success" role="status">{notice}</p>}
     </section>

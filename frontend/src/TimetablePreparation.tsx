@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, HttpError } from './api'
-import type { LessonSlot, Term } from './calendarData'
+import type { Term } from './calendarData'
 import TimetableDraft from './TimetableDraft'
-import TimetableWeek from './TimetableWeek'
 import TeacherTimetableImport from './TeacherTimetableImport'
-import type { TimetablePlacement } from './TimetableWeek'
 
 export type TimetableSourcePage = 'calendar' | 'sections' | 'teachers'
 
@@ -42,39 +40,6 @@ function useRequestError(onSessionExpired: () => void) {
   return { error, setError, reportError }
 }
 
-function TimetableDemo({ onSessionExpired }: Pick<PreparationProps, 'onSessionExpired'>) {
-  const [schedule, setSchedule] = useState<{ slots: LessonSlot[]; placements: TimetablePlacement[] } | null>(null)
-  const [pending, setPending] = useState(false)
-  const { error, setError, reportError } = useRequestError(onSessionExpired)
-
-  async function showDemo() {
-    setPending(true)
-    setError('')
-    try {
-      setSchedule(await api('/api/terms/timetable-demo'))
-    } catch (failure) {
-      reportError(failure)
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <section className="card section-lessons" aria-labelledby="timetable-demo-heading">
-      <h2 id="timetable-demo-heading">Deneme Programı</h2>
-      <p className="muted">9-A ve 9-B için örnek verilerle haftalık program oluştur. Sonuç yalnızca bu ekranda gösterilir.</p>
-      <div>
-        <button className="secondary" type="button" disabled={pending}
-          onClick={() => schedule ? setSchedule(null) : void showDemo()}>
-          {pending ? 'Program oluşturuluyor…' : schedule ? 'Deneme programını kapat' : 'Deneme programını oluştur'}
-        </button>
-      </div>
-      {error && <p className="message error" role="alert">{error}</p>}
-      {schedule && <TimetableWeek slots={schedule.slots} placements={schedule.placements} />}
-    </section>
-  )
-}
-
 function TimetableFeasibility({ termId, onSessionExpired }: {
   termId: number
   onSessionExpired: () => void
@@ -103,9 +68,9 @@ function TimetableFeasibility({ termId, onSessionExpired }: {
           setReport(null)
           setError('')
           setRequest((value) => value + 1)
-        }}>{loading ? 'Kurallar sınanıyor…' : 'Zorunlu kuralları sına'}</button>
+        }}>{loading ? 'Kurallar sınanıyor…' : 'Zorunlu Kuralları Sına'}</button>
       </div>
-      {loading && <p role="status">Öğretmen ve şube programları birlikte kontrol ediliyor…</p>}
+      {loading && <p role="status">Tüm şubeler ve öğretmenler için geçerli bir yerleşim aranıyor…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {report?.status === 'feasible' && (
         <p className="message success" role="status">Zorunlu kuralları karşılayan bir ders yerleşimi bulundu.</p>
@@ -140,14 +105,14 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
 
   return (
     <>
-      <section className="card section-lessons" aria-labelledby="timetable-preflight-heading">
-        <h2 id="timetable-preflight-heading">Program Verilerini Kontrol Et</h2>
+      <details className="card roster-disclosure" open={report?.ready === false || Boolean(error) || undefined}>
+        <summary>Program Verilerini Kontrol Et{report && (report.ready ? " · Temel kontroller geçti" : " · " + report.issues.length + " sorun")}</summary>
         <div className="actions">
           <button className="secondary" type="button" disabled={loading} onClick={() => {
             setError('')
             setReport(null)
             setCheck((value) => value + 1)
-          }}>Yeniden kontrol et</button>
+          }}>Verileri Yeniden Kontrol Et</button>
         </div>
         {loading && <p role="status">Dönem verileri kontrol ediliyor…</p>}
         {error && <p className="message error" role="alert">{error}</p>}
@@ -183,7 +148,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
             )}
           </>
         )}
-      </section>
+      </details>
       <TimetableDraft termId={term.id} ready={report?.ready === true} onSessionExpired={onSessionExpired} />
     </>
   )
@@ -209,7 +174,6 @@ export default function TimetablePreparation({ preferredTermId, ...props }: Prep
   return (
     <main className="workspace calendar">
       <h1>Ders Programı</h1>
-      <TimetableDemo onSessionExpired={props.onSessionExpired} />
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : term ? (

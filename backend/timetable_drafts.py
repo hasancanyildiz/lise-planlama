@@ -4,10 +4,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from accounts import Database, require_management, require_app_header
-from models import TeacherAvailabilityConfirmation, TimetableDraft
+from models import TeacherAvailabilityConfirmation, TimetableDraft, TimetablePublication
 from school_calendar import SlotRead, get_term, weekdays
 from timetable_demo import generate_demo_schedule
 from timetable_edits import Identifier, MoveLesson, PlacementKey, StaleTimetable, SwapLessons, edit_timetable, validate_timetable_placements
@@ -92,9 +92,15 @@ def draft_view(draft: TimetableDraft) -> TimetableDraftRead:
     )
 
 
-def save_draft(db: Database, draft: TimetableDraft, schedule: TimetableSchedule) -> TimetableDraftRead:
-    draft.revision = (draft.revision or 0) + 1
+def write_draft_schedule(db: Database, draft: TimetableDraft, schedule: TimetableSchedule) -> None:
+    with db.no_autoflush:
+        floor = get_term(db, draft.term_id).timetable_draft_revision_floor
+    draft.revision = max(draft.revision or 0, floor) + 1
     draft.schedule = schedule.model_dump(mode="json")
+
+
+def save_draft(db: Database, draft: TimetableDraft, schedule: TimetableSchedule) -> TimetableDraftRead:
+    write_draft_schedule(db, draft, schedule)
     result = draft_view(draft)
     db.commit()
     return result
@@ -113,7 +119,9 @@ def active_pairs(inputs: TimetableInputs, draft: TimetableDraft | None) -> tuple
     return selected, len(placements) - len(selected)
 
 
-def teacher_planning_view(inputs: TimetableInputs, draft: TimetableDraft | None, teacher_id: int) -> TeacherPlanningView:
+def teacher_planning_view(
+    inputs: TimetableInputs, draft: TimetableDraft | None, teacher_id: int, revision_floor: int = 0,
+) -> TeacherPlanningView:
     if teacher_id not in inputs.teachers:
         raise HTTPException(404, "Öğretmen bulunamadı.")
     selected, obsolete = active_pairs(inputs, draft)
@@ -125,7 +133,7 @@ def teacher_planning_view(inputs: TimetableInputs, draft: TimetableDraft | None,
     available = {slot.id for slot in inputs.available_slots(teacher_id)}
     preferred = inputs.slot_preferences.get(teacher_id, {})
     return TeacherPlanningView(
-        revision=draft.revision if draft else 0,
+        revision=draft.revision if draft else revision_floor,
         slots=schedule.slots,
         unavailable_slot_ids=[slot.id for slot in inputs.slots if slot.id not in available],
         preferred_slot_ids=[slot.id for slot in inputs.slots if slot.id in available and preferred.get(slot.id) == "preferred"],
@@ -150,17 +158,17 @@ def teacher_planning_view(inputs: TimetableInputs, draft: TimetableDraft | None,
 @router.get("/{term_id}/timetable/teachers/{teacher_id}")
 def read_teacher_planning(term_id: int, teacher_id: int, db: Database, response: Response) -> TeacherPlanningView:
     response.headers["Cache-Control"] = "no-store"
-    get_term(db, term_id)
+    term = get_term(db, term_id)
     inputs = load_timetable_inputs(db, term_id, extra_teacher_id=teacher_id)
-    return teacher_planning_view(inputs, db.get(TimetableDraft, term_id), teacher_id)
+    return teacher_planning_view(inputs, db.get(TimetableDraft, term_id), teacher_id, term.timetable_draft_revision_floor)
 
 
 def load_manual_edit(
     term_id: int, teacher_id: int, revision: int, db: Database,
 ) -> tuple[TimetableInputs, TimetableDraft | None]:
-    get_term(db, term_id, lock=True)
+    term = get_term(db, term_id, lock=True)
     draft = db.get(TimetableDraft, term_id)
-    if revision != (draft.revision if draft else 0):
+    if revision != (draft.revision if draft else term.timetable_draft_revision_floor):
         raise HTTPException(409, "Taslak değişti. Programı yenileyip tekrar deneyin.")
     inputs = load_timetable_inputs(db, term_id, lock_sources=True, extra_teacher_id=teacher_id)
     if teacher_id not in inputs.teachers:
@@ -195,7 +203,7 @@ def save_teacher_slot(
         except TimetableConflict as error:
             raise HTTPException(422, str(error)) from error
     elif not existing:
-        return teacher_planning_view(inputs, draft, teacher_id)
+        return teacher_planning_view(inputs, draft, teacher_id, data.revision)
 
     return save_teacher_planning(term_id, teacher_id, inputs, draft, selected, fixed, db)
 
@@ -209,7 +217,7 @@ def reset_teacher_placements(
     own_lessons = {lesson.id for lesson in inputs.lessons if teacher_id in lesson.teacher_ids}
     remaining = {pair for pair in selected if pair[0] not in own_lessons}
     if remaining == selected:
-        return teacher_planning_view(inputs, draft, teacher_id)
+        return teacher_planning_view(inputs, draft, teacher_id, data.revision)
     fixed = fixed_pairs_for_draft(draft, selected) - (selected - remaining)
     return save_teacher_planning(term_id, teacher_id, inputs, draft, remaining, fixed, db)
 
@@ -229,8 +237,7 @@ def save_teacher_planning(
         db.add(draft)
     draft.edited_at = now
     # Build the response before closing the database transaction.
-    draft.revision = (draft.revision or 0) + 1
-    draft.schedule = schedule.model_dump(mode="json")
+    write_draft_schedule(db, draft, schedule)
     result = teacher_planning_view(inputs, draft, teacher_id)
     db.commit()
     return result
@@ -383,6 +390,19 @@ def generate_timetable_draft(term_id: int, db: Database) -> TimetableDraftRead:
     draft.generated_at = datetime.now(UTC)
     draft.edited_at = None
     return save_draft(db, draft, schedule)
+
+
+@router.delete("/{term_id}/timetable/draft", status_code=204, dependencies=write_access)
+def delete_timetable_draft(term_id: int, data: ManualRevisionInput, db: Database) -> None:
+    term = get_term(db, term_id, lock=True)
+    draft = db.get(TimetableDraft, term_id)
+    if draft is None or draft.revision != data.revision:
+        raise HTTPException(409, "Taslak değişti. Güncel taslağı kontrol edip yeniden deneyin.")
+    published_revision = db.scalar(select(func.max(TimetablePublication.draft_revision))
+                                   .where(TimetablePublication.term_id == term_id)) or 0
+    term.timetable_draft_revision_floor = max(term.timetable_draft_revision_floor, draft.revision, published_revision) + 1
+    db.delete(draft)
+    db.commit()
 
 
 @router.put("/{term_id}/timetable/draft/placements", dependencies=write_access)

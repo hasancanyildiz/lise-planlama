@@ -37,6 +37,7 @@ class DayPreferenceRead(DayPreferenceInput):
 class AvailabilityInput(BaseModel):
     preferences: list[PreferenceInput]
     day_preferences: list[DayPreferenceInput] | None = None
+    confirm: bool = False
 
 
 class AvailabilityConfirmationRead(BaseModel):
@@ -142,17 +143,23 @@ def get_availability_confirmation(teacher_id: int, term_id: int, db: Database) -
     return availability_confirmation(db, teacher_id, term_id)
 
 
-@router.put("/{teacher_id}/terms/{term_id}/availability/confirmation",
-            dependencies=[Depends(require_app_header)])
-def confirm_availability(teacher_id: int, term_id: int, db: Database) -> AvailabilityConfirmationRead:
-    require_teacher_and_term(db, teacher_id, term_id, lock_term=True)
+def record_availability_confirmation(db: Database, teacher_id: int, term_id: int) -> None:
     inputs = load_timetable_inputs(db, term_id, extra_teacher_id=teacher_id)
+    if not inputs.slots:
+        raise HTTPException(422, "Uygunluğu onaylamak için önce dönemin ders saatlerini kaydedin.")
     record = db.get(TeacherAvailabilityConfirmation, (teacher_id, term_id))
     fingerprint = inputs.availability_fingerprint(teacher_id)
     if record is None:
         db.add(TeacherAvailabilityConfirmation(teacher_id=teacher_id, term_id=term_id, fingerprint=fingerprint))
     else:
         record.fingerprint = fingerprint
+
+
+@router.put("/{teacher_id}/terms/{term_id}/availability/confirmation",
+            dependencies=[Depends(require_app_header)])
+def confirm_availability(teacher_id: int, term_id: int, db: Database) -> AvailabilityConfirmationRead:
+    require_teacher_and_term(db, teacher_id, term_id, lock_term=True)
+    record_availability_confirmation(db, teacher_id, term_id)
     db.commit()
     return AvailabilityConfirmationRead(confirmed=True)
 
@@ -201,5 +208,7 @@ def save_availability(
         PreferenceRead.model_validate(preference)
         for preference in term_preferences(db, teacher_id, term_id)
     ]
+    if data.confirm:
+        record_availability_confirmation(db, teacher_id, term_id)
     db.commit()
     return result

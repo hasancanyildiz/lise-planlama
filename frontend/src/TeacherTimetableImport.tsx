@@ -26,6 +26,7 @@ export default function TeacherTimetableImport({ termId, onSessionExpired, onOpe
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
+  const [showAllWarnings, setShowAllWarnings] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -45,6 +46,7 @@ export default function TeacherTimetableImport({ termId, onSessionExpired, onOpe
     setPending(true)
     setError('')
     setPreview(null)
+    setShowAllWarnings(false)
     setSavedRevision(null)
     try {
       setPreview(await uploadFile<Preview>('/api/teachers/timetable-report-preview', data))
@@ -153,7 +155,18 @@ export default function TeacherTimetableImport({ termId, onSessionExpired, onOpe
         {preview.needs_section_data && <div className="actions">
           <button className="secondary" type="button" onClick={onOpenSections}>Şubeler Ve Derslere Git</button>
         </div>}
-        {preview.warnings.length > 0 && <ul>{preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
+        {preview.warnings.length > 0 && <>
+          <ul id="teacher-report-warnings">
+            {(showAllWarnings ? preview.warnings : preview.warnings.slice(0, 5)).map((warning, index) =>
+              <li key={index}>{warning}</li>)}
+          </ul>
+          {preview.warnings.length > 5 && <div>
+            <button type="button" className="secondary" aria-expanded={showAllWarnings} aria-controls="teacher-report-warnings"
+              onClick={() => setShowAllWarnings((show) => !show)}>
+              {showAllWarnings ? 'İlk 5 Kaydı Göster' : 'Tüm Kayıtları Göster (' + preview.warnings.length + ')'}
+            </button>
+          </div>}
+        </>}
         {preview.issues.length > 0 && <details>
           <summary>{preview.issues.length} Eşleşme Veya Rapor Kontrolü</summary>
           <ul>{preview.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>

@@ -1,5 +1,8 @@
+import re
 from datetime import date, datetime, time
 from io import BytesIO
+from math import ceil
+from textwrap import wrap
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -12,7 +15,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
@@ -20,8 +23,8 @@ from sqlalchemy.orm import Session
 
 from accounts import Database, require_management
 from duty_publications import latest_duty_publication
-from duty_solver import DutySchedule
-from models import DutyPublication, Section, Teacher, TimetablePublication
+from duty_solver import DutySchedule, DutyWeek
+from models import DutyPublication, LessonCoverage, Section, Teacher, TimetablePublication
 from school_calendar import get_term, weekdays
 from timetable_publications import latest_publication as latest_timetable_publication
 from timetable_solver import TimetableSchedule
@@ -45,11 +48,15 @@ class ExportVersion(BaseModel):
     published_at: datetime
 
 
+class TimetableExportVersion(ExportVersion):
+    has_coverages: bool
+
+
 class ExportVersions(BaseModel):
     term_id: int
     term_name: str
     duty: list[ExportVersion]
-    timetable: list[ExportVersion]
+    timetable: list[TimetableExportVersion]
 
 
 def local_time(value: time) -> str:
@@ -86,28 +93,27 @@ def get_timetable_version(db: Session, term_id: int, version: int | None) -> Tim
     return published
 
 
-def duty_rows(schedule: DutySchedule) -> list[list[str]]:
-    result: list[list[str]] = []
-    for week in schedule.weeks:
-        for day in week.days:
-            date_text = local_date(day.date)
-            day_name = weekdays[day.weekday - 1]
-            start, end = local_time(day.start_time), local_time(day.end_time)
+def duty_grid(week: DutyWeek) -> tuple[list[str], list[list[str]]]:
+    headers = ["Nöbet Yeri"]
+    deputies = ["Nöbetçi Müdür Yardımcısı"]
+    places = {}
+    cells = {}
+    for day in week.days:
+        timing = "İptal" if day.cancelled else f"{local_time(day.start_time)}–{local_time(day.end_time)}"
+        headers.append(f"{weekdays[day.weekday - 1]}\n{local_date(day.date)}\n{timing}")
+        deputies.append("—" if day.cancelled else day.deputy_principal or "—")
+        for post in day.posts:
+            places[post.place_id] = post.place_name
             if day.cancelled:
-                result.append([date_text, day_name, start, end, "İptal", "", "Nöbet iptal edildi"])
-            else:
-                for post in day.posts:
-                    for teacher in post.teachers:
-                        result.append([
-                            date_text, day_name, start, end, "Öğretmen nöbeti",
-                            post.place_name, teacher.full_name,
-                        ])
-            if day.deputy_principal:
-                result.append([
-                    date_text, day_name, start, end, "Müdür yardımcısı",
-                    "Yönetim nöbeti", day.deputy_principal,
-                ])
-    return result
+                continue
+            lines = [teacher.full_name for teacher in post.teachers]
+            if post.required_teachers is not None:
+                lines.insert(0, f"{len(post.teachers)}/{post.required_teachers} öğretmen")
+            cells[post.place_id, day.date] = "\n".join(lines) or "—"
+    return headers, [deputies, *[
+        [name, *(cells.get((place_id, day.date), "—") for day in week.days)]
+        for place_id, name in places.items()
+    ]]
 
 
 def setup_excel_sheet(sheet, title: str, term_name: str, version: int, published_at: datetime,
@@ -151,136 +157,140 @@ def finish_excel_sheet(sheet, rows: list[list[object]], header_count: int) -> No
 def duty_excel(term_name: str, version: int, published_at: datetime,
                schedule: DutySchedule) -> bytes:
     workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Nöbet"
-    headers = ["Tarih", "Gün", "Başlangıç", "Bitiş", "Görev türü", "Nöbet yeri", "Görevli"]
-    setup_excel_sheet(sheet, "Nöbet çizelgesi", term_name, version, published_at,
-                      headers, [15, 15, 13, 13, 22, 25, 30])
-    rows = duty_rows(schedule)
-    finish_excel_sheet(sheet, rows, len(headers))
-    for row_number in range(5, sheet.max_row + 1):
-        sheet.cell(row_number, 1).number_format = "dd.mm.yyyy"
+    border_line = Side(style="thin", color=GRID)
+    border = Border(left=border_line, right=border_line, top=border_line, bottom=border_line)
+    for index, week in enumerate(schedule.weeks):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        date_label = local_date(week.starts_on)
+        sheet.title = date_label
+        headers, rows = duty_grid(week)
+        widths = [25] + [24] * len(week.days)
+        setup_excel_sheet(sheet, f"Nöbet çizelgesi · {date_label} haftası", term_name,
+                          version, published_at, headers, widths)
+        finish_excel_sheet(sheet, rows, len(headers))
+        sheet.auto_filter.ref = None
+        sheet.freeze_panes = "B5"
+        sheet.row_dimensions[4].height = 48
+        for row in sheet.iter_rows(min_row=4, max_col=len(headers)):
+            if row[0].row > 4:
+                lines = max(
+                    sum(max(1, ceil(len(line) / (width - 3))) for line in str(cell.value or "").splitlines() or [""])
+                    for cell, width in zip(row, widths, strict=True)
+                )
+                sheet.row_dimensions[row[0].row].height = min(409, max(28, lines * 15 + 8))
+            for cell in row:
+                cell.border = border
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                if cell.row == 4 or cell.column == 1:
+                    cell.fill = PatternFill("solid", fgColor=PALE_GREEN)
+                    cell.font = Font(name="Aptos", bold=True, color=GREEN)
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = "landscape"
+        sheet.page_setup.fitToWidth = 1
+        sheet.page_setup.fitToHeight = 0
+        sheet.print_title_rows = "1:4"
+    if not schedule.weeks:
+        sheet = workbook.active
+        sheet.title = "Nöbet"
+        setup_excel_sheet(sheet, "Nöbet çizelgesi", term_name, version, published_at, ["Durum"], [45])
+        finish_excel_sheet(sheet, [["Bu sürümde yayımlanmış nöbet haftası yok."]], 1)
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
 
 
-def timetable_data(schedule: TimetableSchedule, view: str, target_id: int | None):
+def timetable_grids(schedule: TimetableSchedule, view: str, target_id: int | None = None):
     slots = {slot.id: slot for slot in schedule.slots}
-    placements = schedule.placements
-    teachers = {id_: name for item in placements for id_, name in item.teacher_entries.items()}
-    sections = {item.section_id: item.section_name for item in placements}
-    if view == "teacher":
-        if target_id is None or target_id not in teachers:
-            raise HTTPException(404, "Bu sürümde seçilen öğretmenin programı bulunamadı.")
-        placements = [item for item in placements if target_id in item.teacher_ids]
-        title = teachers[target_id]
-        label = "Öğretmen programı"
-    elif view == "section":
-        if target_id is None or target_id not in sections:
-            raise HTTPException(404, "Bu sürümde seçilen şubenin programı bulunamadı.")
-        placements = [item for item in placements if item.section_id == target_id]
-        title = sections[target_id]
-        label = "Şube programı"
-    else:
-        title = "Tüm okul"
-        label = "Okul ders programı"
-    days = sorted({slot.weekday for slot in schedule.slots})
-    periods = sorted({slot.period_number for slot in schedule.slots})
-    by_slot: dict[tuple[int, int], object] = {}
-    for placement in placements:
-        group_id = target_id if view == "teacher" else placement.section_id
-        by_slot[(group_id, placement.slot_id)] = placement
-    return slots, placements, teachers, sections, days, periods, by_slot, label, title
+    days = sorted({slot.weekday for slot in slots.values()})
+    periods = sorted({slot.period_number for slot in slots.values()})
+    headers = ["Ders Saati"] + [weekdays[day - 1] for day in days]
+    day_columns = {day: column for column, day in enumerate(days, start=1)}
+    period_rows = {period: row for row, period in enumerate(periods)}
+    names: dict[int, str] = {}
+    grids: dict[int, list[list[str]]] = {}
+    for item in schedule.placements:
+        slot = slots[item.slot_id]
+        if view == "teacher":
+            entries = item.teacher_entries
+            detail = item.section_name
+        else:
+            entries = {item.section_id: item.section_name}
+            detail = "\n".join(item.teacher_entries.values()) or item.teacher_label
+        value = f"{local_time(slot.start_time)}–{local_time(slot.end_time)}\n{item.lesson_name}\n{detail}"
+        for group_id, name in entries.items():
+            if target_id is not None and group_id != target_id:
+                continue
+            if group_id not in grids:
+                names[group_id] = name
+                grids[group_id] = [[str(period)] + [""] * len(days) for period in periods]
+            grids[group_id][period_rows[slot.period_number]][day_columns[slot.weekday]] = value
+    if target_id is not None and target_id not in grids:
+        target = "öğretmenin" if view == "teacher" else "şubenin"
+        raise HTTPException(404, f"Bu sürümde seçilen {target} programı bulunamadı.")
+    return headers, [(names[group_id], grids[group_id]) for group_id in sorted(grids, key=names.__getitem__)]
 
 
-def timetable_grid_rows(schedule: TimetableSchedule, view: str, target_id: int | None,
-                        groups: list[tuple[int, str]] | None = None) -> tuple[list[str], list[list[str]], str, str]:
-    data = timetable_data(schedule, view, target_id)
-    slots, placements, _teachers, _sections, days, periods, _by_slot, label, title = data
-    days_headers = [weekdays[day - 1] for day in days]
-    rows: list[list[str]] = []
-    grouped = groups if groups is not None else [(target_id or 0, title)]
-    placement_index = {}
-    for placement in placements:
-        group_ids = placement.teacher_ids if view == "teacher" else (placement.section_id,)
-        for group_id in group_ids:
-            placement_index[(group_id, placement.slot_id)] = placement
-    for group_id, group_name in grouped:
-        for period in periods:
-            row = [group_name, str(period)] if groups is not None else [str(period)]
-            for weekday in days:
-                slot = next((slot for slot in slots.values()
-                             if slot.weekday == weekday and slot.period_number == period), None)
-                if slot is None:
-                    row.append("")
-                    continue
-                placement = placement_index.get((group_id, slot.id))
-                if placement is None:
-                    row.append("")
-                    continue
-                cell = f"{local_time(slot.start_time)}–{local_time(slot.end_time)}\n{placement.lesson_name}"
-                if view == "teacher":
-                    cell += f"\n{placement.section_name}"
-                else:
-                    cell += f"\n{placement.teacher_label}"
-                row.append(cell)
-            rows.append(row)
-    headers = (["Öğretmen", "Ders saati"] if groups is not None and view == "school" else
-               ["Şube", "Ders saati"] if groups is not None else ["Ders saati"])
-    return headers + days_headers, rows, label, title
+def timetable_grade_groups(groups: list[tuple[str, list[list[str]]]]):
+    by_grade: dict[int | None, list[tuple[str, list[list[str]]]]] = {}
+    for name, rows in groups:
+        match = re.match(r"\s*(9|10|11|12)(?!\d)", name)
+        grade = int(match[1]) if match else None
+        by_grade.setdefault(grade, []).append((name, rows))
+    return [
+        (f"{grade}. Sınıflar" if grade is not None else "Diğer Şubeler", by_grade[grade])
+        for grade in sorted(by_grade, key=lambda grade: grade if grade is not None else float("inf"))
+    ]
 
 
 def timetable_excel(term_name: str, version: int, published_at: datetime,
                     schedule: TimetableSchedule, view: str, target_id: int | None) -> bytes:
     workbook = Workbook()
-    if view == "school":
-        sheets = [
-            ("Şube programı", "section", sorted({item.section_id: item.section_name for item in schedule.placements}.items(), key=lambda pair: pair[1])),
-            ("Öğretmen programı", "teacher", sorted(
-                {id_: name for item in schedule.placements for id_, name in item.teacher_entries.items()}.items(),
-                key=lambda pair: pair[1],
-            )),
-        ]
-        for index, (sheet_name, grid_view, groups) in enumerate(sheets):
-            sheet = workbook.active if index == 0 else workbook.create_sheet()
-            sheet.title = sheet_name
-            sheet_view = "section" if grid_view == "section" else "teacher"
-            rows = []
-            slots = {slot.id: slot for slot in schedule.slots}
-            days = sorted({slot.weekday for slot in schedule.slots})
-            periods = sorted({slot.period_number for slot in schedule.slots})
-            by_group_slot = {}
-            for placement in schedule.placements:
-                group_ids = (placement.section_id,) if sheet_view == "section" else placement.teacher_ids
-                for group_id in group_ids:
-                    by_group_slot[(group_id, placement.slot_id)] = placement
-            for group_id, group_name in groups:
-                for period in periods:
-                    row = [group_name, str(period)]
-                    for weekday in days:
-                        slot = next((slot for slot in slots.values()
-                                     if slot.weekday == weekday and slot.period_number == period), None)
-                        placement = by_group_slot.get((group_id, slot.id)) if slot else None
-                        if not placement:
-                            row.append("")
-                            continue
-                        value = f"{local_time(slot.start_time)}–{local_time(slot.end_time)}\n{placement.lesson_name}"
-                        value += f"\n{placement.teacher_label if sheet_view == 'section' else placement.section_name}"
-                        row.append(value)
-                    rows.append(row)
-            headers = ["Şube" if sheet_view == "section" else "Öğretmen", "Ders saati"] + [weekdays[day - 1] for day in days]
-            title = "Tüm şubelerin ders programı" if sheet_view == "section" else "Tüm öğretmenlerin ders programı"
-            setup_excel_sheet(sheet, title, term_name, version, published_at, headers,
-                              [24, 13] + [27] * len(days))
-            finish_excel_sheet(sheet, rows, len(headers))
+    school_view = view == "school"
+    if school_view:
+        section_headers, sections = timetable_grids(schedule, "section")
+        teacher_headers, teachers = timetable_grids(schedule, "teacher")
+        grade_groups = timetable_grade_groups(sections) or [("Şube programı", [])]
+        sheets = [(label, "Şube", section_headers, groups) for label, groups in grade_groups]
+        sheets.append(("Öğretmen programı", "Öğretmen", teacher_headers, teachers))
     else:
-        sheet = workbook.active
-        sheet.title = "Öğretmen programı" if view == "teacher" else "Şube programı"
-        headers, rows, label, group_name = timetable_grid_rows(schedule, view, target_id, None)
-        setup_excel_sheet(sheet, f"{label} · {group_name}", term_name, version,
-                          published_at, headers, [15] + [28] * (len(headers) - 1))
+        headers, groups = timetable_grids(schedule, view, target_id)
+        label = "Öğretmen programı" if view == "teacher" else "Şube programı"
+        sheets = [(label, "", headers, groups)]
+    border = Border(bottom=Side(style="thin", color=GRID), right=Side(style="thin", color=GRID))
+    group_border = Border(top=Side(style="medium", color=GREEN), bottom=border.bottom, right=border.right)
+    for index, (sheet_name, group_header, headers, groups) in enumerate(sheets):
+        sheet = workbook.active if index == 0 else workbook.create_sheet()
+        sheet.title = sheet_name
+        widths = [13] + [29] * (len(headers) - 1)
+        if school_view:
+            headers = [group_header, *headers]
+            widths.insert(0, 26 if group_header == "Öğretmen" else 12)
+            rows = [[name, *row] for name, grid in groups for row in grid]
+            title = f"{sheet_name} · Ders Programı"
+        else:
+            name, rows = groups[0]
+            title = f"{sheet.title} · {name}"
+        setup_excel_sheet(sheet, title, term_name, version, published_at, headers, widths)
         finish_excel_sheet(sheet, rows, len(headers))
+        sheet.freeze_panes = "C5" if school_view else "B5"
+        previous_group = None
+        for row in sheet.iter_rows(min_row=5, max_row=4 + len(rows), max_col=len(headers)):
+            starts_group = school_view and row[0].value != previous_group
+            previous_group = row[0].value
+            lines = max(
+                sum(max(1, len(wrap(line, width=width - 4))) for line in str(cell.value or "").split("\n"))
+                for cell, width in zip(row, widths, strict=True)
+            )
+            sheet.row_dimensions[row[0].row].height = min(409, max(28, lines * 16 + 10))
+            for cell in row:
+                cell.border = group_border if starts_group else border
+                cell.font = Font(name="Aptos", size=10, color="24382F")
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = "landscape"
+        sheet.page_setup.fitToWidth = 1
+        sheet.page_setup.fitToHeight = 0
+        sheet.print_title_rows = "1:4"
     output = BytesIO()
     workbook.save(output)
     return output.getvalue()
@@ -329,10 +339,14 @@ def set_table_borders(table) -> None:
         borders.append(border)
 
 
-def docx_table(document, headers: list[str], rows: list[list[str]], widths: list[float]) -> None:
+def docx_table(document, headers: list[str], rows: list[list[str]], widths: list[float], *,
+               header_fill: str = DOCX_HEADER, header_text: str = "FFFFFF",
+               body_font_size: float = 8.5) -> None:
     table = document.add_table(rows=1, cols=len(headers))
     table.autofit = False
     table.style = "Table Grid"
+    for column, width in zip(table.columns, widths, strict=True):
+        column.width = Inches(width)
     set_table_borders(table)
     set_repeat_table_header(table.rows[0])
     for index, title in enumerate(headers):
@@ -340,7 +354,7 @@ def docx_table(document, headers: list[str], rows: list[list[str]], widths: list
         cell.text = title
         cell.width = Inches(widths[index])
         cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
-        set_cell_shading(cell, DOCX_HEADER)
+        set_cell_shading(cell, header_fill)
         set_cell_margins(cell)
         for paragraph in cell.paragraphs:
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -348,9 +362,11 @@ def docx_table(document, headers: list[str], rows: list[list[str]], widths: list
                 run.bold = True
                 run.font.name = "Aptos"
                 run.font.size = Pt(9)
-                run.font.color.rgb = RGBColor(255, 255, 255)
+                run.font.color.rgb = RGBColor.from_string(header_text)
     for row_number, values in enumerate(rows):
-        cells = table.add_row().cells
+        row = table.add_row()
+        row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+        cells = row.cells
         for index, value in enumerate(values):
             cells[index].text = value
             cells[index].width = Inches(widths[index])
@@ -359,9 +375,10 @@ def docx_table(document, headers: list[str], rows: list[list[str]], widths: list
             if row_number % 2 == 1:
                 set_cell_shading(cells[index], PALE_GRAY)
             for paragraph in cells[index].paragraphs:
+                paragraph.paragraph_format.space_after = Pt(0)
                 for run in paragraph.runs:
                     run.font.name = "Aptos"
-                    run.font.size = Pt(8.5)
+                    run.font.size = Pt(body_font_size)
 
 
 def new_word_document(title: str, term_name: str, version: int, published_at: datetime) -> Document:
@@ -399,10 +416,19 @@ def new_word_document(title: str, term_name: str, version: int, published_at: da
 def duty_docx(term_name: str, version: int, published_at: datetime,
               schedule: DutySchedule) -> bytes:
     document = new_word_document("Nöbet çizelgesi", term_name, version, published_at)
-    rows = duty_rows(schedule)
-    docx_table(document,
-               ["Tarih", "Gün", "Başlangıç", "Bitiş", "Görev türü", "Nöbet yeri", "Görevli"],
-               rows, [1.05, 1.05, 0.8, 0.8, 1.35, 1.6, 2.1])
+    section = document.sections[0]
+    available = (section.page_width - section.left_margin - section.right_margin) / Inches(1)
+    for index, week in enumerate(schedule.weeks):
+        if index:
+            document.add_page_break()
+        document.add_heading(f"{local_date(week.starts_on)} Haftası", level=2)
+        headers, rows = duty_grid(week)
+        place_width = 2.05
+        day_width = (available - place_width) / max(1, len(week.days))
+        docx_table(document, headers, rows, [place_width] + [day_width] * len(week.days),
+                   header_fill=PALE_GREEN, header_text=GREEN)
+    if not schedule.weeks:
+        document.add_paragraph("Bu sürümde yayımlanmış nöbet haftası yok.")
     output = BytesIO()
     document.save(output)
     return output.getvalue()
@@ -411,53 +437,31 @@ def duty_docx(term_name: str, version: int, published_at: datetime,
 def timetable_docx(term_name: str, version: int, published_at: datetime,
                    schedule: TimetableSchedule, view: str,
                    target_id: int | None) -> bytes:
-    data = timetable_data(schedule, view, target_id)
-    _slots, placements, teachers, sections, _days, _periods, _by_slot, label, title = data
-    document = new_word_document(f"{label} {title}", term_name, version, published_at)
+    headers, groups = timetable_grids(schedule, "section" if view == "school" else view, target_id)
     if view == "school":
-        headers = ["Gün", "Ders saati", "Saat", "Şube", "Ders", "Öğretmen"]
-        rows = []
-        slot_map = {slot.id: slot for slot in schedule.slots}
-        for item in sorted(placements, key=lambda item: (
-            slot_map[item.slot_id].weekday, slot_map[item.slot_id].period_number,
-            item.section_name, item.teacher_name,
-        )):
-            slot = slot_map[item.slot_id]
-            rows.append([
-                weekdays[slot.weekday - 1], str(slot.period_number),
-                f"{local_time(slot.start_time)}–{local_time(slot.end_time)}",
-                item.section_name, item.lesson_name, item.teacher_label,
-            ])
-        widths = [1.1, 0.9, 1.25, 1.0, 2.4, 1.9]
-    elif view == "teacher":
-        headers = ["Gün", "Ders saati", "Saat", "Ders", "Şube"]
-        slot_map = {slot.id: slot for slot in schedule.slots}
-        rows = []
-        for item in sorted(placements, key=lambda item: (
-            slot_map[item.slot_id].weekday, slot_map[item.slot_id].period_number,
-        )):
-            slot = slot_map[item.slot_id]
-            rows.append([
-                weekdays[slot.weekday - 1], str(slot.period_number),
-                f"{local_time(slot.start_time)}–{local_time(slot.end_time)}",
-                item.lesson_name, item.section_name,
-            ])
-        widths = [1.3, 1.0, 1.5, 3.0, 2.0]
+        title = "Okul Ders Programı"
     else:
-        headers = ["Gün", "Ders saati", "Saat", "Ders", "Öğretmen"]
-        slot_map = {slot.id: slot for slot in schedule.slots}
-        rows = []
-        for item in sorted(placements, key=lambda item: (
-            slot_map[item.slot_id].weekday, slot_map[item.slot_id].period_number,
-        )):
-            slot = slot_map[item.slot_id]
-            rows.append([
-                weekdays[slot.weekday - 1], str(slot.period_number),
-                f"{local_time(slot.start_time)}–{local_time(slot.end_time)}",
-                item.lesson_name, item.teacher_label,
-            ])
-        widths = [1.3, 1.0, 1.5, 3.0, 2.0]
-    docx_table(document, headers, rows, widths)
+        label = "Öğretmen Programı" if view == "teacher" else "Şube Programı"
+        title = f"{label} · {groups[0][0]}"
+    document = new_word_document(title, term_name, version, published_at)
+    section = document.sections[0]
+    available = (section.page_width - section.left_margin - section.right_margin) / Inches(1)
+    period_width = 0.85
+    day_count = len(headers) - 1
+    widths = [period_width] + [(available - period_width) / max(1, day_count)] * day_count
+    grade_groups = timetable_grade_groups(groups) if view == "school" else [("", groups)]
+    for grade_index, (grade_label, grade_grids) in enumerate(grade_groups):
+        if grade_label:
+            heading = document.add_heading(grade_label, level=1)
+            heading.paragraph_format.page_break_before = grade_index > 0
+        for section_index, (name, rows) in enumerate(grade_grids):
+            if grade_label:
+                heading = document.add_heading(name, level=2)
+                heading.paragraph_format.page_break_before = section_index > 0
+            docx_table(document, headers, rows, widths,
+                       header_fill=PALE_GREEN, header_text=GREEN, body_font_size=9.5)
+    if not groups:
+        document.add_paragraph("Bu sürümde ders yerleşimi yok.")
     output = BytesIO()
     document.save(output)
     return output.getvalue()
@@ -480,15 +484,20 @@ def export_versions(term_id: int, db: Database, response: Response) -> ExportVer
         select(DutyPublication).where(DutyPublication.term_id == term_id)
         .order_by(DutyPublication.version.desc())
     )
-    timetable_rows = db.scalars(
-        select(TimetablePublication).where(TimetablePublication.term_id == term_id)
+    has_coverages = select(LessonCoverage.id).where(
+        LessonCoverage.term_id == TimetablePublication.term_id, LessonCoverage.timetable_version == TimetablePublication.version,
+    ).exists()
+    timetable_rows = db.execute(
+        select(TimetablePublication, has_coverages).where(TimetablePublication.term_id == term_id)
         .order_by(TimetablePublication.version.desc())
     )
     return ExportVersions(
         term_id=term_id,
         term_name=term.name,
         duty=[ExportVersion.model_validate(row) for row in duty_rows],
-        timetable=[ExportVersion.model_validate(row) for row in timetable_rows],
+        timetable=[TimetableExportVersion(version=row.version, draft_revision=row.draft_revision,
+                                          published_at=row.published_at, has_coverages=linked)
+                   for row, linked in timetable_rows],
     )
 
 

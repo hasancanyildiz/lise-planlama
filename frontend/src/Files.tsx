@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, downloadFile, errorMessage, HttpError } from './api'
+import { api, downloadFile, errorMessage, HttpError, remove } from './api'
 import type { Teacher } from './api'
 import type { Term } from './calendarData'
 
 type ExportVersion = { version: number; draft_revision: number; published_at: string }
-type ExportVersions = { term_id: number; term_name: string; duty: ExportVersion[]; timetable: ExportVersion[] }
+type TimetableVersion = ExportVersion & { has_coverages: boolean }
+type ExportVersions = { term_id: number; term_name: string; duty: ExportVersion[]; timetable: TimetableVersion[] }
 type SectionOption = { id: number; term_id: number; name: string }
 const NO_EXPORT_VERSIONS: ExportVersion[] = []
+const versionDate = new Intl.DateTimeFormat('tr-TR', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
+})
 
 function ScheduleExports({ terms, onSessionExpired }: {
   terms: Term[]
@@ -22,6 +26,9 @@ function ScheduleExports({ terms, onSessionExpired }: {
   const [teachers, setTeachers] = useState<Teacher[]>([])
   const [sectionData, setSectionData] = useState<{ termId: number; rows: SectionOption[] } | null>(null)
   const [pending, setPending] = useState(false)
+  const [deletingVersion, setDeletingVersion] = useState<number | null>(null)
+  const [historyError, setHistoryError] = useState('')
+  const [historyNotice, setHistoryNotice] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
 
@@ -56,6 +63,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
     ? version
     : String(availableVersions[0]?.version ?? '')
   const sections = sectionData?.termId === Number(termId) ? sectionData.rows : []
+  const activeTimetableVersion = currentVersions?.timetable[0]?.version
 
   async function downloadSchedule() {
     if (!termId || !selectedVersion) return
@@ -83,17 +91,44 @@ function ScheduleExports({ terms, onSessionExpired }: {
     }
   }
 
+  async function deleteVersion(item: TimetableVersion) {
+    if (deletingVersion !== null || pending || !currentVersions || item.has_coverages
+        || item.version === activeTimetableVersion) return
+    if (!window.confirm(
+      `${currentVersions.term_name} döneminin yayımlanmış ${item.version}. ders programı sürümü kalıcı olarak silinsin mi? Bu işlem geri alınamaz.`,
+    )) return
+    setDeletingVersion(item.version)
+    setHistoryError('')
+    setHistoryNotice('')
+    try {
+      await remove(`/api/terms/${termId}/timetable/publications/${item.version}`)
+      setVersions((current) => current?.term_id === Number(termId)
+        ? { ...current, timetable: current.timetable.filter((entry) => entry.version !== item.version) }
+        : current)
+      setVersion((selected) => selected === String(item.version) ? '' : selected)
+      setHistoryNotice(`Sürüm ${item.version} silindi.`)
+    } catch (cause) {
+      if (cause instanceof HttpError && cause.status === 401) onSessionExpired()
+      else setHistoryError(errorMessage(cause))
+    } finally {
+      setDeletingVersion(null)
+    }
+  }
+
   return (
     <section className="card file-template-card" aria-labelledby="export-heading">
       <h2 id="export-heading">Yayımlanmış Çizelgeyi İndir</h2>
       <p>Nöbet veya ders programının yayımlanmış bir sürümünü Excel ya da yazdırılabilir Word belgesi olarak indirin.</p>
+      {kind === 'duty' && <p className="muted">Nöbet çizelgesi haftalık tablo olarak iner. Excel’de her hafta ayrı çalışma sayfasında, Word’de ayrı sayfada başlar.</p>}
       {terms.length === 0 ? <p className="muted">Önce bir okul dönemi oluşturun.</p> : <>
         <div className="file-export-fields">
           <label>Dönem
-            <select value={termId} onChange={(event) => {
+            <select value={termId} disabled={deletingVersion !== null} onChange={(event) => {
               setSelectedTermId(event.target.value)
               setVersion('')
               setTargetId('')
+              setHistoryError('')
+              setHistoryNotice('')
             }}>
               {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
             </select>
@@ -136,7 +171,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
             <select value={selectedVersion} onChange={(event) => setVersion(event.target.value)} disabled={!availableVersions.length}>
               {availableVersions.length === 0 && <option value="">Yayımlanmış sürüm yok</option>}
               {availableVersions.map((item) => <option key={item.version} value={item.version}>
-                Sürüm {item.version} · {new Date(item.published_at).toLocaleString('tr-TR')}
+                Sürüm {item.version} · {versionDate.format(new Date(item.published_at))}
               </option>)}
             </select>
           </label>
@@ -144,9 +179,33 @@ function ScheduleExports({ terms, onSessionExpired }: {
         {error && <p className="message error" role="alert">{error}</p>}
         {message && <p className="message success" role="status">{message}</p>}
         <button className="primary" type="button" onClick={() => void downloadSchedule()}
-          disabled={pending || !currentVersions || !availableVersions.length || (kind === 'timetable' && view !== 'school' && !targetId)}>
+          disabled={pending || deletingVersion !== null || !currentVersions || !availableVersions.length
+            || (kind === 'timetable' && view !== 'school' && !targetId)}>
           {pending ? 'Dosya hazırlanıyor…' : 'Çizelgeyi indir'}
         </button>
+        {currentVersions && <details className="roster-disclosure timetable-issues">
+          <summary>Yayımlanmış Ders Programları ({currentVersions.timetable.length})</summary>
+          {historyError && <p className="message error" role="alert">{historyError}</p>}
+          {historyNotice && <p className="message success" role="status">{historyNotice}</p>}
+          {currentVersions.timetable.length ? <div className="table-scroll">
+            <table>
+              <thead><tr><th scope="col">Sürüm</th><th scope="col">Yayım Tarihi</th><th scope="col">Durum</th><th scope="col">İşlem</th></tr></thead>
+              <tbody>{currentVersions.timetable.map((item) => {
+                const live = item.version === activeTimetableVersion
+                return <tr key={item.version}>
+                  <td>Sürüm {item.version}</td>
+                  <td>{versionDate.format(new Date(item.published_at))}</td>
+                  <td>{live ? 'Yayında' : 'Eski Sürüm'}</td>
+                  <td>{live ? '—' : item.has_coverages ? 'Bağlı boş ders kayıtları var' :
+                    <button type="button" className="secondary roster-danger" disabled={pending || deletingVersion !== null}
+                      aria-label={`Sürüm ${item.version} kaydını sil`}
+                      onClick={() => void deleteVersion(item)}>{deletingVersion === item.version ? 'Siliniyor…' : 'Sürümü Sil'}</button>}
+                  </td>
+                </tr>
+              })}</tbody>
+            </table>
+          </div> : <p className="muted">Bu dönemde yayımlanmış ders programı yok.</p>}
+        </details>}
       </>}
     </section>
   )

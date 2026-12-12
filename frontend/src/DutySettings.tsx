@@ -70,7 +70,7 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
       const saved = await put<DutyDay[]>(path, { days: data })
       setDays(dayDrafts(saved))
       onSaved(saved)
-      setNotice('Haftalık nöbet düzeni kaydedildi.')
+      setNotice(data.length ? 'Haftalık nöbet düzeni kaydedildi.' : 'Varsayılan nöbet düzenine dönüldü.')
     } catch (error) {
       report(error)
     } finally {
@@ -81,7 +81,7 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
   return (
     <details className="card section-lessons duty-panel">
       <summary>Haftalık Nöbet Düzeni</summary>
-      <p className="muted">Seçilen gün ve saatler dönem boyunca tekrar eder. Nöbetçi müdür yardımcısı ayrı gösterilir.</p>
+      <p className="muted">Varsayılan düzen Pazartesi–Cuma 08:20–14:55. Günleri ve saatleri okulunuza göre değiştirebilirsiniz.</p>
       <form onSubmit={save}>
         <div className="availability-days">
           {days.map((day) => (
@@ -99,6 +99,12 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
                   <label>Bitiş<input type="time" value={day.end_time} required
                     onChange={(event) => changeDay(day.weekday, { end_time: event.target.value })} /></label>
                 </div>
+                <button className="secondary" type="button" disabled={!day.start_time || !day.end_time || day.end_time <= day.start_time
+                  || !days.some((target) => target.enabled && target.weekday !== day.weekday)} onClick={() => {
+                  setNotice('')
+                  setDays((current) => current.map((target) => target.enabled && target.weekday !== day.weekday
+                    ? { ...target, start_time: day.start_time, end_time: day.end_time } : target))
+                }}>Diğer Günlere Uygula</button>
                 <label>Nöbetçi müdür yardımcısı
                   <input value={day.deputy_principal ?? ''} maxLength={120} placeholder="Ad soyad (isteğe bağlı)"
                     onChange={(event) => changeDay(day.weekday, { deputy_principal: event.target.value })} />
@@ -109,23 +115,30 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
         </div>
         {error && <p className="message error" role="alert">{error}</p>}
         {notice && <p className="message success" role="status">{notice}</p>}
-        <div><button className="primary" disabled={pending}>Haftalık nöbeti kaydet</button></div>
+        <div className="actions roster-footer"><button className="primary" disabled={pending}>Nöbet Düzenini Kaydet</button></div>
       </form>
     </details>
   )
 }
 
-function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: SessionProps & {
+function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }: SessionProps & {
   path: string
   initialPlaces: DutyPlace[]
   teachers: Teacher[]
+  onSaved: (places: DutyPlace[]) => void
 }) {
   const [places, setPlaces] = useState(initialPlaces)
   const [editing, setEditing] = useState<DutyPlace | null>(null)
+  const [showForm, setShowForm] = useState(false)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const { error, setError, report } = useDutyError(onSessionExpired)
   const teacherNames = new Map(teachers.map((teacher) => [teacher.id, teacher.full_name]))
+
+  function updatePlaces(next: DutyPlace[]) {
+    setPlaces(next)
+    onSaved(next)
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -143,10 +156,11 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
       const place = editing
         ? await put<DutyPlace>(path + '/' + editing.id, data)
         : await post<DutyPlace>(path, data)
-      setPlaces((current) => [...current.filter((item) => item.id !== place.id), place]
+      updatePlaces([...places.filter((item) => item.id !== place.id), place]
         .sort((a, b) => a.name.localeCompare(b.name, 'tr')))
       setNotice(editing ? 'Nöbet yeri güncellendi.' : 'Nöbet yeri eklendi.')
       setEditing(null)
+      setShowForm(false)
       form.reset()
     } catch (error) {
       report(error)
@@ -162,7 +176,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
     setError('')
     try {
       await remove(path + '/' + place.id)
-      setPlaces((current) => current.filter((item) => item.id !== place.id))
+      updatePlaces(places.filter((item) => item.id !== place.id))
       if (editing?.id === place.id) setEditing(null)
       setNotice('Nöbet yeri silindi.')
     } catch (error) {
@@ -179,8 +193,9 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
     setError('')
     try {
       await remove(path)
-      setPlaces([])
+      updatePlaces([])
       setEditing(null)
+      setShowForm(false)
       setNotice('Bu dönemdeki tüm nöbet yerleri silindi.')
     } catch (error) {
       report(error)
@@ -195,7 +210,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
     setError('')
     try {
       const updated = await post<DutyPlace[]>(path + '/defaults')
-      setPlaces(updated)
+      updatePlaces(updated)
       setNotice('Varsayılan nöbet yerleri hazır.')
     } catch (error) {
       report(error)
@@ -208,13 +223,12 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
     <details className="card section-lessons duty-panel">
       <summary>Nöbet Yerleri</summary>
       <p className="muted">Her yer için belirlenen öğretmen sayısı, seçili dönemin tüm nöbet günlerinde geçerlidir.</p>
-      <div className="actions">
+      <div className="actions roster-heading">
         <button className="secondary" type="button" disabled={pending} onClick={() => void restoreDefaults()}>
-          Varsayılanları Oluştur
+          Varsayılan Yerleri Oluştur
         </button>
-        {places.length > 0 && <button className="secondary" type="button" disabled={pending} onClick={() => void deleteAllPlaces()}>
-          Tümünü Sil
-        </button>}
+        <button className="primary" type="button" disabled={pending}
+          onClick={() => { setEditing(null); setShowForm(true); setError(''); setNotice('') }}>+ Nöbet Yeri Ekle</button>
       </div>
       {places.length === 0 ? <p className="muted">Henüz nöbet yeri eklenmedi.</p> : (
         <div className="table-scroll">
@@ -230,7 +244,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
                   <td><div className="actions">
                     <button className="secondary" type="button" disabled={pending}
                       aria-label={place.name + ' nöbet yerini düzenle'}
-                      onClick={() => { setNotice(''); setError(''); setEditing(place) }}>Düzenle</button>
+                      onClick={() => { setNotice(''); setError(''); setEditing(place); setShowForm(true) }}>Düzenle</button>
                     <button className="secondary" type="button" disabled={pending}
                       aria-label={place.name + ' nöbet yerini sil'}
                       onClick={() => void deletePlace(place)}>Sil</button>
@@ -241,7 +255,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
           </table>
         </div>
       )}
-      <form key={editing?.id ?? 'new'} onSubmit={save}>
+      {showForm && <form key={editing?.id ?? 'new'} onSubmit={save}>
         <div className="duty-place-fields">
           <label>Nöbet yeri adı
             <input name="name" maxLength={100} defaultValue={editing?.name} required placeholder="Örn. Bahçe" />
@@ -265,14 +279,18 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
             </div>
           </details>
         )}
-        {error && <p className="message error" role="alert">{error}</p>}
-        {notice && <p className="message success" role="status">{notice}</p>}
-        <div className="actions">
-          <button className="primary" disabled={pending}>{editing ? 'Nöbet yerini güncelle' : 'Nöbet yeri ekle'}</button>
-          {editing && <button className="secondary" type="button" disabled={pending}
-            onClick={() => { setNotice(''); setError(''); setEditing(null) }}>Vazgeç</button>}
+        <div className="actions roster-footer">
+          <button className="secondary" type="button" disabled={pending}
+            onClick={() => { setNotice(''); setError(''); setEditing(null); setShowForm(false) }}>Vazgeç</button>
+          <button className="primary" disabled={pending}>{editing ? 'Nöbet Yerini Güncelle' : 'Nöbet Yeri Ekle'}</button>
         </div>
-      </form>
+      </form>}
+      {error && <p className="message error" role="alert">{error}</p>}
+      {notice && <p className="message success" role="status">{notice}</p>}
+      {places.length > 0 && <div className="actions roster-trash-actions">
+        <button className="secondary roster-danger" type="button" disabled={pending}
+          onClick={() => void deleteAllPlaces()}>Tüm Nöbet Yerlerini Sil</button>
+      </div>}
     </details>
   )
 }
@@ -293,18 +311,24 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
     ]).then(([days, places, teachers]) => setSettings({ days, places, teachers }))
       .catch((failure: unknown) => { if (!controller.signal.aborted) report(failure) })
     return () => controller.abort()
-  }, [path, report, settingsVersion])
+  }, [path, report])
 
   return (
     <>
       {error && <p className="message error" role="alert">{error}</p>}
       {settings ? <>
-        <DutyWeek key={'days-' + settingsVersion} path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired}
-          onSaved={(days) => setSettings((current) => current ? { ...current, days } : current)} />
-        <DutyPlaces key={'places-' + settingsVersion} path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
+        <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired}
+          onSaved={(days) => {
+            setSettings((current) => current ? { ...current, days } : current)
+            setSettingsVersion((version) => version + 1)
+          }} />
+        <DutyPlaces path={path + '/duty-places'} initialPlaces={settings.places} teachers={settings.teachers}
+          onSessionExpired={onSessionExpired} onSaved={(places) => {
+            setSettings((current) => current ? { ...current, places } : current)
+            setSettingsVersion((version) => version + 1)
+          }} />
+        <WeeklyDutyPlanner term={term} dutyDays={settings.days} settingsVersion={settingsVersion}
           onSessionExpired={onSessionExpired} />
-        <WeeklyDutyPlanner term={term} teachers={settings.teachers} dutyDays={settings.days} onSessionExpired={onSessionExpired}
-          onReferenceSaved={() => setSettingsVersion((version) => version + 1)} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )

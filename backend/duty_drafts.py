@@ -118,7 +118,8 @@ def load_inputs(db: Database, term_id: int) -> DutyInputs:
     slots: dict[int, list[tuple[int, time, time]]] = {}
     for teacher_id, weekday, start, end in db.execute(unavailable):
         slots.setdefault(weekday, []).append((teacher_id, start, end))
-    teachers = db.scalars(select(Teacher).order_by(Teacher.id).with_for_update(read=True))
+    teachers = db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None))
+                          .order_by(Teacher.id).with_for_update(read=True))
     ordered = sorted(teachers, key=lambda teacher: (teacher.full_name, teacher.id))
     return DutyInputs(
         days=list_days(term_id, db),

@@ -19,7 +19,7 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
   const [preview, setPreview] = useState<Preview | null>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
-  const [inputVersion, setInputVersion] = useState(0)
+  const ready = preview?.rows.filter((row) => row.errors.length === 0) ?? []
 
   async function run(action: () => Promise<void>) {
     setPending(true)
@@ -43,16 +43,22 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
     void run(async () => setPreview(await uploadFile<Preview>(path + 'preview', data)))
   }
 
+  function clearFile() {
+    setFile(null)
+    setPreview(null)
+    setError('')
+  }
+
   function confirm() {
     if (!file || !preview?.can_confirm) return
     const data = new FormData()
     data.set('file', file)
     data.set('file_sha256', preview.file_sha256)
+    data.set('valid_rows', ready.map((row) => row.number).join(','))
     void run(async () => {
       try {
         onSaved(await uploadFile<Teacher[]>(path + 'confirm', data))
-        setFile(null)
-        setInputVersion((value) => value + 1)
+        clearFile()
       } finally {
         setPreview(null)
       }
@@ -61,25 +67,38 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
 
   return (
     <section className="card file-template-card">
-      <h2>Excel'den öğretmen hesabı aç</h2>
+      <h2>Excel'den Öğretmen Hesabı Aç</h2>
       <p>Nasıl doldurulacağını <strong>Örnek Öğretmenler</strong> sayfasında görebilirsiniz. Kendi listenizi
         <strong> Öğretmenler</strong> sayfasında 2. satırdan başlayarak yazın. Telefon isteğe bağlıdır.</p>
       <p>Örnek satırlar içe aktarılmaz. Bir dosyada en fazla 100 öğretmen eklenebilir; parolaları uygulama oluşturur.</p>
       <div><button className="secondary" type="button" disabled={pending}
-        onClick={() => void run(() => downloadFile(path + 'template', 'ogretmen-listesi.xlsx'))}>Örnekli Excel şablonunu indir</button></div>
+        onClick={() => void run(() => downloadFile(path + 'template', 'ogretmen-listesi.xlsx'))}>Örnekli Excel Şablonunu İndir</button></div>
       <form onSubmit={inspect}>
-        <label>Öğretmen listesi (.xlsx)
-          <input key={inputVersion} type="file" accept=".xlsx" required disabled={pending}
-            onChange={(event) => {
-              setPreview(null)
-              setError('')
-              setFile(event.target.files?.[0] ?? null)
-            }} />
-        </label>
+        {file ? (
+          <div>
+            <span>Öğretmen listesi (.xlsx)</span>
+            <div className="teacher-import-file">
+              <span>{file.name}</span>
+              <button className="secondary teacher-import-remove" type="button" disabled={pending}
+                aria-label="Seçili Dosyayı Kaldır" onClick={clearFile}>×</button>
+            </div>
+          </div>
+        ) : (
+          <label>Öğretmen listesi (.xlsx)
+            <input type="file" accept=".xlsx" required disabled={pending}
+              onChange={(event) => {
+                setPreview(null)
+                setError('')
+                setFile(event.target.files?.[0] ?? null)
+              }} />
+          </label>
+        )}
         <div><button className="primary" disabled={pending || !file}>{pending ? 'İşleniyor…' : 'Önizle'}</button></div>
       </form>
       {error && <p className="message error" role="alert">{error}</p>}
       {preview && <>
+        <p role="status">{ready.length} hazır · {preview.rows.length - ready.length} sorunlu satır</p>
+        {ready.length !== preview.rows.length && <p className="muted">Onayladığınızda yalnızca hazır satırlar eklenir. Sorunlu satırları düzeltip ayrı bir dosyada yükleyebilirsiniz.</p>}
         <div className="table-scroll">
           <table>
             <thead><tr>{['Satır', 'Ad soyad', 'Branş', 'Kullanıcı adı', 'Hedef saat', 'Telefon', 'Kontrol'].map((title) =>
@@ -90,8 +109,8 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
             </tr>)}</tbody>
           </table>
         </div>
-        <div><button className="primary" type="button" disabled={pending || !preview.can_confirm}
-          onClick={confirm}>Onayla ve hesapları aç</button></div>
+        <div className="actions roster-footer"><button className="primary" type="button" disabled={pending || !preview.can_confirm}
+          onClick={confirm}>Hesapları Oluştur ({ready.length})</button></div>
       </>}
     </section>
   )

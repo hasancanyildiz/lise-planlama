@@ -32,6 +32,11 @@ class TrashedSectionRead(SectionRead):
     deleted_at: datetime
 
 
+class SectionLessonSummary(BaseModel):
+    section_id: int
+    lesson_count: int
+
+
 class UndoSectionTrashInput(BaseModel):
     section_ids: set[PositiveInteger] = Field(min_length=1)
     deleted_at: datetime
@@ -70,6 +75,7 @@ class TeacherWorkload(BaseModel):
 
 class CopyInput(BaseModel):
     source_section_id: PositiveInteger
+    expected_lessons: list[LessonInput] | None = None
 
 
 class CopyResult(BaseModel):
@@ -83,6 +89,7 @@ class CurriculumApplyResult(BaseModel):
     added_lessons: int
     skipped_archived: list[str]
     preserved_hour_differences: int
+    archived_empty_sections: list[TrashedSectionRead]
 
 
 class EmptySectionTrashInput(BaseModel):
@@ -159,6 +166,18 @@ def list_deleted_sections(term_id: int, db: Database) -> list[TrashedSectionRead
     return [TrashedSectionRead.model_validate(section) for section in db.scalars(query)]
 
 
+@router.get("/terms/{term_id}/sections/lesson-counts")
+def section_lesson_counts(term_id: int, db: Database) -> list[SectionLessonSummary]:
+    require_term(db, term_id)
+    query = (
+        select(Section.id, func.count(SectionLesson.id))
+        .outerjoin(SectionLesson, SectionLesson.section_id == Section.id)
+        .where(Section.term_id == term_id, Section.deleted_at.is_(None))
+        .group_by(Section.id)
+    )
+    return [SectionLessonSummary(section_id=section_id, lesson_count=count) for section_id, count in db.execute(query)]
+
+
 @router.post("/terms/{term_id}/sections/trash/empty", dependencies=write_access)
 def empty_section_trash(term_id: int, data: EmptySectionTrashInput, db: Database) -> EmptySectionTrashResult:
     require_term(db, term_id, lock=True)
@@ -174,10 +193,15 @@ def empty_section_trash(term_id: int, data: EmptySectionTrashInput, db: Database
 @router.post("/terms/{term_id}/sections/defaults", dependencies=write_access)
 def create_default_sections(term_id: int, db: Database) -> list[SectionRead]:
     require_term(db, term_id, lock=True)
-    existing = set(db.scalars(select(Section.name).where(Section.term_id == term_id)))
-    keys = {school_section_key(name) for name in existing}
-    db.add_all(Section(term_id=term_id, name=name) for name in DEFAULT_SECTION_NAMES if school_section_key(name) not in keys)
-    db.flush()
+    sections = list(db.scalars(select(Section).where(Section.term_id == term_id)))
+    active = {school_section_key(section.name) for section in sections if section.deleted_at is None}
+    archived = {school_section_key(section.name) for section in sections if section.deleted_at is not None}
+    missing = [name for name in DEFAULT_SECTION_NAMES if school_section_key(name) not in active]
+    blocked = [name for name in missing if school_section_key(name) in archived]
+    if blocked:
+        raise HTTPException(409, "Çöp kutusundaki varsayılan şubeler: " + ", ".join(blocked)
+                            + ". Varsayılan şubeleri eklemek için önce Şube Çöp Kutusu’nu boşaltın.")
+    db.add_all(Section(term_id=term_id, name=name) for name in missing)
     result = list_sections(term_id, db)
     db.commit()
     return result
@@ -230,9 +254,18 @@ def apply_school_curriculum(term_id: int, db: Database) -> CurriculumApplyResult
             ))
             added_lessons += 1
     db.flush()
+    has_lessons = select(SectionLesson.id).where(SectionLesson.section_id == Section.id).exists()
+    empty_sections = list(db.scalars(
+        select(Section).where(Section.term_id == term_id, Section.deleted_at.is_(None), ~has_lessons)
+        .order_by(Section.name, Section.id)
+    ))
+    archived_at = datetime.now(UTC)
+    for section in empty_sections:
+        section.deleted_at = archived_at
     result = CurriculumApplyResult(
         sections=list_sections(term_id, db), added_sections=added_sections, added_lessons=added_lessons,
         skipped_archived=skipped_archived, preserved_hour_differences=preserved_hour_differences,
+        archived_empty_sections=[TrashedSectionRead.model_validate(section) for section in empty_sections],
     )
     db.commit()
     return result
@@ -323,6 +356,7 @@ def list_teacher_workloads(term_id: int, db: Database) -> list[TeacherWorkload]:
             Teacher.max_weekly_lessons,
         )
         .outerjoin(loads, Teacher.id == loads.c.teacher_id)
+        .where(Teacher.deleted_at.is_(None))
         .order_by(Teacher.full_name, Teacher.id)
     )
     return [TeacherWorkload.model_validate(row) for row in db.execute(query).mappings()]
@@ -420,7 +454,7 @@ def assign_teacher(
         if teacher_id is None:
             continue
         teacher = teachers[teacher_id]
-        if teacher is None:
+        if teacher is None or teacher.deleted_at is not None:
             raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
         check_assignment_hours(db, teacher, section.term_id, lesson.id, lesson.weekly_hours)
     lesson.teacher_id = data.teacher_id
@@ -438,36 +472,47 @@ def remove_lesson(section_id: int, lesson_id: int, db: Database) -> None:
     db.commit()
 
 
-@router.post("/sections/{section_id}/copy-lessons", dependencies=write_access)
-def copy_lessons(section_id: int, data: CopyInput, db: Database) -> CopyResult:
-    if section_id == data.source_section_id:
+def lessons_to_copy(db: Database, section_id: int, source_section_id: int, *, lock: bool) -> list[LessonInput]:
+    if section_id == source_section_id:
         raise HTTPException(status_code=422, detail="Kaynak ve hedef şube farklı olmalı.")
 
     # Both directions of a copy acquire locks in the same order.
     sections = {
-        id_: require_section(db, id_, lock=True)
-        for id_ in sorted((section_id, data.source_section_id))
+        id_: require_section(db, id_, lock=lock)
+        for id_ in sorted((section_id, source_section_id))
     }
-    if sections[section_id].term_id != sections[data.source_section_id].term_id:
+    if sections[section_id].term_id != sections[source_section_id].term_id:
         raise HTTPException(status_code=422, detail="Şubeler aynı döneme ait olmalı.")
 
     existing = {school_lesson_key(lesson.name) for lesson in section_lessons(db, section_id)}
-    copied = 0
-    for lesson in section_lessons(db, data.source_section_id):
+    missing = []
+    for lesson in section_lessons(db, source_section_id):
         key = school_lesson_key(lesson.name)
         if key not in existing:
-            db.add(SectionLesson(
-                section_id=section_id,
+            missing.append(LessonInput(
                 name=lesson.name,
                 weekly_hours=lesson.weekly_hours,
                 daily_limit=lesson.daily_limit,
                 max_block_size=lesson.max_block_size,
             ))
             existing.add(key)
-            copied += 1
+    return missing
+
+
+@router.get("/sections/{section_id}/copy-lessons-preview")
+def preview_copy_lessons(section_id: int, source_section_id: PositiveInteger, db: Database) -> list[LessonInput]:
+    return lessons_to_copy(db, section_id, source_section_id, lock=False)
+
+
+@router.post("/sections/{section_id}/copy-lessons", dependencies=write_access)
+def copy_lessons(section_id: int, data: CopyInput, db: Database) -> CopyResult:
+    missing = lessons_to_copy(db, section_id, data.source_section_id, lock=True)
+    if data.expected_lessons is not None and data.expected_lessons != missing:
+        raise HTTPException(409, "Şubenin dersleri değişti. Kaynak şubeyi yeniden seçip önizleyin.")
+    db.add_all(SectionLesson(section_id=section_id, **lesson.model_dump()) for lesson in missing)
     db.flush()
     result = CopyResult(
-        copied=copied,
+        copied=len(missing),
         lessons=[LessonRead.model_validate(lesson) for lesson in section_lessons(db, section_id)],
     )
     db.commit()

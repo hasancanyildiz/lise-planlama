@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, downloadFile, errorMessage, HttpError, uploadFile } from './api'
-import type { LessonSlot, Term } from './calendarData'
+import { downloadFile, errorMessage, HttpError, uploadFile } from './api'
+import type { LessonSlot } from './calendarData'
 import { TimetableGrid } from './TimetableWeek'
 
 type Preview = {
@@ -15,11 +15,15 @@ type Preview = {
   review_token: string
   changed_assignments: number
   replacing_draft: boolean
+  needs_section_data: boolean
 }
 
-export default function TeacherTimetableImport({ onSessionExpired }: { onSessionExpired: () => void }) {
-  const [terms, setTerms] = useState<Term[]>([])
-  const [termId, setTermId] = useState('')
+export default function TeacherTimetableImport({ termId, onSessionExpired, onOpenSections, onSaved }: {
+  termId: number
+  onSessionExpired: () => void
+  onOpenSections: () => void
+  onSaved: () => void
+}) {
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [error, setError] = useState('')
@@ -31,25 +35,12 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
   const [view, setView] = useState<'teacher' | 'section'>('teacher')
   const [selected, setSelected] = useState('')
 
-  useEffect(() => {
-    const controller = new AbortController()
-    void api<Term[]>('/api/terms', { signal: controller.signal }).then((items) => {
-      setTerms(items)
-      setTermId(String(items[0]?.id ?? ''))
-    }).catch((failure: unknown) => {
-      if (controller.signal.aborted) return
-      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
-      else setError(errorMessage(failure))
-    })
-    return () => controller.abort()
-  }, [onSessionExpired])
-
   async function inspect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!file || !termId) return
     const data = new FormData()
     data.set('file', file)
-    data.set('term_id', termId)
+    data.set('term_id', String(termId))
     data.set('apply_adjustments', String(applyAdjustments))
     setPending(true)
     setError('')
@@ -87,7 +78,7 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
       : 'Öğretmen atamaları ve ders programı taslak olarak kaydedilsin mi?'
     if (!window.confirm(message)) return
     const data = new FormData()
-    data.set('term_id', termId)
+    data.set('term_id', String(termId))
     data.set('file', file)
     data.set('review_token', preview.review_token)
     data.set('approved', 'true')
@@ -97,6 +88,7 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
     try {
       const result = await uploadFile<{ revision: number }>('/api/teachers/timetable-report-confirm', data)
       setSavedRevision(result.revision)
+      onSaved()
     } catch (failure) {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
       else {
@@ -123,18 +115,10 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
   }
 
   return (
-    <section className="card file-template-card">
-      <h2>Öğretmen ders programını Excel’den aktar</h2>
+    <details className="card file-template-card roster-disclosure">
+      <summary>Öğretmen Ders Programını Excel’den Aktar</summary>
       <p>Okulun raporunu yükleyin. Öğretmen ve şube tablolarını kontrol ettikten sonra taslak olarak kaydedin.</p>
       <form onSubmit={(event) => void inspect(event)}>
-        <label>Dönem<select value={termId} disabled={pending || saving} onChange={(event) => {
-          setTermId(event.target.value)
-          setPreview(null)
-          setSavedRevision(null)
-        }}>
-          {terms.length === 0 && <option value="">Dönem bulunamadı</option>}
-          {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
-        </select></label>
         <button className="secondary" type="button" disabled={!termId || pending || saving || downloading}
           onClick={() => void downloadTemplate()}>
           {downloading ? 'Şablon hazırlanıyor…' : 'Boş 5×8 Excel şablonunu indir'}
@@ -163,9 +147,15 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
       {error && <p className="message error" role="alert">{error}</p>}
       {preview && <>
         <p role="status">{preview.teachers.length} öğretmen · {preview.sections.length} şube · {preview.lessons.length} şube ders hücresi.</p>
+        {!preview.can_confirm && <p className="message error" role="alert">
+          Taslağı kaydetmek için önizlemedeki sorunları giderip programı tekrar önizleyin.
+        </p>}
+        {preview.needs_section_data && <div className="actions">
+          <button className="secondary" type="button" onClick={onOpenSections}>Şubeler Ve Derslere Git</button>
+        </div>}
         {preview.warnings.length > 0 && <ul>{preview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>}
         {preview.issues.length > 0 && <details>
-          <summary>{preview.issues.length} eşleşme veya rapor kontrolü</summary>
+          <summary>{preview.issues.length} Eşleşme Veya Rapor Kontrolü</summary>
           <ul>{preview.issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
         </details>}
         <label>Görünüm<select value={view} onChange={(event) => {
@@ -186,10 +176,10 @@ export default function TeacherTimetableImport({ onSessionExpired }: { onSession
           : preview.can_confirm && <div>
             <p>{preview.changed_assignments} dersin öğretmen ataması değişecek. {preview.replacing_draft && 'Mevcut taslak güncellenecek.'}</p>
             <button className="primary" type="button" disabled={saving} onClick={() => void confirmImport()}>
-              {saving ? 'Taslak kaydediliyor…' : 'Onayla ve taslak oluştur'}
+              {saving ? 'Taslak kaydediliyor…' : 'Onayla Ve Taslak Oluştur'}
             </button>
           </div>}
       </>}
-    </section>
+    </details>
   )
 }

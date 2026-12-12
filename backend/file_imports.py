@@ -45,6 +45,7 @@ class ImportRow(BaseModel):
     action: str
     values: dict[str, str]
     errors: list[str]
+    previous_weekly_hours: int | None = None
 
 
 class ImportCounts(BaseModel):
@@ -244,7 +245,7 @@ def database_fingerprint(db: Database, term_id: int) -> str:
         select(
             Teacher.id, Teacher.full_name, Teacher.branch, Teacher.phone,
             Teacher.max_weekly_lessons, Teacher.duty_exempt,
-        ).order_by(Teacher.id)
+        ).where(Teacher.deleted_at.is_(None)).order_by(Teacher.id)
     ).all()
     sections = db.execute(
         select(Section.id, Section.name, Section.deleted_at.is_not(None))
@@ -326,7 +327,7 @@ def preview_workbook(
     if not states:
         issues.append("Çalışma kitabında aktarılacak veri satırı bulunamadı.")
 
-    teachers = list(db.scalars(select(Teacher).order_by(Teacher.id)))
+    teachers = list(db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None)).order_by(Teacher.id)))
     term_sections = list(db.scalars(select(Section).where(Section.term_id == term_id)))
     sections = [section for section in term_sections if section.deleted_at is None]
     archived_names = {school_section_key(section.name) for section in term_sections if section.deleted_at is not None}
@@ -467,6 +468,8 @@ def preview_workbook(
                 matches = db_lesson_keys.get((int(section_target[1]), school_lesson_key(lesson_name)), [])
                 if len(matches) > 1:
                     row.error("Ders", "Şubede aynı ders adına sahip birden fazla kayıt var.")
+                if len(matches) == 1:
+                    row.data["previous_weekly_hours"] = matches[0].weekly_hours
                 row.action = "Güncellenecek" if matches else "Yeni kayıt"
             else:
                 row.action = "Yeni kayıt"
@@ -615,6 +618,7 @@ def build_response(
             action=state.action,
             values={key: display_value(value) for key, value in state.values.items()},
             errors=state.errors,
+            previous_weekly_hours=state.data.get("previous_weekly_hours"),
         )
         for state in states
     ]
@@ -655,7 +659,7 @@ def clean_value(row: ImportRow, field: str) -> str:
 
 def apply_import(preview: ImportPreview, db: Database) -> None:
     term_id = preview.term_id
-    teachers = list(db.scalars(select(Teacher).order_by(Teacher.id).with_for_update()))
+    teachers = list(db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None)).order_by(Teacher.id).with_for_update()))
     teacher_by_key: dict[tuple[str, str], Teacher] = {
         (normalized(teacher.full_name), normalized(teacher.branch)): teacher
         for teacher in teachers

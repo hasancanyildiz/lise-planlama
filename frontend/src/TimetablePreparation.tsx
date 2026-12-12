@@ -3,6 +3,7 @@ import { api, errorMessage, HttpError } from './api'
 import type { LessonSlot, Term } from './calendarData'
 import TimetableDraft from './TimetableDraft'
 import TimetableWeek from './TimetableWeek'
+import TeacherTimetableImport from './TeacherTimetableImport'
 import type { TimetablePlacement } from './TimetableWeek'
 
 export type TimetableSourcePage = 'calendar' | 'sections' | 'teachers'
@@ -22,14 +23,14 @@ type FeasibilityReport = {
 }
 
 const sources: { page: TimetableSourcePage; label: string }[] = [
-  { page: 'calendar', label: 'Okul takvimi' },
-  { page: 'sections', label: 'Şubeler ve dersler' },
+  { page: 'calendar', label: 'Okul Takvimi' },
+  { page: 'sections', label: 'Şubeler Ve Dersler' },
   { page: 'teachers', label: 'Öğretmenler' },
 ]
 
 type PreparationProps = {
   onSessionExpired: () => void
-  onOpenSource: (page: TimetableSourcePage) => void
+  onOpenSource: (page: TimetableSourcePage, termId?: number) => void
 }
 
 function useRequestError(onSessionExpired: () => void) {
@@ -60,7 +61,7 @@ function TimetableDemo({ onSessionExpired }: Pick<PreparationProps, 'onSessionEx
 
   return (
     <section className="card section-lessons" aria-labelledby="timetable-demo-heading">
-      <h2 id="timetable-demo-heading">Deneme programı</h2>
+      <h2 id="timetable-demo-heading">Deneme Programı</h2>
       <p className="muted">9-A ve 9-B için örnek verilerle haftalık program oluştur. Sonuç yalnızca bu ekranda gösterilir.</p>
       <div>
         <button className="secondary" type="button" disabled={pending}
@@ -96,7 +97,7 @@ function TimetableFeasibility({ termId, onSessionExpired }: {
 
   return (
     <section className="section-lessons timetable-issues" aria-labelledby="timetable-feasibility-heading">
-      <h3 id="timetable-feasibility-heading">Zorunlu kurallar</h3>
+      <h3 id="timetable-feasibility-heading">Zorunlu Kurallar</h3>
       <div>
         <button className="primary" type="button" disabled={loading} onClick={() => {
           setReport(null)
@@ -140,7 +141,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
   return (
     <>
       <section className="card section-lessons" aria-labelledby="timetable-preflight-heading">
-        <h2 id="timetable-preflight-heading">Program verilerini kontrol et</h2>
+        <h2 id="timetable-preflight-heading">Program Verilerini Kontrol Et</h2>
         <div className="actions">
           <button className="secondary" type="button" disabled={loading} onClick={() => {
             setError('')
@@ -172,7 +173,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
                     <section className="timetable-issues" key={page}>
                       <h3>{label}</h3>
                       <ul>{issues.map(({ code, message }, index) => <li key={code + '-' + index}>{message}</li>)}</ul>
-                      <button className="text-button" type="button" onClick={() => onOpenSource(page)}>
+                      <button className="text-button" type="button" onClick={() => onOpenSource(page, term.id)}>
                         {label} ekranını aç
                       </button>
                     </section>
@@ -188,9 +189,10 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
   )
 }
 
-export default function TimetablePreparation(props: PreparationProps) {
+export default function TimetablePreparation({ preferredTermId, ...props }: PreparationProps & { preferredTermId: number | null }) {
   const [terms, setTerms] = useState<Term[] | null>(null)
-  const [termId, setTermId] = useState<number | null>(null)
+  const [termId, setTermId] = useState(preferredTermId)
+  const [importVersion, setImportVersion] = useState(0)
   const { error, reportError } = useRequestError(props.onSessionExpired)
   const term = terms?.find((item) => item.id === termId) ?? terms?.[0]
 
@@ -206,7 +208,7 @@ export default function TimetablePreparation(props: PreparationProps) {
 
   return (
     <main className="workspace calendar">
-      <h1>Ders programı</h1>
+      <h1>Ders Programı</h1>
       <TimetableDemo onSessionExpired={props.onSessionExpired} />
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
@@ -217,7 +219,10 @@ export default function TimetablePreparation(props: PreparationProps) {
                 {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
-            <TermPreflight key={term.id} term={term} {...props} />
+            <TeacherTimetableImport key={term.id} termId={term.id} onSessionExpired={props.onSessionExpired}
+              onOpenSections={() => props.onOpenSource('sections', term.id)}
+              onSaved={() => setImportVersion((version) => version + 1)} />
+            <TermPreflight key={term.id + '/' + importVersion} term={term} {...props} />
           </>
         ) : (
           <section className="card section-lessons">

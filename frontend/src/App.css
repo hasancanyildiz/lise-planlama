@@ -117,6 +117,17 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .admin-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .admin-grid > .roster { grid-column: 1 / -1; min-width: 0; }
 .roster-heading { align-items: center; justify-content: space-between; }
+.roster-tools { align-items: end; margin-block: 0.8rem; }
+.roster-tools label { flex: 1 1 15rem; min-width: 0; }
+.roster-footer { justify-content: flex-end; }
+.roster-row-actions { align-items: flex-start; }
+.roster-row-menu { margin: 0; }
+.roster-row-menu summary, .roster-disclosure > summary { cursor: pointer; font-weight: 650; }
+.roster-row-menu summary { padding: 0.55rem; }
+.roster-row-menu button { display: block; margin: 0.25rem 0; }
+.roster-disclosure > :not(summary) { margin-top: 0.75rem; }
+.roster-trash-actions { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.secondary.roster-danger { color: #9a322a; }
 .empty { padding-block: 1rem; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -132,12 +143,26 @@ td .secondary { white-space: nowrap; }
 
 .calendar { display: grid; gap: 1rem; align-content: start; }
 .calendar h1 { margin-bottom: 0; }
-.calendar > label { max-width: 25rem; }
 .calendar select { font: inherit; padding: 0.55rem; color: inherit; background: white; border: 1px solid #aebfb8; border-radius: 0.55rem; }
-.calendar-form, .calendar-slot { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 0.75rem; align-items: end; }
+.calendar-form, .calendar-slot { display: grid; gap: 0.75rem; align-items: end; }
+.calendar-form { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
+.calendar-slot { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; margin-bottom: 0.85rem; }
+.calendar-controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.calendar-controls label { flex: 1 1 13rem; max-width: 25rem; min-width: 0; }
+.calendar-footer { grid-column: 1 / -1; justify-content: flex-end; margin-top: 0.3rem; }
+.calendar-week { display: grid; gap: 0.85rem; }
+.calendar-week > p { margin: 0; }
+.calendar-week-summary { font-weight: 650; }
+.calendar-day-picker { max-width: 16rem; }
 .calendar-day { min-width: 0; margin: 0; padding: 0.85rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 .calendar-day legend { padding-inline: 0.3rem; font-weight: 650; }
-.calendar-slot { margin-bottom: 0.85rem; }
+.calendar-copy { border-bottom: 1px solid var(--line); padding: 0.45rem 0 0.85rem; }
+.calendar-copy summary { width: fit-content; cursor: pointer; font-weight: 650; }
+.calendar-targets { display: flex; flex-wrap: wrap; gap: 0.75rem; min-width: 0; margin: 0 0 0.85rem; padding: 0.4rem 0; border: 0; }
+.calendar-targets label { display: inline-flex; align-items: center; gap: 0.35rem; }
+.calendar-targets input { width: auto; margin: 0; }
+.calendar-delete { padding-top: 0.85rem; border-top: 1px solid var(--line); }
+.calendar-delete .secondary { color: #9a322a; }
 .availability-table-scroll { max-width: 100%; }
 .availability-table { min-width: 70rem; table-layout: fixed; }
 .availability-table th:first-child, .availability-table td:first-child { width: 11rem; }
@@ -154,6 +179,19 @@ td .secondary { white-space: nowrap; }
 .section-lessons h2, .section-lessons .message { margin-bottom: 0; }
 .lesson-form { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
 .section-copy { display: grid; grid-template-columns: minmax(0, 22rem) auto; gap: 0.75rem; align-items: end; justify-content: start; }
+.section-workspace { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
+.section-sidebar { display: grid; gap: 1rem; min-width: 0; }
+.section-group-list { display: grid; gap: 0.85rem; }
+.section-grade-group h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.section-sidebar .section-mobile-select { display: none; }
+.section-selection-actions { border-top: 1px solid var(--line); padding-top: 0.6rem; }
+.section-lesson-form, .section-lesson-rules, .section-template-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.section-next, .section-notice { align-items: center; justify-content: space-between; }
+.section-next { justify-content: flex-end; }
+.section-next p { flex: 1 1 16rem; margin: 0; }
+.section-notice { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+.section-notice p { margin: 0; }
+.section-trash-toolbar { margin-bottom: 0.85rem; }
 .lesson-help { grid-column: 1 / -1; }
 .duty-day-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
 .duty-place-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0.75rem; }
@@ -224,6 +262,9 @@ td .secondary { white-space: nowrap; }
 .file-template-card h2, .file-template-card p { margin: 0; }
 .file-template-card ul { margin: 0; padding-inline-start: 1.35rem; }
 .file-template-card form { max-width: 38rem; }
+.teacher-import-file { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.35rem; }
+.teacher-import-file span { min-width: 0; overflow-wrap: anywhere; }
+.teacher-import-remove { flex: none; min-width: 2.25rem; min-height: 2.25rem; padding: 0; color: #b42318; font-size: 1.25rem; line-height: 1; }
 .file-template-card select { font: inherit; padding: 0.55rem; color: inherit; background: white; border: 1px solid #aebfb8; border-radius: 0.55rem; }
 .file-preview { display: grid; gap: 0.75rem; }
 .file-preview h3, .file-preview .message { margin: 0; }
@@ -235,11 +276,16 @@ td .secondary { white-space: nowrap; }
 .file-preview-table table { min-width: 45rem; }
 .file-preview-table details summary { cursor: pointer; }
 .file-approval { display: grid; justify-items: start; gap: 0.75rem; }
+.section-file-approval button { justify-self: end; }
 .file-export-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 0.75rem; align-items: end; }
 
 @media (max-width: 48rem) {
-  .calendar-form, .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .calendar-form { grid-template-columns: minmax(0, 1fr); }
   .section-copy { grid-template-columns: 1fr; justify-content: stretch; }
+  .section-workspace, .section-lesson-form, .section-template-options { grid-template-columns: minmax(0, 1fr); }
+  .section-sidebar .section-group-list { display: none; }
+  .section-sidebar .section-mobile-select { display: grid; }
   .duty-place-fields { grid-template-columns: minmax(0, 1fr); }
   .duty-special-fields { grid-template-columns: minmax(0, 1fr); }
   .vacant-lesson-fields { grid-template-columns: minmax(0, 1fr); }

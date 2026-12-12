@@ -40,6 +40,7 @@ class Teacher(Base):
     max_weekly_lessons: Mapped[int | None] = mapped_column()
     target_weekly_lessons: Mapped[int | None] = mapped_column()
     generated_password_token: Mapped[str | None] = mapped_column(String(255))
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duty_exempt: Mapped[bool] = mapped_column(default=False, server_default=false())
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), unique=True

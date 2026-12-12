@@ -135,7 +135,7 @@ def save_place(
         raise HTTPException(409, "Bu dönemde aynı adlı bir nöbet yeri var.")
     if data.excluded_teacher_ids:
         teachers = (
-            select(Teacher.id).where(Teacher.id.in_(data.excluded_teacher_ids))
+            select(Teacher.id).where(Teacher.id.in_(data.excluded_teacher_ids), Teacher.deleted_at.is_(None))
             .order_by(Teacher.id).with_for_update(read=True, key_share=True)
         )
         if set(db.scalars(teachers)) != data.excluded_teacher_ids:

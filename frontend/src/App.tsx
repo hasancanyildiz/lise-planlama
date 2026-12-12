@@ -3,11 +3,11 @@ import type { FormEvent } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove } from './api'
 import type { Account, Teacher, TeacherCredentials } from './api'
 import SchoolCalendar from './SchoolCalendar'
+import type { Term } from './calendarData'
 import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
 import TeacherAccountImport from './TeacherAccountImport'
-import TeacherTimetableImport from './TeacherTimetableImport'
 import StaffAccounts from './StaffAccounts'
 import TeacherProgram from './TeacherProgram'
 import VacantLessons from './VacantLessons'
@@ -49,7 +49,7 @@ function Login({ onLogin, notice }: { onLogin: (account: Account) => void; notic
         <p>Öğretmen hesapları, ders ve nöbet programları için okulunuzun çalışma alanı.</p>
       </div>
       <section className="card login-card" aria-labelledby="login-heading">
-        <h2 id="login-heading">Hesabınıza giriş yapın</h2>
+        <h2 id="login-heading">Hesabınıza Giriş Yapın</h2>
         {notice && <p className="message success" role="status">{notice}</p>}
         <form onSubmit={submit}>
           <label>
@@ -102,7 +102,7 @@ function InitialTeacherPassword({ onSaved, onSessionExpired }: {
 
   return <main className="workspace">
     <section className="card teacher-password-card" aria-labelledby="initial-password-heading">
-      <h1 id="initial-password-heading">Kendi parolanızı belirleyin</h1>
+      <h1 id="initial-password-heading">Kendi Parolanızı Belirleyin</h1>
       <p>İdarenin verdiği geçici parolayı girin ve en az 12 karakterli yeni bir parola seçin.</p>
       <form onSubmit={(event) => void submit(event)}>
         <label>Geçici parola<input name="current_password" type="password" autoComplete="current-password" maxLength={128} required /></label>
@@ -225,13 +225,13 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
 
   const content = (
     <>
-      <h2 id="teacher-form-heading">{resetPassword ? 'Parolayı yenile' : teacher ? 'Hesap bağla' : 'Yeni öğretmen hesabı'}</h2>
+      <h2 id="teacher-form-heading">{resetPassword ? 'Parolayı Yenile' : teacher ? 'Hesap Bağla' : 'Yeni Öğretmen Hesabı'}</h2>
       {teacher && <p className="muted linked-teacher">{teacher.full_name} · {teacher.branch}</p>}
       <form onSubmit={submit} autoComplete="off">
         {!teacher && (
           <>
             <label>
-              Ad soyad
+              Ad Soyad
               <input name="full_name" maxLength={120} required />
             </label>
             <label>
@@ -239,23 +239,23 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
               <input name="branch" maxLength={80} required />
             </label>
             <label>
-              Telefon <span className="muted">(isteğe bağlı)</span>
+              Telefon (İsteğe Bağlı)
               <input name="phone" type="tel" maxLength={20} />
             </label>
-            <label>Haftalık hedef ders saati
+            <label>Haftalık Hedef Ders Saati
               <input name="target_weekly_lessons" type="number" min={0} max={2_147_483_647} step={1} required />
               <small className="muted">İlk üst sınır bu hedefle aynı olur. Düzenle ekranından ayrı ayarlanabilir.</small>
             </label>
           </>
         )}
         {!resetPassword && <label>
-          Kullanıcı adı
+          Kullanıcı Adı
           <input name="username" minLength={3} maxLength={50} required />
         </label>}
         <label className="checkbox-label">
           <input type="checkbox" checked={automaticPassword} disabled={pending}
             onChange={(event) => setAutomaticPassword(event.target.checked)} />
-          Otomatik parola oluştur
+          Otomatik Parola Oluştur
         </label>
         {automaticPassword ? <p className="muted">Oluşturulan parola 7 gün geçerli. Geçici Parolalar bölümünden görüntüleyebilir veya indirebilirsin.</p> : (
           <label>
@@ -269,11 +269,11 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
           <input type="password" name="admin_password" autoComplete="current-password" maxLength={128} required />
         </label>}
         {error && <p className="message error" role="alert">{error}</p>}
-        <div className="actions">
-          <button className="primary" disabled={pending}>
-            {pending ? 'Kaydediliyor…' : resetPassword ? 'Parolayı yenile' : 'Hesabı oluştur'}
-          </button>
+        <div className="actions roster-footer">
           <button className="secondary" type="button" onClick={onCancel} disabled={pending}>Vazgeç</button>
+          <button className="primary" disabled={pending}>
+            {pending ? 'Kaydediliyor…' : resetPassword ? 'Parolayı Yenile' : 'Hesabı Oluştur'}
+          </button>
         </div>
       </form>
     </>
@@ -321,7 +321,7 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
 
   return (
     <section className="card" aria-labelledby="teacher-edit-heading">
-      <h2 id="teacher-edit-heading">Öğretmeni düzenle</h2>
+      <h2 id="teacher-edit-heading">Öğretmeni Düzenle</h2>
       <form onSubmit={submit}>
         <label>Ad soyad<input name="full_name" defaultValue={teacher.full_name} maxLength={120} required /></label>
         <label>Branş<input name="branch" defaultValue={teacher.branch} maxLength={80} required /></label>
@@ -350,11 +350,17 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
   )
 }
 
-function AdminPanel({ onSessionExpired, canManageAccounts }: {
+function compareTeachers(first: Teacher, second: Teacher) {
+  return first.full_name.localeCompare(second.full_name, 'tr') || first.id - second.id
+}
+
+function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable }: {
   onSessionExpired: () => void
   canManageAccounts: boolean
+  onOpenTimetable: () => void
 }) {
   const accountForm = useRef<HTMLDivElement>(null)
+  const importSection = useRef<HTMLDivElement>(null)
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
   const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password'; teacher: Teacher } | null>(null)
   const [credentials, setCredentials] = useState<TeacherCredentials[] | null>(null)
@@ -362,11 +368,17 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [deleteError, setDeleteError] = useState('')
-  const [deletingId, setDeletingId] = useState<number | null>(null)
+  const [trash, setTrash] = useState<Teacher[] | null>(null)
+  const [trashBusy, setTrashBusy] = useState(false)
   const [exportingTeachers, setExportingTeachers] = useState(false)
   const [exportError, setExportError] = useState('')
   const [showAllTeachers, setShowAllTeachers] = useState(false)
   const [showCreateTeacher, setShowCreateTeacher] = useState(false)
+  const [showImport, setShowImport] = useState(false)
+  const [search, setSearch] = useState('')
+  const query = search.trim().toLocaleLowerCase('tr')
+  const matching = (teachers ?? []).filter((teacher) => [teacher.full_name, teacher.branch, teacher.username ?? '']
+    .some((field) => field.toLocaleLowerCase('tr').includes(query)))
   const teacherAccountCount = teachers?.filter((teacher) => teacher.username !== null).length ?? 0
 
   useEffect(() => {
@@ -376,9 +388,13 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
   }, [selection])
 
   useEffect(() => {
+    if (showImport) importSection.current?.focus()
+  }, [showImport])
+
+  useEffect(() => {
     const controller = new AbortController()
     void api<Teacher[]>('/api/teachers', { signal: controller.signal })
-      .then(setTeachers)
+      .then((data) => setTeachers(data.sort(compareTeachers)))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         if (error instanceof HttpError && error.status === 401) {
@@ -392,7 +408,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
 
   function saved(teacher: Teacher, message: string) {
     setTeachers((previous) => [...(previous ?? []).filter((item) => item.id !== teacher.id), teacher]
-      .sort((first, second) => first.full_name.localeCompare(second.full_name, 'tr')))
+      .sort(compareTeachers))
     setSelection(null)
     setNotice(teacher.full_name + message)
   }
@@ -400,31 +416,72 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
   function accountsSaved(accounts: Teacher[]) {
     const ids = new Set(accounts.map((teacher) => teacher.id))
     setTeachers((previous) => [...(previous ?? []).filter((teacher) => !ids.has(teacher.id)), ...accounts]
-      .sort((a, b) => a.full_name.localeCompare(b.full_name, 'tr')))
+      .sort(compareTeachers))
     setCredentials(null)
     setNotice(selection?.mode === 'password' ? 'Öğretmenin parolası yenilendi.' : `${accounts.length} öğretmen hesabı oluşturuldu.`)
     setSelection(null)
   }
 
-  async function removeTeacher(teacher: Teacher) {
-    if (deletingId !== null) return
-    const account = teacher.username ? ' Bağlı hesabın erişimi de sona erecek.' : ''
-    if (!window.confirm(`${teacher.full_name} silinsin mi?${account}`)) return
-    setDeletingId(teacher.id)
+  async function runTrashAction(action: () => Promise<void>) {
+    setTrashBusy(true)
     setDeleteError('')
     setNotice('')
-    try {
-      await remove('/api/teachers/' + teacher.id)
-      setTeachers((current) => current?.filter((item) => item.id !== teacher.id) ?? null)
-      setCredentials((current) => current?.filter((item) => item.id !== teacher.id) ?? null)
-      setSelection((current) => current?.teacher.id === teacher.id ? null : current)
-      setNotice(`${teacher.full_name} silindi.`)
-    } catch (failure) {
+    try { await action() } catch (failure) {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
       else setDeleteError(errorMessage(failure))
     } finally {
-      setDeletingId(null)
+      setTrashBusy(false)
     }
+  }
+
+  async function loadTrash() {
+    setTrash((await api<Teacher[]>('/api/teachers/trash')).sort(compareTeachers))
+  }
+
+  function removeTeachers(teacher?: Teacher) {
+    const selected = teacher ? [teacher] : teachers ?? []
+    if (trashBusy || !selected.length) return
+    const label = teacher ? teacher.full_name : selected.length + ' öğretmenin tamamı'
+    if (!window.confirm(label + ' çöp kutusuna taşınsın mı? Bağlı hesapların oturumları kapanır ve erişimleri geri yüklenene kadar durur.')) return
+    const ids = new Set(selected.map((item) => item.id))
+    void runTrashAction(async () => {
+      if (teacher) await remove('/api/teachers/' + teacher.id)
+      else await post('/api/teachers/trash/all', { teacher_ids: [...ids] })
+      setTeachers((current) => current?.filter((item) => !ids.has(item.id)) ?? null)
+      setCredentials(null)
+      setSelection((current) => current && ids.has(current.teacher.id) ? null : current)
+      if (trash !== null) await loadTrash()
+      setNotice(label + ' çöp kutusuna taşındı.')
+    })
+  }
+
+  function restoreFromTrash(teacher?: Teacher) {
+    if (trashBusy || !trash?.length) return
+    void runTrashAction(async () => {
+      const restored = teacher
+        ? [await post<Teacher>('/api/teachers/' + teacher.id + '/restore')]
+        : await post<Teacher[]>('/api/teachers/trash/restore-all', { teacher_ids: trash.map((item) => item.id) })
+      const ids = new Set(restored.map((item) => item.id))
+      setTeachers((current) => [...(current ?? []).filter((item) => !ids.has(item.id)), ...restored].sort(compareTeachers))
+      setTrash((current) => current?.filter((item) => !ids.has(item.id)) ?? null)
+      setNotice(teacher ? teacher.full_name + ' geri yüklendi.' : restored.length + ' öğretmen geri yüklendi.')
+    })
+  }
+
+  function emptyTrash() {
+    if (trashBusy || !trash?.length) return
+    const count = trash.length
+    if (!window.confirm(count + ' öğretmen kaydı ve bağlı öğretmen hesapları kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return
+    void runTrashAction(async () => {
+      try {
+        await post('/api/teachers/trash/empty', { teacher_ids: trash.map((item) => item.id) })
+      } catch (failure) {
+        if (failure instanceof HttpError && failure.status === 409) await loadTrash()
+        throw failure
+      }
+      setTrash([])
+      setNotice(count + ' öğretmen kaydı kalıcı olarak silindi.')
+    })
   }
 
   async function exportTeachers() {
@@ -464,7 +521,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
       else {
         if (passwordAction === 'reset' && failure instanceof HttpError && failure.status === 409) {
-          setTeachers(await api<Teacher[]>('/api/teachers'))
+          setTeachers((await api<Teacher[]>('/api/teachers')).sort(compareTeachers))
         }
         throw failure
       }
@@ -478,73 +535,53 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
 
   return (
     <main className="workspace">
-      <h1>Öğretmen hesapları</h1>
+      <h1>Öğretmenler</h1>
       {notice && <p className="message success" role="status">{notice}</p>}
       {deleteError && <p className="message error" role="alert">{deleteError}</p>}
-      {canManageAccounts && <section className="card section-lessons">
-        <h2>Geçici parolalar</h2>
-        {credentials?.length === 0 && <p className="muted">
-          Görüntülenebilen geçici parola yok. Bir öğretmen için Parolayı yenile düğmesini kullanıp Otomatik parola oluştur seçeneğini işaretli bırakın.
-        </p>}
-        {credentials && credentials.length > 0 && <>
-        <p className="muted">Uygulamanın oluşturduğu ve hâlâ geçerli olan geçici parolalar.</p>
-        <div className="table-scroll"><table>
-          <thead><tr><th scope="col">Öğretmen</th><th scope="col">Kullanıcı adı</th><th scope="col">Parola</th></tr></thead>
-          <tbody>{credentials.map((item) => <tr key={item.id}>
-            <td>{item.full_name}</td><td>{item.username}</td><td><code>{item.temporary_password}</code></td>
-          </tr>)}</tbody>
-        </table></div>
-        </>}
-        <div className="actions"><button type="button" className="secondary" aria-expanded={credentials !== null}
-          onClick={() => credentials ? setCredentials(null) : setPasswordAction('show')}>
-          {credentials ? 'Parolaları gizle' : 'Parolaları göster'}
-        </button>
-          <button type="button" className="secondary" aria-haspopup="dialog"
-            onClick={() => setPasswordAction('export')}>
-            Öğretmen Parolalarını Excel’e İndir
-          </button>
-          <button type="button" className="secondary" aria-haspopup="dialog" disabled={!teacherAccountCount}
-            onClick={() => setPasswordAction('reset')}>
-            Tüm Öğretmenlere Rastgele Parola Oluştur
-          </button>
-        </div>
-      </section>}
       {passwordAction && <AdminPasswordDialog action={passwordAction} teacherCount={teacherAccountCount}
         onConfirm={confirmPasswordAction} onCancel={() => setPasswordAction(null)} />}
       <div className="admin-grid">
         <section className="card roster" aria-labelledby="roster-heading">
           <div className="actions roster-heading">
-            <h2 id="roster-heading">Öğretmenler</h2>
-            {canManageAccounts && <button type="button" className="primary" aria-haspopup="dialog"
-              onClick={() => setShowCreateTeacher(true)}>Yeni Öğretmen Hesabı</button>}
+            <h2 id="roster-heading">Öğretmen Listesi</h2>
+            {canManageAccounts && <div className="actions">
+              <button type="button" className="secondary" aria-expanded={showImport} aria-controls={showImport ? 'teacher-account-import' : undefined}
+                onClick={() => setShowImport((open) => !open)}>Excel’den Öğretmen Ekle</button>
+              <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setShowCreateTeacher(true)}>
+                + Yeni Öğretmen Hesabı
+              </button>
+            </div>}
           </div>
-          <div className="actions">
-            <button type="button" className="secondary" disabled={!teachers?.length || exportingTeachers || deletingId !== null}
+          {!!teachers?.length && <div className="actions roster-tools">
+            <label>Öğretmen Ara<input type="search" value={search} placeholder="Ad soyad, branş veya kullanıcı adı"
+              onChange={(event) => { setSearch(event.target.value); setShowAllTeachers(false) }} /></label>
+            <button type="button" className="secondary" disabled={exportingTeachers || trashBusy}
               onClick={() => void exportTeachers()}>
-              {exportingTeachers ? 'Excel hazırlanıyor…' : 'Öğretmen listesini Excel olarak indir'}
+              {exportingTeachers ? 'Excel hazırlanıyor…' : 'Öğretmen Listesini Excel’e İndir'}
             </button>
-            {(teachers?.length ?? 0) > 10 && (
+            {matching.length > 10 && (
               <button type="button" className="secondary" aria-expanded={showAllTeachers} aria-controls="teacher-roster-table"
                 onClick={() => setShowAllTeachers((visible) => !visible)}>
-                {showAllTeachers ? 'İlk 10 öğretmeni göster' : `Tüm öğretmenleri göster (${teachers?.length})`}
+                {showAllTeachers ? 'İlk 10 Öğretmeni Göster' : `Tümünü Göster (${matching.length})`}
               </button>
             )}
-          </div>
+          </div>}
           {exportError && <p className="message error" role="alert">{exportError}</p>}
           {error ? <p className="message error" role="alert">{error}</p>
             : teachers === null ? <p className="muted" role="status">Yükleniyor…</p>
             : teachers.length === 0 ? <p className="muted empty">Henüz öğretmen kaydı yok.</p>
+            : matching.length === 0 ? <p className="muted empty" role="status">Aramayla eşleşen öğretmen bulunamadı.</p>
             : (
               <div className="table-scroll" role="region" aria-label="Öğretmen listesi" tabIndex={0}>
                 <table id="teacher-roster-table">
                     <thead>
                       <tr>
-                        <th scope="col">Ad soyad</th><th scope="col">Branş</th><th scope="col">Kullanıcı adı</th>
-                        <th scope="col">Hedef saat</th><th scope="col">Ders sınırı</th><th scope="col">Nöbet</th><th scope="col">İşlem</th>
+                        <th scope="col">Ad Soyad</th><th scope="col">Branş</th><th scope="col">Kullanıcı Adı</th>
+                        <th scope="col">Hedef Saat</th><th scope="col">Ders Sınırı</th><th scope="col">Nöbet</th><th scope="col">İşlem</th>
                       </tr>
                     </thead>
                   <tbody>
-                    {(showAllTeachers ? teachers : teachers.slice(0, 10)).map((teacher) => (
+                    {(showAllTeachers ? matching : matching.slice(0, 10)).map((teacher) => (
                       <tr key={teacher.id}>
                         <td>{teacher.full_name}</td>
                         <td>{teacher.branch}</td>
@@ -554,7 +591,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
                               setNotice('')
                               setSelection({ mode: 'link', teacher })
                             }}>
-                              Hesap bağla
+                              Hesap Bağla
                             </button>
                           ) : '—')}
                         </td>
@@ -562,16 +599,24 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
                         <td>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
                         <td>{teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
                         <td>
-                          <div className="actions">
-                            <button className="secondary" type="button" aria-label={teacher.full_name + ' bilgilerini düzenle'}
-                              onClick={() => { setNotice(''); setSelection({ mode: 'edit', teacher }) }}>Düzenle</button>
+                          <div className="actions roster-row-actions">
                             <button className="secondary" type="button" aria-label={teacher.full_name + ' programı ve uygunluğu'}
-                              onClick={() => { setNotice(''); setSelection({ mode: 'availability', teacher }) }}>Program ve uygunluk</button>
-                            {canManageAccounts && teacher.username && <button className="secondary" type="button"
-                              onClick={() => { setNotice(''); setSelection({ mode: 'password', teacher }) }}>Parolayı yenile</button>}
-                            {canManageAccounts && <button className="secondary" type="button" disabled={deletingId !== null}
-                              aria-label={teacher.full_name + ' kaydını sil'}
-                              onClick={() => void removeTeacher(teacher)}>{deletingId === teacher.id ? 'Siliniyor…' : 'Sil'}</button>}
+                              onClick={() => { setNotice(''); setSelection({ mode: 'availability', teacher }) }}>Program Ve Uygunluk</button>
+                            <details className="roster-row-menu">
+                              <summary aria-label={teacher.full_name + ' işlemleri'}>İşlemler</summary>
+                              <button className="secondary" type="button" onClick={(event) => {
+                                event.currentTarget.closest('details')?.removeAttribute('open')
+                                setNotice('')
+                                setSelection({ mode: 'edit', teacher })
+                              }}>Düzenle</button>
+                              {canManageAccounts && teacher.username && <button className="secondary" type="button" onClick={(event) => {
+                                event.currentTarget.closest('details')?.removeAttribute('open')
+                                setNotice('')
+                                setSelection({ mode: 'password', teacher })
+                              }}>Parolayı Yenile</button>}
+                              {canManageAccounts && <button className="secondary roster-danger" type="button" disabled={trashBusy}
+                                aria-label={teacher.full_name + ' kaydını sil'} onClick={() => removeTeachers(teacher)}>Sil</button>}
+                            </details>
                           </div>
                         </td>
                       </tr>
@@ -597,8 +642,66 @@ function AdminPanel({ onSessionExpired, canManageAccounts }: {
           setShowCreateTeacher(false)
           accountsSaved([teacher])
         }} onCancel={() => setShowCreateTeacher(false)} />}
-      {canManageAccounts && <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />}
-      <TeacherTimetableImport onSessionExpired={onSessionExpired} />
+      {canManageAccounts && showImport && <div id="teacher-account-import" ref={importSection} tabIndex={-1}>
+        <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />
+      </div>}
+      {canManageAccounts && <>
+        <details className="card roster-disclosure" onToggle={(event) => {
+          if (!event.currentTarget.open) setCredentials(null)
+        }}>
+          <summary>Geçici Parolalar</summary>
+          <p className="muted">Geçici parolalar 7 gün geçerlidir. Öğretmen kendi parolasını belirlediğinde geçici parola burada görünmez.</p>
+          {credentials?.length === 0 && <p className="muted">Görüntülenebilen geçici parola yok.</p>}
+          {credentials && credentials.length > 0 && <div className="table-scroll"><table>
+            <thead><tr><th scope="col">Öğretmen</th><th scope="col">Kullanıcı Adı</th><th scope="col">Parola</th></tr></thead>
+            <tbody>{credentials.map((item) => <tr key={item.id}>
+              <td>{item.full_name}</td><td>{item.username}</td><td><code>{item.temporary_password}</code></td>
+            </tr>)}</tbody>
+          </table></div>}
+          <div className="actions">
+            <button type="button" className="secondary" aria-expanded={credentials !== null}
+              onClick={() => credentials ? setCredentials(null) : setPasswordAction('show')}>
+              {credentials ? 'Parolaları Gizle' : 'Parolaları Göster'}
+            </button>
+            <button type="button" className="secondary" aria-haspopup="dialog"
+              onClick={() => setPasswordAction('export')}>Excel’e İndir</button>
+            <button type="button" className="secondary" aria-haspopup="dialog" disabled={!teacherAccountCount || trashBusy}
+              onClick={() => setPasswordAction('reset')}>Tüm Parolaları Yenile</button>
+          </div>
+        </details>
+        <section className="card">
+          <details className="roster-disclosure" onToggle={(event) => {
+            if (event.currentTarget.open && !trashBusy) void runTrashAction(loadTrash)
+          }}>
+            <summary>Öğretmen Çöp Kutusu{trash && (' (' + trash.length + ')')}</summary>
+            {trash === null && <p className="muted">{trashBusy ? 'Yükleniyor…' : 'Çöp kutusunu yüklemek için yeniden açın.'}</p>}
+            {trash?.length === 0 && <p className="muted">Çöp kutusu boş.</p>}
+            {!!trash?.length && <>
+              <div className="actions">
+                <button type="button" className="secondary" disabled={trashBusy}
+                  onClick={() => restoreFromTrash()}>Tümünü Geri Yükle</button>
+                <button type="button" className="secondary roster-danger" disabled={trashBusy}
+                  onClick={emptyTrash}>Çöp Kutusunu Boşalt</button>
+              </div>
+              <div className="table-scroll"><table>
+                <thead><tr><th scope="col">Ad Soyad</th><th scope="col">Branş</th><th scope="col">Kullanıcı Adı</th><th scope="col">İşlem</th></tr></thead>
+                <tbody>{trash.map((teacher) => <tr key={teacher.id}>
+                  <td>{teacher.full_name}</td><td>{teacher.branch}</td><td>{teacher.username ?? '—'}</td>
+                  <td><button type="button" className="secondary" disabled={trashBusy} onClick={() => restoreFromTrash(teacher)}
+                    aria-label={teacher.full_name + ' kaydını geri yükle'}>Geri Yükle</button></td>
+                </tr>)}</tbody>
+              </table></div>
+            </>}
+          </details>
+          {!!teachers?.length && <div className="actions roster-trash-actions">
+            <button type="button" className="secondary roster-danger" disabled={trashBusy}
+              onClick={() => removeTeachers()}>Tüm Öğretmenleri Sil</button>
+          </div>}
+        </section>
+      </>}
+      {!!teachers?.length && <div className="actions roster-footer">
+        <button type="button" className="primary" onClick={onOpenTimetable}>Ders Programına Git</button>
+      </div>}
     </main>
   )
 }
@@ -634,12 +737,30 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff'>('teachers')
+  const [adminPage, setAdminPage] = useState<TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | null>(null)
+  const [setupTermId, setSetupTermId] = useState<number | null>(null)
   const canManageAccounts = account?.role === 'admin'
   const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
   const handleExpired = useCallback(() => {
     setAccount(null)
   }, [])
+
+  useEffect(() => {
+    if (!canPlan || adminPage !== null) return
+    const controller = new AbortController()
+    void api<Term[]>('/api/terms', { signal: controller.signal })
+      .then((terms) => {
+        if (!controller.signal.aborted) {
+          setAdminPage((page) => page ?? (terms.length ? 'teachers' : 'calendar'))
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        if (error instanceof HttpError && error.status === 401) handleExpired()
+        else setAdminPage((page) => page ?? 'teachers')
+      })
+    return () => controller.abort()
+  }, [adminPage, canPlan, handleExpired])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -668,6 +789,11 @@ function App() {
     }
   }
 
+  function openPlanningPage(page: TimetableSourcePage, termId?: number) {
+    if (termId !== undefined) setSetupTermId(termId)
+    setAdminPage(page)
+  }
+
   return (
     <div className="page">
       {account === undefined ? (
@@ -678,7 +804,8 @@ function App() {
           <Login notice={loginNotice} onLogin={(signedIn) => {
             setStartupError('')
             setLoginNotice('')
-            setAdminPage('teachers')
+            setAdminPage(null)
+            setSetupTermId(null)
             setAccount(signedIn)
           }} />
         </>
@@ -688,12 +815,12 @@ function App() {
             <span className="brand">Lise Planlama</span>
             {canPlan && (
               <nav className="actions" aria-label="Yönetim">
-                <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
                 <button type="button" className={adminPage === 'calendar' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'calendar'} onClick={() => setAdminPage('calendar')}>Okul Takvimi</button>
                 <button type="button" className={adminPage === 'sections' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'sections'} onClick={() => setAdminPage('sections')}>Şubeler Ve Dersler</button>
+                <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'teachers'} onClick={() => setAdminPage('teachers')}>Öğretmenler</button>
                 <button type="button" className={adminPage === 'timetable' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'timetable'} onClick={() => setAdminPage('timetable')}>Ders Programı</button>
                 <button type="button" className={adminPage === 'duty' ? 'primary' : 'secondary'}
@@ -715,21 +842,26 @@ function App() {
           </header>
           {logoutError && <p className="startup-error message error" role="alert">{logoutError}</p>}
           {canPlan
-            ? adminPage === 'calendar'
-              ? <SchoolCalendar onSessionExpired={handleExpired} />
+            ? adminPage === null
+              ? <main className="workspace"><p role="status">Çalışma alanı yükleniyor…</p></main>
+              : adminPage === 'calendar'
+              ? <SchoolCalendar onSessionExpired={handleExpired} preferredTermId={setupTermId}
+                  onOpenSections={(termId) => openPlanningPage('sections', termId)} />
               : adminPage === 'sections'
-                ? <Sections onSessionExpired={handleExpired} />
+                ? <Sections onSessionExpired={handleExpired} preferredTermId={setupTermId}
+                    onOpenCalendar={() => setAdminPage('calendar')} onOpenTeachers={(termId) => openPlanningPage('teachers', termId)} />
                 : adminPage === 'duty'
                   ? <DutySettings onSessionExpired={handleExpired} />
                   : adminPage === 'timetable'
-                    ? <TimetablePreparation onSessionExpired={handleExpired} onOpenSource={setAdminPage} />
+                    ? <TimetablePreparation onSessionExpired={handleExpired} preferredTermId={setupTermId} onOpenSource={openPlanningPage} />
                     : adminPage === 'vacant-lessons'
                       ? <VacantLessons onSessionExpired={handleExpired} />
                       : adminPage === 'files'
                         ? <Files onSessionExpired={handleExpired} />
                         : adminPage === 'staff' && canManageAccounts
                           ? <StaffAccounts onSessionExpired={handleExpired} />
-                          : <AdminPanel onSessionExpired={handleExpired} canManageAccounts={canManageAccounts} />
+                          : <AdminPanel onSessionExpired={handleExpired} canManageAccounts={canManageAccounts}
+                              onOpenTimetable={() => setAdminPage('timetable')} />
             : account.password_change_required ? <InitialTeacherPassword onSessionExpired={handleExpired}
               onSaved={() => {
                 setLoginNotice('Parolanız güncellendi. Yeni parolanızla giriş yapın.')

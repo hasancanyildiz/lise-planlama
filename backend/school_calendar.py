@@ -83,24 +83,27 @@ def list_terms(db: Database) -> list[TermRead]:
 
 
 @router.post("", status_code=201, dependencies=write_access)
-def create_term(data: TermCreate, db: Database) -> TermRead:
+def create_term(data: TermCreate, db: Database, use_default_lesson_slots: bool = True) -> TermRead:
     term = SchoolTerm(**term_values(data))
     db.add(term)
     db.flush()
     db.add_all(Section(term_id=term.id, name=name) for name in DEFAULT_SECTION_NAMES)
     db.add_all(DutyPlace(term_id=term.id, name=name, required_teachers=count)
                for name, count in DEFAULT_DUTY_PLACES)
-    db.add_all([
-        LessonSlot(
-            term_id=term.id, weekday=weekday, period_number=period,
-            start_time=start, end_time=end,
-        )
-        for weekday in range(1, 6)
-        for period, (start, end) in enumerate(DEFAULT_LESSON_PERIODS, start=1)
-    ])
+    if use_default_lesson_slots:
+        db.add_all(LessonSlot(term_id=term.id, **slot.model_dump()) for slot in default_lesson_slots())
     result = TermRead.model_validate(term)
     db.commit()
     return result
+
+
+@router.get("/default-lesson-slots")
+def default_lesson_slots() -> list[SlotInput]:
+    return [
+        SlotInput(weekday=weekday, period_number=period, start_time=start, end_time=end)
+        for weekday in range(1, 6)
+        for period, (start, end) in enumerate(DEFAULT_LESSON_PERIODS, start=1)
+    ]
 
 
 @router.put("/{term_id}", dependencies=write_access)
@@ -160,10 +163,17 @@ def validate_week(slots: list[SlotInput]) -> dict[tuple[int, int], SlotInput]:
 
 
 @router.put("/{term_id}/lesson-slots", dependencies=write_access)
-def save_lesson_slots(term_id: int, data: WeekInput, db: Database) -> list[SlotRead]:
+def save_lesson_slots(
+    term_id: int, data: WeekInput, db: Database, only_if_empty: bool = False,
+) -> list[SlotRead]:
     requested = validate_week(data.slots)
     get_term(db, term_id, lock=True)
     existing = {(slot.weekday, slot.period_number): slot for slot in term_slots(db, term_id)}
+    if only_if_empty and existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Bu dönemin saatleri başka bir oturumda kaydedildi. Güncel saatleri görmek için sayfayı yenileyin.",
+        )
 
     for key, slot in existing.items():
         if key not in requested:

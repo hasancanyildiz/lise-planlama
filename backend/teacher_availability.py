@@ -53,11 +53,11 @@ def availability_confirmation(db: Database, teacher_id: int, term_id: int) -> Av
 def require_teacher_and_term(
     db: Database, teacher_id: int, term_id: int, *, lock_term: bool = False
 ) -> None:
-    if db.get(Teacher, teacher_id) is None:
-        raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
-
     if db.get(SchoolTerm, term_id, with_for_update=lock_term) is None:
         raise HTTPException(status_code=404, detail="Dönem bulunamadı.")
+    teacher = db.get(Teacher, teacher_id, with_for_update=lock_term)
+    if teacher is None or teacher.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
 
 
 def term_preferences(

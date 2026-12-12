@@ -8,6 +8,7 @@ type PreviewRow = {
   action: string
   values: Record<string, string>
   errors: string[]
+  previous_weekly_hours: number | null
 }
 
 type ImportPreview = {
@@ -29,6 +30,8 @@ type ImportConfirmResponse = {
   counts: ImportPreview['counts'] | null
 }
 
+const initialPreviewRows = 10
+
 export default function SchoolDataImport({ termId, onImported, onSessionExpired }: {
   termId: number
   onImported: () => void
@@ -43,6 +46,26 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
   const [downloadError, setDownloadError] = useState('')
   const [fileMessage, setFileMessage] = useState('')
   const [fileError, setFileError] = useState('')
+  const [showAllRows, setShowAllRows] = useState(false)
+  const rows = preview?.rows ?? []
+  const invalidRows = rows.filter((row) => row.errors.length > 0)
+  const validRows = rows.filter((row) => row.errors.length === 0)
+  const orderedRows = [...invalidRows, ...validRows]
+  const visibleRows = showAllRows ? orderedRows : orderedRows.slice(0, initialPreviewRows)
+  const newSections = validRows.filter((row) => row.sheet === 'Subeler' && row.action === 'Yeni kayıt')
+  const newLessons = validRows.filter((row) => row.sheet === 'Dersler' && row.action === 'Yeni kayıt')
+  const hourChanges = validRows.filter((row) => row.previous_weekly_hours != null
+    && row.previous_weekly_hours !== Number(row.values['Haftalık Saat']))
+
+  function chooseFile(nextFile: File | null) {
+    setFile(nextFile)
+    setFileError('')
+    setFileMessage('')
+    setPreview(null)
+    setShowAllRows(false)
+    setApproved(false)
+    setImportResult(null)
+  }
 
   function handleError(cause: unknown) {
     if (cause instanceof HttpError && cause.status === 401) onSessionExpired()
@@ -72,6 +95,7 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
     }
     setPending(true)
     setPreview(null)
+    setShowAllRows(false)
     setApproved(false)
     setImportResult(null)
     setFileMessage('')
@@ -104,13 +128,16 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
       setImportResult(result)
       if (result.status === 'review_required' && result.preview) {
         setPreview(result.preview)
+        setShowAllRows(false)
         setApproved(false)
         setFileMessage(result.message)
       } else if (result.status === 'validation_failed' && result.preview) {
         setPreview(result.preview)
+        setShowAllRows(false)
         setApproved(false)
         setFileError(result.message)
       } else {
+        setFile(null)
         setPreview(null)
         setApproved(false)
         setFileMessage(result.message)
@@ -125,9 +152,9 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
 
   return (
     <section className="card file-template-card" aria-labelledby="upload-heading">
-      <h2 id="upload-heading">Excel'den şube ve ders yükle</h2>
+      <h2 id="upload-heading">Excel'den Şube Ve Ders Yükle</h2>
       <div><button className="secondary" type="button" onClick={() => void downloadTemplate()} disabled={pending}>
-        Boş şube ve ders şablonunu indir
+        Boş Şube Ve Ders Şablonunu İndir
       </button></div>
       {downloadError && <p className="message error" role="alert">{downloadError}</p>}
       {downloadMessage && <p className="message success" role="status">{downloadMessage}</p>}
@@ -140,22 +167,24 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
       </ul>
       <p className="muted">Sınıf programı raporundan şube, ders ve haftalık ders saati aktarılır. Rapordaki öğretmen adları önizlemede gösterilir. Atamaları Öğretmenler ekranından yapabilirsiniz.</p>
       <form onSubmit={(event) => void inspectFile(event)}>
-        <label>
-          Excel çalışma kitabı
-          <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            disabled={pending}
-            onChange={(event) => {
-              setFile(event.currentTarget.files?.[0] ?? null)
-                setFileError('')
-                setFileMessage('')
-              setPreview(null)
-              setApproved(false)
-              setImportResult(null)
-            }} required />
-          <small className="muted">Yalnızca .xlsx, en fazla 5 MB.</small>
-        </label>
+        {file ? (
+          <div>
+            <span>Excel Çalışma Kitabı</span>
+            <div className="teacher-import-file">
+              <span>{file.name}</span>
+              <button className="secondary teacher-import-remove" type="button" disabled={pending}
+                aria-label="Seçili Dosyayı Kaldır" onClick={() => chooseFile(null)}>×</button>
+            </div>
+          </div>
+        ) : (
+          <label>Excel Çalışma Kitabı
+            <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              disabled={pending} onChange={(event) => chooseFile(event.currentTarget.files?.[0] ?? null)} required />
+            <small className="muted">Yalnızca .xlsx, en fazla 5 MB.</small>
+          </label>
+        )}
         <button className="primary" disabled={pending || !file}>
-          {pending ? 'Dosya kontrol ediliyor…' : 'Dosyayı doğrula ve önizle'}
+          {pending ? 'Dosya kontrol ediliyor…' : 'Dosyayı Doğrula Ve Önizle'}
         </button>
       </form>
       {fileError && <p className="message error" role="alert">{fileError}</p>}
@@ -172,48 +201,58 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
               ? preview.needs_review
                 ? 'Güncel önizleme kontrolleri geçti. Bu son bilgileri inceleyip tekrar onaylayın.'
                 : 'Kontroller geçti. Bu aşamada hiçbir kayıt kaydedilmedi.'
-              : 'Hataları düzeltip dosyayı yeniden yükleyin. Bu aşamada hiçbir kayıt kaydedilmedi.'}
+              : 'Aktarım bekliyor. Aşağıdaki eksikleri ve hataları Excel’de düzeltip dosyayı yeniden önizleyin.'}
           </p>
           <dl className="file-preview-counts">
             <div><dt>Satır</dt><dd>{preview.counts.total}</dd></div>
             <div><dt>Geçerli</dt><dd>{preview.counts.valid}</dd></div>
             <div><dt>Hatalı</dt><dd>{preview.counts.invalid}</dd></div>
-            <div><dt>Yeni</dt><dd>{preview.counts.new}</dd></div>
-            <div><dt>Güncellenecek</dt><dd>{preview.counts.updates}</dd></div>
-            <div><dt>Mevcut</dt><dd>{preview.counts.unchanged}</dd></div>
+            <div><dt>Yeni Şube</dt><dd>{newSections.length}</dd></div>
+            <div><dt>Yeni Ders</dt><dd>{newLessons.length}</dd></div>
+            <div><dt>Saati Değişecek Ders</dt><dd>{hourChanges.length}</dd></div>
           </dl>
           {preview.issues.length > 0 && <ul className="file-preview-issues">
             {preview.issues.map((issue) => <li key={issue}>{issue}</li>)}
           </ul>}
-          {preview.rows.length > 0 && <div className="table-scroll file-preview-table">
+          {rows.length > initialPreviewRows && <div className="actions roster-heading">
+            <p className="muted">{rows.length} satırdan {visibleRows.length} tanesi gösteriliyor.</p>
+            <button className="secondary" type="button" aria-expanded={showAllRows} aria-controls="school-import-preview-rows"
+              onClick={() => setShowAllRows((all) => !all)}>
+              {showAllRows ? 'İlk 10 Satırı Göster' : 'Tüm Satırları Göster'}
+            </button>
+          </div>}
+          {rows.length > 0 && <div className="table-scroll file-preview-table" id="school-import-preview-rows">
             <table>
-              <thead><tr><th>Sayfa / Satır</th><th>İşlem</th><th>Veri ve doğrulama sonucu</th></tr></thead>
-              <tbody>{preview.rows.map((row) => (
-                <tr key={(row.values['Kaynak Sayfa'] ?? row.sheet) + '-' + row.row}>
+              <thead><tr><th>Sayfa / Satır</th><th>Şube Ve Ders</th><th>İşlem</th><th>Doğrulama Sonucu</th></tr></thead>
+              <tbody>{visibleRows.map((row) => (
+                <tr key={row.sheet + '-' + (row.values['Kaynak Sayfa'] ?? '') + '-' + row.row}>
                   <td>{row.values['Kaynak Sayfa'] ?? row.sheet} · {row.row}</td>
+                  <td>{[row.values['Şube'], row.values['Ders'] || row.values['Ad Soyad']].filter(Boolean).join(' · ') || '—'}</td>
                   <td>{row.action}</td>
                   <td>
+                    {row.errors.length > 0 && <ul className="file-preview-issues">
+                      {row.errors.map((issue, index) => <li key={index}>{issue}</li>)}
+                    </ul>}
+                    {row.previous_weekly_hours != null && row.previous_weekly_hours !== Number(row.values['Haftalık Saat'])
+                      && row.errors.length === 0 && <p>Haftalık saat {row.previous_weekly_hours} → {row.values['Haftalık Saat']}</p>}
                     <details>
-                      <summary>{row.errors.length ? `${row.errors.length} hata` : 'Alanları göster'}</summary>
+                      <summary>Alanları Göster</summary>
                       <dl className="file-preview-values">
                         {Object.entries(row.values).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value || '—'}</dd></div>)}
                       </dl>
-                      {row.errors.length > 0 && <ul className="file-preview-issues">
-                        {row.errors.map((issue) => <li key={issue}>{issue}</li>)}
-                      </ul>}
                     </details>
                   </td>
                 </tr>
               ))}</tbody>
             </table>
           </div>}
-          {preview.can_confirm && <div className="file-approval">
+          {preview.can_confirm && <div className="file-approval section-file-approval">
             <label className="checkbox-label">
               <input type="checkbox" checked={approved} onChange={(event) => setApproved(event.target.checked)} />
               Önizlemedeki kayıtları seçilen döneme ekleme ve güncelleme işlemini onaylıyorum.
             </label>
             <button className="primary" type="button" disabled={!approved || pending} onClick={() => void confirmImport()}>
-              {pending ? 'İçe aktarılıyor…' : 'Onayla ve içe aktar'}
+              {pending ? 'İçe aktarılıyor…' : 'Onayla Ve İçe Aktar'}
             </button>
           </div>}
         </section>

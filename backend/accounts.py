@@ -290,10 +290,11 @@ def list_teachers(db: Database, response: Response) -> list[TeacherView]:
     return teacher_profiles(db)
 
 
-def teacher_profiles(db: Database) -> list[TeacherView]:
+def teacher_profiles(db: Database, *, in_trash: bool = False) -> list[TeacherView]:
     rows = db.execute(
         select(Teacher, User.username)
         .outerjoin(User, Teacher.user_id == User.id)
+        .where(Teacher.deleted_at.is_not(None) if in_trash else Teacher.deleted_at.is_(None))
         .order_by(Teacher.full_name, Teacher.id)
     )
     return [teacher_view(teacher, username) for teacher, username in rows]
@@ -378,7 +379,7 @@ def generated_teacher_credentials(db: Database) -> list[TeacherCredentials]:
     now = datetime.now(timezone.utc)
     rows = db.execute(
         select(Teacher, User.username).join(User, Teacher.user_id == User.id)
-        .where(User.role == "teacher", Teacher.generated_password_token.is_not(None),
+        .where(User.role == "teacher", Teacher.deleted_at.is_(None), Teacher.generated_password_token.is_not(None),
                or_(User.temporary_password_expires_at.is_(None), User.temporary_password_expires_at > now))
         .order_by(Teacher.full_name, Teacher.id)
     ).all()
@@ -429,7 +430,7 @@ def create_teacher(data: NewTeacher, db: Database, response: Response) -> Teache
 @router.post("/teachers/{teacher_id}/account", status_code=201, dependencies=admin_access + app_request)
 def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Database, response: Response) -> TeacherView:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
-    if teacher is None:
+    if teacher is None or teacher.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
     if teacher.user_id is not None:
         raise HTTPException(status_code=409, detail="Bu öğretmenin zaten bir hesabı var.")
@@ -449,7 +450,7 @@ def reset_teacher_password(
 ) -> TeacherView:
     confirm_admin_password(db, request, admin, data.admin_password)
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
-    user = db.get(User, teacher.user_id, with_for_update=True) if teacher and teacher.user_id else None
+    user = db.get(User, teacher.user_id, with_for_update=True) if teacher and teacher.deleted_at is None and teacher.user_id else None
     if user is None or user.role != "teacher":
         raise HTTPException(404, "Öğretmenin bağlı hesabı bulunamadı.")
     generated = token_urlsafe(18) if data.password is None else None
@@ -482,7 +483,7 @@ def reset_all_teacher_passwords(
     response.headers["Cache-Control"] = "no-store"
     teachers = list(db.scalars(
         select(Teacher).join(User, Teacher.user_id == User.id)
-        .where(User.role == "teacher").order_by(Teacher.id).with_for_update(of=Teacher)
+        .where(User.role == "teacher", Teacher.deleted_at.is_(None)).order_by(Teacher.id).with_for_update(of=Teacher)
     ))
     if len(teachers) != data.expected_count:
         raise HTTPException(409, "Öğretmen hesabı sayısı değişti. Listeyi yenileyip yeniden onaylayın.")
@@ -517,7 +518,7 @@ def update_teacher(
 ) -> TeacherView:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
 
-    if teacher is None:
+    if teacher is None or teacher.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
 
     target = data.target_weekly_lessons if "target_weekly_lessons" in data.model_fields_set else teacher.target_weekly_lessons
@@ -537,29 +538,111 @@ def update_teacher(
     return teacher_view(teacher, user.username if user is not None else None)
 
 
+@router.get("/teachers/trash", dependencies=admin_access)
+def list_teacher_trash(db: Database, response: Response) -> list[TeacherView]:
+    response.headers["Cache-Control"] = "no-store"
+    return teacher_profiles(db, in_trash=True)
+
+
+def ensure_teachers_unassigned(db: Session, teachers: list[Teacher]) -> None:
+    ids = [teacher.id for teacher in teachers]
+    assigned = db.execute(select(SectionLesson.teacher_id, SectionLesson.co_teacher_id, SectionLesson.third_teacher_id)
+                          .where(or_(SectionLesson.teacher_id.in_(ids), SectionLesson.co_teacher_id.in_(ids),
+                                     SectionLesson.third_teacher_id.in_(ids)))).all()
+    assigned_ids = {teacher_id for lesson in assigned for teacher_id in lesson if teacher_id is not None}
+    coverage_ids = set(db.scalars(select(LessonCoverage.assigned_teacher_id).where(
+        LessonCoverage.assigned_teacher_id.in_(ids)
+    )))
+    for teacher in teachers:
+        if teacher.id in assigned_ids:
+            raise HTTPException(409, f"{teacher.full_name} için önce ders atamalarını kaldırın. Çöp kutusundaki şubeleri de kontrol edin.")
+        if teacher.id in coverage_ids:
+            raise HTTPException(409, f"{teacher.full_name} adına bağlı boş ders görevlendirmesi var.")
+
+
+def move_teachers_to_trash(db: Session, teachers: list[Teacher]) -> None:
+    ensure_teachers_unassigned(db, teachers)
+    now = datetime.now(timezone.utc)
+    for teacher in teachers:
+        teacher.deleted_at = now
+    user_ids = [teacher.user_id for teacher in teachers if teacher.user_id is not None]
+    users = list(db.scalars(select(User).where(User.id.in_(user_ids), User.role == "teacher")
+                            .order_by(User.id).with_for_update()))
+    for user in users:
+        user.disabled_at = now
+    db.execute(delete(AuthSession).where(AuthSession.user_id.in_([user.id for user in users])))
+    db.commit()
+
+
+class TrashTeacherSelection(BaseModel):
+    teacher_ids: list[int] = Field(min_length=1)
+
+
+@router.post("/teachers/trash/empty", status_code=204, dependencies=app_request)
+def empty_teacher_trash(data: TrashTeacherSelection, admin: AdminUser, db: Database) -> Response:
+    teachers = list(db.scalars(select(Teacher).where(Teacher.deleted_at.is_not(None))
+                               .order_by(Teacher.id).with_for_update()))
+    if {teacher.id for teacher in teachers} != set(data.teacher_ids):
+        raise HTTPException(409, "Çöp kutusu değişti. Güncel listeyi kontrol edip yeniden deneyin.")
+    ensure_teachers_unassigned(db, teachers)
+    user_ids = [teacher.user_id for teacher in teachers if teacher.user_id is not None]
+    for teacher in teachers:
+        db.delete(teacher)
+    db.flush()
+    db.execute(delete(User).where(User.id.in_(user_ids), User.role == "teacher"))
+    audit_auth_action(db, admin.id, "teacher_trash_emptied", len(teachers))
+    db.commit()
+    return Response(status_code=204)
+
+
+@router.post("/teachers/trash/all", status_code=204, dependencies=admin_access + app_request)
+def trash_all_teachers(data: TrashTeacherSelection, db: Database) -> Response:
+    teachers = list(db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None))
+                               .order_by(Teacher.id).with_for_update()))
+    if {teacher.id for teacher in teachers} != set(data.teacher_ids):
+        raise HTTPException(409, "Öğretmen listesi değişti. Sayfayı yenileyip yeniden deneyin.")
+    move_teachers_to_trash(db, teachers)
+    return Response(status_code=204)
+
+
 @router.delete("/teachers/{teacher_id}", status_code=204, dependencies=admin_access + app_request)
 def delete_teacher(teacher_id: int, db: Database) -> Response:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
-    if teacher is None:
+    if teacher is None or teacher.deleted_at is not None:
         raise HTTPException(404, "Öğretmen bulunamadı.")
-
-    assigned_lesson = db.scalar(select(SectionLesson.id).where(
-        (SectionLesson.teacher_id == teacher_id) | (SectionLesson.co_teacher_id == teacher_id)
-        | (SectionLesson.third_teacher_id == teacher_id)
-    ).limit(1))
-    if assigned_lesson is not None:
-        raise HTTPException(409, "Önce öğretmenin ders atamalarını kaldırın. Çöp kutusundaki şubeleri de kontrol edin.")
-
-    coverage = db.scalar(select(LessonCoverage.id).where(
-        LessonCoverage.assigned_teacher_id == teacher_id
-    ).limit(1))
-    if coverage is not None:
-        raise HTTPException(409, "Öğretmene bağlı boş ders görevlendirmesi bulunduğu için kayıt silinemiyor.")
-
-    user = db.get(User, teacher.user_id, with_for_update=True) if teacher.user_id is not None else None
-    db.delete(teacher)
-    db.flush()
-    if user is not None and user.role == "teacher":
-        db.delete(user)
-    db.commit()
+    move_teachers_to_trash(db, [teacher])
     return Response(status_code=204)
+
+
+@router.post("/teachers/{teacher_id}/restore", dependencies=admin_access + app_request)
+def restore_teacher(teacher_id: int, db: Database, response: Response) -> TeacherView:
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+    if teacher is None or teacher.deleted_at is None:
+        raise HTTPException(404, "Öğretmen çöp kutusunda bulunamadı.")
+    response.headers["Cache-Control"] = "no-store"
+    return restore_teachers(db, [teacher])[0]
+
+
+@router.post("/teachers/trash/restore-all", dependencies=admin_access + app_request)
+def restore_teacher_selection(data: TrashTeacherSelection, db: Database, response: Response) -> list[TeacherView]:
+    teachers = list(db.scalars(select(Teacher).where(Teacher.id.in_(data.teacher_ids), Teacher.deleted_at.is_not(None))
+                               .order_by(Teacher.id).with_for_update()))
+    if {teacher.id for teacher in teachers} != set(data.teacher_ids):
+        raise HTTPException(409, "Çöp kutusu değişti. Listeyi yenileyip yeniden deneyin.")
+    response.headers["Cache-Control"] = "no-store"
+    return restore_teachers(db, teachers)
+
+
+def restore_teachers(db: Session, teachers: list[Teacher]) -> list[TeacherView]:
+    user_ids = [teacher.user_id for teacher in teachers if teacher.user_id is not None]
+    users = {user.id: user for user in db.scalars(select(User).where(User.id.in_(user_ids))
+                                                 .order_by(User.id).with_for_update())}
+    result = []
+    for teacher in teachers:
+        user = users.get(teacher.user_id)
+        if user is not None and user.role == "teacher":
+            user.disabled_at = None
+        teacher.deleted_at = None
+        result.append(teacher_view(teacher, user.username if user is not None else None))
+    db.commit()
+    return result

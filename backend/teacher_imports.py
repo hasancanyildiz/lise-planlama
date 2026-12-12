@@ -93,9 +93,10 @@ def parse_teacher_list(contents: bytes, db: Database) -> tuple[TeacherImportPrev
             row.errors.append("Bu kullanıcı adı zaten kullanılıyor.")
 
     rows = [row for row, _ in entries]
+    valid = [data for row, data in entries if data is not None and not row.errors]
     return TeacherImportPreview(
-        file_sha256=sha256(contents).hexdigest(), can_confirm=not any(row.errors for row in rows), rows=rows,
-    ), [data for row, data in entries if data is not None and not row.errors]
+        file_sha256=sha256(contents).hexdigest(), can_confirm=bool(valid), rows=rows,
+    ), valid
 
 
 def write_roster_header(sheet, headers=HEADERS, widths=(27, 22, 24, 30, 22)) -> None:
@@ -189,11 +190,14 @@ def preview_teachers(db: Database, response: Response, file: UploadFile = File(.
 @router.post("/import-confirm", dependencies=[Depends(require_admin), *write_access])
 def import_teachers(
     db: Database, response: Response, file: UploadFile = File(...), file_sha256: str = Form(...),
+    valid_rows: str | None = Form(None),
 ) -> list[TeacherView]:
     response.headers["Cache-Control"] = "no-store"
     _, contents = read_upload(file)
     preview, teachers = parse_teacher_list(contents, db)
-    if file_sha256 != preview.file_sha256 or not preview.can_confirm:
+    ready_rows = ",".join(str(row.number) for row in preview.rows if not row.errors)
+    if (file_sha256 != preview.file_sha256 or not preview.can_confirm
+            or (valid_rows if valid_rows is not None else ",".join(str(row.number) for row in preview.rows)) != ready_rows):
         raise HTTPException(409, "Dosya veya hesaplar değişti. Dosyayı yeniden önizleyin.")
     credentials = [add_teacher_profile(teacher, db) for teacher in teachers]
     db.commit()

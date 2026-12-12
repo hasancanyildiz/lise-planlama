@@ -51,6 +51,7 @@ class ReportPreview(BaseModel):
     review_token: str = ""
     changed_assignments: int = 0
     replacing_draft: bool = False
+    needs_section_data: bool = False
 
 
 @dataclass
@@ -218,7 +219,8 @@ def build_report_plan(
     get_term(db, term_id, lock=locked)
     preview = parse_teacher_report(contents)
     teacher_matches = defaultdict(list)
-    for teacher_id, name in db.execute(select(Teacher.id, Teacher.full_name).order_by(Teacher.id)):
+    for teacher_id, name in db.execute(select(Teacher.id, Teacher.full_name)
+                                      .where(Teacher.deleted_at.is_(None)).order_by(Teacher.id)):
         teacher_matches[text_key(name)].append(teacher_id)
     matched = {}
     for name in preview.teachers:
@@ -237,6 +239,7 @@ def build_report_plan(
     sections = {school_section_key(section.name): section for section in inputs.sections}
     missing_sections = [name for name in preview.sections if school_section_key(name) not in sections]
     if missing_sections:
+        preview.needs_section_data = True
         preview.issues.append("Dönemde bulunmayan şubeler: " + ", ".join(missing_sections))
     lessons = defaultdict(list)
     for lesson in inputs.lessons:
@@ -262,6 +265,7 @@ def build_report_plan(
                        if school_lesson_key(lesson.name) == school_lesson_key(item.name)]
         label = f"{item.section} · {item.code}"
         if len(matches) != 1:
+            preview.needs_section_data = True
             lesson_issues.add(f"{label}: {'Birden fazla eşleşen ders var.' if matches else 'Dönemde eşleşen ders yok.'}")
             continue
         lesson = matches[0]

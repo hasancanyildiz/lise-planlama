@@ -335,7 +335,7 @@ def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> l
                 "on_roster" if teacher.id in assigned_duty else "no_published_duty"
             ),
         )
-        for teacher in db.scalars(select(Teacher).order_by(Teacher.full_name, Teacher.id))
+        for teacher in db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None)).order_by(Teacher.full_name, Teacher.id))
     ]
 
 
@@ -346,7 +346,7 @@ def rank_candidates(
         return []
     counts = assignment_counts(db, term_id, teacher_ids)
     teachers = list(db.scalars(
-        select(Teacher).where(Teacher.id.in_(teacher_ids)).order_by(Teacher.full_name, Teacher.id)
+        select(Teacher).where(Teacher.id.in_(teacher_ids), Teacher.deleted_at.is_(None)).order_by(Teacher.full_name, Teacher.id)
     ))
     return [
         CoverageCandidate(
@@ -371,7 +371,7 @@ def coverage_candidates(db: Database, term: SchoolTerm, coverage: LessonCoverage
     if candidates:
         return CandidateReport(candidates=candidates)
 
-    teacher_ids = set(db.scalars(select(Teacher.id)))
+    teacher_ids = set(db.scalars(select(Teacher.id).where(Teacher.deleted_at.is_(None))))
     manual = available_for_coverage(db, coverage, lessons, teacher_ids - current_teacher)
     return CandidateReport(
         manual_candidates=rank_candidates(db, term.id, manual, {}),
@@ -403,7 +403,7 @@ def assign_coverage(
         raise HTTPException(409, "Kayıt değişmiş. Listeyi yenileyip tekrar deneyin.")
     # Serialize assignments to the same teacher even when two terms overlap.
     teacher = db.get(Teacher, data.teacher_id, with_for_update=True)
-    if teacher is None:
+    if teacher is None or teacher.deleted_at is not None:
         raise HTTPException(404, "Öğretmen bulunamadı.")
     report = coverage_candidates(db, term, coverage)
     options = report.candidates if data.selection == "duty" else report.manual_candidates

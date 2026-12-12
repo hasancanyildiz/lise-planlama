@@ -253,7 +253,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired }: Session
         </div>
         {teachers.length > 0 && (
           <details className="duty-exclusions" open={Boolean(editing?.excluded_teacher_ids.length) || undefined}>
-            <summary>Bu yere atanamayacak öğretmenler</summary>
+            <summary>Bu Yere Atanamayacak Öğretmenler</summary>
             <div className="duty-exclusion-list">
               {teachers.map((teacher) => (
                 <label className="checkbox-label" key={teacher.id}>
@@ -326,7 +326,7 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
 
   return (
     <main className="workspace calendar">
-      <h1>Nöbet ayarları</h1>
+      <h1>Nöbet Ayarları</h1>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : terms.length === 0 ? <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>

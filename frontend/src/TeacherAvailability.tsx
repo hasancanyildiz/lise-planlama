@@ -217,7 +217,7 @@ export default function TeacherAvailability({ teacher, onBack, onSessionExpired 
   return (
     <main className="workspace calendar">
       <div><button className="secondary" type="button" onClick={onBack}>Öğretmenlere dön</button></div>
-      <h1>Öğretmen programı ve uygunluğu</h1>
+      <h1>Öğretmen Programı Ve Uygunluğu</h1>
       <p className="muted">{teacher.full_name} · {teacher.branch}</p>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p className="muted" role="status">Dönemler yükleniyor…</p>
@@ -232,7 +232,7 @@ export default function TeacherAvailability({ teacher, onBack, onSessionExpired 
             {termId !== null && (
               <>
                 <section className="card">
-                  <h2>Haftalık ders uygunluğu</h2>
+                  <h2>Haftalık Ders Uygunluğu</h2>
                   <AvailabilityEditor key={termId} teacherId={teacher.id} termId={termId} onSessionExpired={onSessionExpired}
                     onSaved={() => setAvailabilityVersion((version) => version + 1)} />
                 </section>

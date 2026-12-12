@@ -138,7 +138,7 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
 
   return (
     <section className="card section-lessons">
-      <h2>Haftalık ders programı</h2>
+      <h2>Haftalık Ders Programı</h2>
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
       {!view ? (!error && <p role="status">Program yükleniyor…</p>) : <>

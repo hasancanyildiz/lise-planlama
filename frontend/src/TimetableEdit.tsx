@@ -65,7 +65,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
   return (
     <dialog ref={dialog} className="card timetable-edit" aria-labelledby="timetable-edit-heading"
       onCancel={(event) => { event.preventDefault(); if (!pending) onClose() }}>
-      <h3 id="timetable-edit-heading">Dersi düzenle</h3>
+      <h3 id="timetable-edit-heading">Dersi Düzenle</h3>
       <p><strong>{source.lesson_name}</strong> · {source.section_name} · {placementTeacherNames(source)}</p>
       {from && <p className="muted">{slotLabel(from)}</p>}
       <form onSubmit={submit}>

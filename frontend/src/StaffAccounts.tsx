@@ -84,10 +84,10 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
     }
   }
 
-  const title = action.kind === 'create' ? 'Yeni idari personel hesabı'
-    : action.kind === 'disable' ? 'Erişimi kapat'
-      : action.kind === 'delete' ? 'Hesabı kalıcı olarak sil'
-        : action.account.disabled_at ? 'Yeniden etkinleştir' : 'Geçici parola oluştur'
+  const title = action.kind === 'create' ? 'Yeni İdari Personel Hesabı'
+    : action.kind === 'disable' ? 'Erişimi Kapat'
+      : action.kind === 'delete' ? 'Hesabı Kalıcı Olarak Sil'
+        : action.account.disabled_at ? 'Yeniden Etkinleştir' : 'Geçici Parola Oluştur'
 
   return (
     <main className="workspace">
@@ -97,7 +97,7 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
       {notice && <p className="message success" role="status">{notice}</p>}
       {credentials && (
         <section className="card">
-          <h2>{credentials.display_name} için giriş bilgileri</h2>
+          <h2>{credentials.display_name} İçin Giriş Bilgileri</h2>
           <p>Kullanıcı adı <strong>{credentials.username}</strong></p>
           <p>Geçici parola <code>{credentials.temporary_password}</code></p>
           <p>Parola bu ekranda bir kez gösterilir ve 7 gün geçerlidir. Personel ilk girişte kendi parolasını belirler.</p>
@@ -105,7 +105,7 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
         </section>
       )}
       <section className="card">
-        <h2>Personel hesapları</h2>
+        <h2>Personel Hesapları</h2>
         {loading ? <p role="status">Yükleniyor…</p> : accounts.length === 0 ? <p>Henüz idari personel hesabı yok.</p> : (
           <div className="table-scroll"><table>
             <thead><tr><th scope="col">Ad soyad</th><th scope="col">Kullanıcı adı</th><th scope="col">Durum</th><th scope="col">İşlem</th></tr></thead>

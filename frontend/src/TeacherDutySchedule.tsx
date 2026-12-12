@@ -51,7 +51,7 @@ export default function TeacherDutySchedule({ schedule, error }: {
               </table>
             </div>}
             {chart && <details>
-              <summary>Haftalık nöbet görünümüm</summary>
+              <summary>Haftalık Nöbet Görünümüm</summary>
               <label>Hafta<select value={chart.starts_on} onChange={(event) => setSelectedWeek(event.target.value)}>
                 {charts.map((week) => <option key={week.starts_on} value={week.starts_on}>{formatSchoolDate(week.starts_on)}</option>)}
               </select></label>

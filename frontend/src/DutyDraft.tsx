@@ -41,7 +41,7 @@ type PublishedSchedule = Publication & Pick<Draft, 'weeks' | 'totals' | 'overrid
 export function DutyNotes({ notes }: { notes?: string[] }) {
   if (!notes?.length) return null
   return <details>
-    <summary>Nöbetçi öğretmenin görevleri</summary>
+    <summary>Nöbetçi Öğretmenin Görevleri</summary>
     <ol>{notes.map((note) => <li key={note}>{note}</li>)}</ol>
   </details>
 }
@@ -216,7 +216,7 @@ function SpecialDayEditor({ week, draft, pending, onSave }: {
 
   return (
     <details className="duty-panel">
-      <summary>Özel gün düzenle</summary>
+      <summary>Özel Gün Düzenle</summary>
       <label className="duty-draft-week">Değişecek tarih
         <select value={day.date} disabled={pending} onChange={(event) => setSelected(event.target.value)}>
           {week.days.map((item) => (
@@ -288,7 +288,7 @@ function PublicationPanel({ path, revision, disabled, onSessionExpired }: {
 
   return (
     <div className="duty-publication">
-      <h3>Yayımlama ve sürüm geçmişi</h3>
+      <h3>Yayımlama Ve Sürüm Geçmişi</h3>
       {latest && <p className="muted">Yayındaki sürüm {latest.version} · {dateTimeFormat.format(new Date(latest.published_at))}</p>}
       <div className="actions">
         <button type="button" className="primary"
@@ -301,7 +301,7 @@ function PublicationPanel({ path, revision, disabled, onSessionExpired }: {
       {notice && <p className="message success" role="status">{notice}</p>}
       {history && history.length > 0 && (
         <details className="duty-panel">
-          <summary>Yayımlanan sürümleri incele</summary>
+          <summary>Yayımlanan Sürümleri İncele</summary>
           <label className="duty-draft-week">Sürüm
             <select value={snapshot?.version ?? ''} disabled={pending}
               onChange={(event) => void showVersion(event.target.value)}>
@@ -400,7 +400,7 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired, onRefe
 
   return (
     <section className="card section-lessons">
-      <h2>Nöbet taslağı</h2>
+      <h2>Nöbet Taslağı</h2>
       <p className="muted">Taslak, kaydedilen nöbet ve öğretmen ayarlarıyla üretilir. Yalnızca idare tarafından görülebilir.</p>
       <div className="actions">
         <label>Başlangıç haftası (isteğe bağlı)
@@ -468,7 +468,7 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired, onRefe
               () => put<Draft>(path + '/special-day', { date, change }),
               'Özel gün değişikliği taslağa kaydedildi.')} />}
           {hasAssignments && <details className="duty-draft-totals">
-            <summary>Öğretmenlerin dönemlik nöbet sayıları</summary>
+            <summary>Öğretmenlerin Dönemlik Nöbet Sayıları</summary>
             <table aria-label="Dönemlik nöbet sayıları">
               <thead><tr><th scope="col">Öğretmen</th><th scope="col">Toplam nöbet</th></tr></thead>
               <tbody>

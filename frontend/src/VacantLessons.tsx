@@ -104,14 +104,14 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
 
   return (
     <section className="section-lessons timetable-issues" aria-labelledby={headingId}>
-      <h3 id={headingId}>{reassign ? 'Yeni öğretmen seç' : 'Uygun nöbetçiler'}</h3>
+      <h3 id={headingId}>{reassign ? 'Yeni Öğretmen Seç' : 'Uygun Nöbetçiler'}</h3>
       {loading && <p role="status">Yayımlanmış nöbet ve ders programı kontrol ediliyor…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
       {result?.message && <p className="muted" role="status">{result.message}</p>}
       {candidates.length > 0 && (
         <form onSubmit={(event) => void submit(event)}>
           <fieldset className="calendar-day" disabled={pending}>
-            <legend>{manual ? 'Elle öğretmen seç' : 'Nöbetçi öğretmen seç'}</legend>
+            <legend>{manual ? 'Elle Öğretmen Seç' : 'Nöbetçi Öğretmen Seç'}</legend>
             <ul className="coverage-candidate-list">
               {candidates.map((teacher) => (
                 <li key={teacher.teacher_id}>
@@ -233,7 +233,7 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   return (
     <section className="card section-lessons" aria-labelledby="report-lesson-heading">
-      <h2 id="report-lesson-heading">Boş ders bildir</h2>
+      <h2 id="report-lesson-heading">Boş Ders Bildir</h2>
       <form onSubmit={submit}>
         <div className="vacant-lesson-fields">
           <label>Ders tarihi
@@ -315,7 +315,7 @@ function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessio
   return (
     <dialog ref={dialog} className="card coverage-edit" aria-labelledby="coverage-edit-heading"
       onCancel={(event) => { event.preventDefault(); if (!pending) onClose() }}>
-      <h2 id="coverage-edit-heading">{reassign ? 'Öğretmeni değiştir' : 'Öğretmen ata'}</h2>
+      <h2 id="coverage-edit-heading">{reassign ? 'Öğretmeni Değiştir' : 'Öğretmen Ata'}</h2>
       <p>{formatSchoolDate(record.lesson_date)} · {record.section_name} · {record.lesson_name} · {record.period_number}. ders</p>
       {record.assigned_teacher_name && <p className="muted">Mevcut görevli {record.assigned_teacher_name}</p>}
       <CoverageDutyCandidates
@@ -444,7 +444,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   return (
     <section className="card section-lessons" aria-labelledby="coverage-list-heading">
-      <h2 id="coverage-list-heading">Görevlendirme listesi</h2>
+      <h2 id="coverage-list-heading">Görevlendirme Listesi</h2>
       <div className="timetable-view-controls">
         <label>Kayıt durumu
           <select value={filter} onChange={(event) => setFilter(event.target.value as CoverageStatus | '')}>
@@ -611,7 +611,7 @@ export default function VacantLessons({ onSessionExpired }: Props) {
 
   return (
     <main className="workspace calendar">
-      <h1>Boş dersler</h1>
+      <h1>Boş Dersler</h1>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : term ? (

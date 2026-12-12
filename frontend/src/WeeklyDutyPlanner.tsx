@@ -347,7 +347,7 @@ export default function WeeklyDutyPlanner({ term, teachers, dutyDays, onSessionE
       <p className="muted">{details?.published ? 'Yayında bir sürüm var. ' : ''}
         {changed ? 'Kaydedilmemiş değişiklikler var.' : details?.saved ? 'Taslak kaydedildi.' : 'Bu hafta için henüz taslak kaydedilmedi.'}</p>
       <section aria-labelledby="duty-template-actions">
-      <h3 id="duty-template-actions">Şablon Oluşturma ve Silme</h3>
+      <h3 id="duty-template-actions">Şablon Oluşturma Ve Silme</h3>
       <div className="actions">
         <button className="secondary" type="button" disabled={pending} onClick={() => void run(async () => {
           await downloadFile(path + '/template', 'nobet-' + monday + '.xlsx')
@@ -367,7 +367,7 @@ export default function WeeklyDutyPlanner({ term, teachers, dutyDays, onSessionE
       </form>
       </section>
       {issues.length > 0 && <details open>
-        <summary>Excel kontrolü · {issues.length} uyarı</summary>
+        <summary>Excel Kontrolü · {issues.length} uyarı</summary>
         <ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
       </details>}
       <div className="table-scroll">
@@ -440,7 +440,7 @@ export default function WeeklyDutyPlanner({ term, teachers, dutyDays, onSessionE
       {!full && <p className="muted">Yayımlamak için her nöbet hücresinde gereken sayıda öğretmen olmalı.</p>}
     </>}
     {history.length > 0 && <details>
-      <summary>Bu haftanın yayın geçmişi</summary>
+      <summary>Bu Haftanın Yayın Geçmişi</summary>
       <label>Yayımlanan sürüm<select value={selectedVersion} disabled={pending} onChange={(event) => viewVersion(event.target.value)}>
         <option value="">Sürüm seç</option>
         {history.map((version) => <option key={version.version} value={version.version}>Sürüm {version.version}</option>)}

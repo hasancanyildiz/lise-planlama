@@ -146,7 +146,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
 
   return (
     <section className="card section-lessons" aria-labelledby="timetable-draft-heading">
-      <h2 id="timetable-draft-heading">Haftalık ders taslağı</h2>
+      <h2 id="timetable-draft-heading">Haftalık Ders Taslağı</h2>
       <div className="actions">
         <button className="primary" type="button" disabled={loading || generating || savingEdit || !ready || blocked}
           onClick={() => void generate()}>
@@ -169,7 +169,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       )}
       {readiness && readiness.invalid_placements.length > 0 && (
         <section className="timetable-issues">
-          <h3>Geçersiz sabit yerleşimler</h3>
+          <h3>Geçersiz Sabit Yerleşimler</h3>
           <ul className="duty-assignments">{readiness.invalid_placements.map((item) => (
             <li key={item.lesson_id + '/' + item.slot_id}>
               <span>{item.label}. {item.reason}</span>
@@ -208,7 +208,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             onSave={(change) => void saveEdit(change)} />}
           {draft.unmet_preferences.length > 0 && (
             <section className="timetable-issues">
-              <h3>Karşılanamayan öğretmen tercihleri</h3>
+              <h3>Karşılanamayan Öğretmen Tercihleri</h3>
               <ul>
                 {draft.unmet_preferences.map((item) => (
                   <li key={item.teacher_id + '/' + item.weekday + '/' + (item.period_number ?? 'day')}>

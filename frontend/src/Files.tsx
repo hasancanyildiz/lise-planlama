@@ -85,7 +85,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
 
   return (
     <section className="card file-template-card" aria-labelledby="export-heading">
-      <h2 id="export-heading">Yayımlanmış çizelgeyi indir</h2>
+      <h2 id="export-heading">Yayımlanmış Çizelgeyi İndir</h2>
       <p>Nöbet veya ders programının yayımlanmış bir sürümünü Excel ya da yazdırılabilir Word belgesi olarak indirin.</p>
       {terms.length === 0 ? <p className="muted">Önce bir okul dönemi oluşturun.</p> : <>
         <div className="file-export-fields">

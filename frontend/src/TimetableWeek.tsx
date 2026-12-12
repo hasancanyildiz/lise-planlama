@@ -117,7 +117,7 @@ export default function TimetableWeek({ slots, placements, onEdit, editDisabled 
   if (selected === undefined || !slots.length) return null
   return (
     <section className="section-lessons timetable-issues" aria-labelledby="timetable-week-heading">
-      <h3 id="timetable-week-heading">Haftalık program</h3>
+      <h3 id="timetable-week-heading">Haftalık Program</h3>
       <div className="timetable-view-controls">
         <div className="actions" role="group" aria-label="Program görünümü">
           <button type="button" className={view === 'teacher' ? 'primary' : 'secondary'}

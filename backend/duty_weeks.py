@@ -17,6 +17,7 @@ from duty_solver import DutyAssignment, DutyPost, DutySchedule, DutyTeacher, Dut
 from file_imports import read_upload
 from models import DutyCountAdjustment, DutyDraft, DutyPublication, SchoolTerm
 from school_calendar import get_term, weekdays
+from spreadsheet_layout import wrapped_row_height
 from timetable_imports import safe_workbook
 
 
@@ -631,6 +632,7 @@ def week_workbook(week: DutyWeek, *, filled: bool, filename: str) -> Response:
     else:
         rows = [rows[0], rows[3]]
     sheet.freeze_panes = f"B{len(rows) + 1}"
+    widths = [32] + [28] * len(week.days)
     for row in rows:
         sheet.append(row)
     for place_id, name in week_place_names(week).items():
@@ -638,11 +640,11 @@ def week_workbook(week: DutyWeek, *, filled: bool, filename: str) -> Response:
         for day in week.days:
             post = next((item for item in day.posts if item.place_id == place_id), None)
             values.append("\n".join(teacher.full_name for teacher in post.teachers) if filled and post else None)
-        sheet.append([name, *values])
-        sheet.row_dimensions[sheet.max_row].height = 58
-    sheet.column_dimensions["A"].width = 32
-    for column in range(2, len(week.days) + 2):
-        sheet.column_dimensions[sheet.cell(1, column).column_letter].width = 28
+        row = [name, *values]
+        sheet.append(row)
+        sheet.row_dimensions[sheet.max_row].height = wrapped_row_height(row, widths)
+    for column, width in enumerate(widths, start=1):
+        sheet.column_dimensions[sheet.cell(1, column).column_letter].width = width
     for cell in sheet[1]:
         cell.fill = PatternFill("solid", fgColor="245646")
         cell.font = Font(bold=True, color="FFFFFF")

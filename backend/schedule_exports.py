@@ -1,8 +1,6 @@
 import re
 from datetime import date, datetime, time
 from io import BytesIO
-from math import ceil
-from textwrap import wrap
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -26,6 +24,7 @@ from duty_publications import latest_duty_publication
 from duty_solver import DutySchedule, DutyWeek
 from models import DutyPublication, LessonCoverage, Section, Teacher, TimetablePublication
 from school_calendar import get_term, weekdays
+from spreadsheet_layout import wrapped_row_height
 from timetable_publications import latest_publication as latest_timetable_publication
 from timetable_solver import TimetableSchedule
 
@@ -173,11 +172,7 @@ def duty_excel(term_name: str, version: int, published_at: datetime,
         sheet.row_dimensions[4].height = 48
         for row in sheet.iter_rows(min_row=4, max_col=len(headers)):
             if row[0].row > 4:
-                lines = max(
-                    sum(max(1, ceil(len(line) / (width - 3))) for line in str(cell.value or "").splitlines() or [""])
-                    for cell, width in zip(row, widths, strict=True)
-                )
-                sheet.row_dimensions[row[0].row].height = min(409, max(28, lines * 15 + 8))
+                sheet.row_dimensions[row[0].row].height = wrapped_row_height([cell.value for cell in row], widths)
             for cell in row:
                 cell.border = border
                 cell.alignment = Alignment(vertical="top", wrap_text=True)
@@ -277,11 +272,7 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
         for row in sheet.iter_rows(min_row=5, max_row=4 + len(rows), max_col=len(headers)):
             starts_group = school_view and row[0].value != previous_group
             previous_group = row[0].value
-            lines = max(
-                sum(max(1, len(wrap(line, width=width - 4))) for line in str(cell.value or "").split("\n"))
-                for cell, width in zip(row, widths, strict=True)
-            )
-            sheet.row_dimensions[row[0].row].height = min(409, max(28, lines * 16 + 10))
+            sheet.row_dimensions[row[0].row].height = wrapped_row_height([cell.value for cell in row], widths)
             for cell in row:
                 cell.border = group_border if starts_group else border
                 cell.font = Font(name="Aptos", size=10, color="24382F")

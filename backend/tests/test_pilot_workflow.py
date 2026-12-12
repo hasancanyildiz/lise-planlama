@@ -1,0 +1,299 @@
+import os
+import subprocess
+import sys
+import unittest
+from io import BytesIO
+from pathlib import Path
+from uuid import uuid4
+
+from docx import Document
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import sessionmaker
+
+from accounts import NewAccount, add_user
+from database import engine, get_db
+from duty_solver import DutyWeek
+from duty_weeks import week_workbook
+from main import app
+
+
+BACKEND = Path(__file__).resolve().parents[1]
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+HEADERS = {"X-Lise-Request": "1"}
+PASSWORD = "temporary-pilot-password"
+NEW_PASSWORD = "updated-pilot-test-password"
+MONDAY = "2026-12-14"
+
+
+def upload(workbook):
+    buffer = BytesIO()
+    workbook.save(buffer)
+    workbook.close()
+    return {"file": ("pilot.xlsx", buffer.getvalue(), XLSX)}
+
+
+class PilotWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        url = engine.url
+        if url.host not in {"127.0.0.1", "localhost", "::1"} or url.query:
+            raise RuntimeError("Pilot tests require a direct local PostgreSQL connection.")
+        database_name = f"lise_pilot_test_{uuid4().hex}"
+        maintenance = create_engine(url.set(database="postgres"), isolation_level="AUTOCOMMIT")
+        cls.addClassCleanup(maintenance.dispose)
+        with maintenance.connect() as connection:
+            connection.execute(text(f'CREATE DATABASE "{database_name}"'))
+
+        def drop_test_database():
+            with maintenance.connect() as connection:
+                connection.execute(text(f'DROP DATABASE "{database_name}"'))
+
+        cls.addClassCleanup(drop_test_database)
+        test_url = url.set(database=database_name)
+        env = {**os.environ, "DATABASE_URL": test_url.render_as_string(hide_password=False)}
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=BACKEND, env=env, capture_output=True, text=True, timeout=60,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+        test_engine = create_engine(test_url)
+        cls.addClassCleanup(test_engine.dispose)
+        sessions = sessionmaker(bind=test_engine)
+
+        def test_db():
+            with sessions() as db:
+                yield db
+
+        app.dependency_overrides[get_db] = test_db
+        cls.addClassCleanup(app.dependency_overrides.pop, get_db)
+        with sessions.begin() as db:
+            add_user(db, NewAccount(username="pilot-admin", password=PASSWORD), "admin")
+
+    def client(self):
+        client = TestClient(app, base_url="https://testserver", headers=HEADERS, follow_redirects=False)
+        self.addCleanup(client.close)
+        return client
+
+    def request(self, client, method, path, status=200, **kwargs):
+        response = client.request(method, path, **kwargs)
+        detail = response.text if "application/json" in response.headers.get("content-type", "") else ""
+        self.assertEqual(response.status_code, status, f"{method} {path}: {detail}")
+        return response
+
+    def login(self, client, username, password=PASSWORD, status=200):
+        return self.request(client, "POST", "/api/auth/login", status,
+                            json={"username": username, "password": password})
+
+    def change_password(self, client, current_password=PASSWORD):
+        self.request(client, "POST", "/api/auth/change-password", 204,
+                     json={"current_password": current_password, "new_password": NEW_PASSWORD})
+
+    def admin(self):
+        client = self.client()
+        self.login(client, "pilot-admin")
+        return client
+
+    def test_school_week_from_excel_to_publication_and_coverage(self):
+        admin = self.admin()
+        term = self.request(admin, "POST", "/api/terms", 201, json={
+            "name": "Pilot Test Dönemi", "start_date": MONDAY, "end_date": "2026-12-25",
+        }).json()
+        term_path = f"/api/terms/{term['id']}"
+        slots = self.request(admin, "GET", f"{term_path}/lesson-slots").json()
+        self.assertEqual(len(slots), 40)
+        sections = {item["name"]: item for item in self.request(admin, "GET", f"{term_path}/sections").json()}
+        for grade in (9, 10, 11, 12):
+            section_id = sections[f"{grade}-A"]["id"]
+            self.request(admin, "POST", f"/api/sections/{section_id}/lessons", 201,
+                         json={"name": "Matematik", "weekly_hours": 1})
+        teacher_names = ["Pilot Ada Akın", "Pilot Deniz Kaya"]
+        teachers = [self.request(admin, "POST", "/api/teachers", 201, json={
+            "full_name": name, "username": f"pilot-math-{index}", "branch": "Matematik",
+            "password": PASSWORD, "phone": "05000000000", "max_weekly_lessons": 3,
+        }).json() for index, name in enumerate(teacher_names)]
+
+        teacher_api = "/api/teachers/timetable-report"
+        template = self.request(admin, "GET", f"{teacher_api}-template", params={"term_id": term["id"]})
+        workbook = load_workbook(BytesIO(template.content))
+        first = workbook.active
+        second = workbook.copy_worksheet(first)
+        first["C3"], second["C3"] = teacher_names
+        first["B5"], second["C5"], first["D5"], second["E5"] = [
+            f"{grade}-A | Matematik" for grade in (9, 10, 11, 12)
+        ]
+        files = upload(workbook)
+        params = {"term_id": term["id"]}
+        self.request(admin, "POST", f"{teacher_api}-preview", 422, data=params,
+                     files={"file": ("invalid.xlsx", b"invalid workbook", XLSX)})
+        blocked = self.request(admin, "POST", f"{teacher_api}-preview", data=params, files=files).json()
+        self.assertFalse(blocked["can_confirm"])
+        self.assertTrue(any("9-B" in issue for issue in blocked["issues"]))
+        params["apply_adjustments"] = "true"
+        preview = self.request(admin, "POST", f"{teacher_api}-preview", data=params, files=files).json()
+        self.assertTrue(preview["can_confirm"], preview["issues"])
+        self.assertEqual(len(preview["lessons"]), 4)
+        draft_url = f"{term_path}/timetable/draft"
+        self.assertIsNone(self.request(admin, "GET", draft_url).json())
+        confirmation = {**params, "review_token": preview["review_token"], "approved": "true"}
+        self.request(admin, "POST", f"{teacher_api}-confirm", 409,
+                     data={**confirmation, "review_token": "stale"}, files=files)
+        draft = self.request(admin, "POST", f"{teacher_api}-confirm", data=confirmation, files=files).json()
+        publication_url = f"{term_path}/timetable/publication"
+        self.request(admin, "POST", publication_url, 409, json={"revision": draft["revision"] + 1})
+        timetable = self.request(admin, "POST", publication_url, json=draft).json()
+
+        week_path = f"{term_path}/duty-weeks/{MONDAY}"
+        week = self.request(admin, "GET", week_path).json()["week"]
+        self.assertEqual(len(week["days"]), 5)
+        self.assertEqual(week["days"][0]["start_time"], "08:20:00")
+        duty_template = self.request(admin, "GET", f"{week_path}/template")
+        workbook = load_workbook(BytesIO(duty_template.content))
+        sheet = workbook["Nöbet Çizelgesi"]
+        monday_column = next(cell.column for cell in sheet[1] if cell.value == "Pazartesi")
+        yard_row = next(cell.row for cell in sheet["A"] if cell.value == "Bahçe")
+        sheet.cell(yard_row, monday_column, "Bilinmeyen Öğretmen")
+        unknown = self.request(admin, "POST", f"{week_path}/excel-preview", files=upload(workbook)).json()
+        self.assertEqual(unknown["unresolved"][0]["place_name"], "Bahçe")
+        self.assertEqual(unknown["unresolved"][0]["day"], MONDAY)
+        workbook = load_workbook(BytesIO(duty_template.content))
+        sheet = workbook["Nöbet Çizelgesi"]
+        sheet.cell(yard_row, monday_column, teacher_names[1])
+        week = self.request(admin, "POST", f"{week_path}/excel-preview", files=upload(workbook)).json()["week"]
+        tuesday_post = week["days"][1]["posts"][0]
+        tuesday_post["teachers"] = [{"id": teachers[0]["id"], "full_name": teacher_names[0]}]
+        saved = self.request(admin, "PUT", week_path, json={"week": week}).json()
+        self.assertTrue(saved["saved"])
+        self.request(admin, "PUT", week_path, 409, json={"week": week})
+        duty = self.request(admin, "POST", f"{week_path}/publish",
+                            json={"edit_revision": saved["week"]["edit_revision"]}).json()
+        self.assertTrue(self.request(admin, "GET", week_path).json()["published_matches"])
+        self.request(admin, "GET", f"{week_path}/export", params={"published": "true"})
+
+        coverage_url = f"{term_path}/lesson-coverages"
+        options = self.request(admin, "GET", f"{coverage_url}/options", params={"lesson_date": MONDAY}).json()
+        lesson = next(item for item in options["lessons"] if item["section_name"] == "9-A")
+        absence = {"lesson_date": MONDAY, "timetable_version": timetable["version"],
+                   "slot_id": lesson["slot_id"], "section_id": lesson["section_id"]}
+        coverage = self.request(admin, "POST", coverage_url, 201, json=absence).json()
+        self.request(admin, "POST", coverage_url, 409, json=absence)
+        record_url = f"{coverage_url}/{coverage['id']}"
+        candidates = self.request(admin, "GET", f"{record_url}/duty-candidates").json()["candidates"]
+        self.assertEqual([candidate["teacher_id"] for candidate in candidates], [teachers[1]["id"]])
+        assignment = {"teacher_id": teachers[1]["id"], "selection": "duty", "revision": coverage["revision"]}
+        assigned = self.request(admin, "PUT", f"{record_url}/assignment", json=assignment).json()
+        self.assertEqual(assigned["status"], "assigned")
+        self.request(admin, "PUT", f"{record_url}/assignment", 409, json=assignment)
+        redirect = self.request(admin, "GET", f"{record_url}/whatsapp", 303,
+                                params={"revision": assigned["revision"]})
+        self.assertTrue(redirect.headers["location"].startswith("https://wa.me/"))
+        self.assertIn("9-A", redirect.headers["location"])
+        self.request(admin, "DELETE", record_url, 204, params={"revision": assigned["revision"]})
+        self.request(admin, "PUT", f"{coverage_url}/restore", json={"ids": [coverage["id"]]})
+        self.assertEqual(self.request(admin, "GET", coverage_url).json()[0]["status"], "assigned")
+
+        self.assert_exports(admin, term_path, timetable["version"], duty["version"], teachers[0]["id"],
+                            sections["9-A"]["id"], teacher_names[1])
+        teacher = self.client()
+        self.login(teacher, "pilot-math-0")
+        self.change_password(teacher)
+        self.login(teacher, "pilot-math-0", NEW_PASSWORD)
+        personal = self.request(teacher, "GET", "/api/me/timetables").json()
+        self.assertEqual({item["section_name"] for item in personal[0]["placements"]}, {"9-A", "11-A"})
+        duty_personal = self.request(teacher, "GET", "/api/me/duty-schedules").json()
+        self.assertEqual([item["date"] for item in duty_personal[0]["assignments"]], ["2026-12-15"])
+        self.request(teacher, "GET", f"{term_path}/exports/versions", 403)
+        self.assert_automatic_timetable(admin, term_path, term["id"], teachers, draft["revision"])
+
+    def assert_automatic_timetable(self, client, term_path, term_id, teachers, revision):
+        draft_path = f"{term_path}/timetable/draft"
+        self.request(client, "POST", draft_path, 409)
+        for teacher in teachers:
+            availability_path = f"/api/teachers/{teacher['id']}/terms/{term_id}/availability"
+            self.request(client, "PUT", f"{availability_path}/confirmation")
+        draft = self.request(client, "GET", draft_path).json()
+        placement = draft["placements"][0]
+        teacher_path = f"{term_path}/timetable/teachers/{placement['teacher_id']}"
+        self.request(client, "PUT", f"{teacher_path}/slots/{placement['slot_id']}", json={
+            "lesson_id": placement["lesson_id"], "revision": revision, "fixed": True,
+        })
+        generated = self.request(client, "POST", draft_path).json()
+        self.assertIn([placement["lesson_id"], placement["slot_id"]], generated["fixed_placements"])
+        self.assertEqual(len(generated["placements"]), 4)
+        for field in ("teacher_id", "section_id"):
+            self.assertEqual(len({(item[field], item["slot_id"]) for item in generated["placements"]}), 4)
+        self.request(client, "DELETE", draft_path, 204, json={"revision": generated["revision"]})
+        regenerated = self.request(client, "POST", draft_path).json()
+        self.assertGreater(regenerated["revision"], generated["revision"])
+
+    def assert_exports(self, client, term_path, timetable_version, duty_version, teacher_id, section_id, duty_teacher):
+        grades = [f"{grade}. Sınıflar" for grade in (9, 10, 11, 12)]
+        exports = f"{term_path}/exports"
+        for view, target in (("school", None), ("teacher", teacher_id), ("section", section_id)):
+            query = {"view": view, "version": timetable_version}
+            if target is not None:
+                query["target_id"] = target
+            response = self.request(client, "GET", f"{exports}/timetable", params={**query, "format": "xlsx"})
+            with self.subTest(view=view, file_format="xlsx"):
+                workbook = load_workbook(BytesIO(response.content))
+                if view == "school":
+                    self.assertEqual(workbook.sheetnames, [*grades, "Öğretmen programı"])
+                    for grade, sheet in zip((9, 10, 11, 12), workbook.worksheets[:4], strict=True):
+                        self.assertEqual({cell.value for cell in list(sheet.columns)[0][4:]}, {f"{grade}-A"})
+                self.assertGreater(max(row.height for row in workbook.active.row_dimensions.values()), 31)
+                workbook.close()
+            response = self.request(client, "GET", f"{exports}/timetable", params={**query, "format": "docx"})
+            with self.subTest(view=view, file_format="docx"):
+                document = Document(BytesIO(response.content))
+                self.assertEqual(len(document.tables), 4 if view == "school" else 1)
+                self.assertTrue(all(len(table.rows) == 9 for table in document.tables))
+        xlsx = self.request(client, "GET", f"{exports}/duty", params={"version": duty_version, "format": "xlsx"})
+        workbook = load_workbook(BytesIO(xlsx.content))
+        self.assertTrue(any(duty_teacher in str(cell.value).splitlines() for row in workbook.active for cell in row))
+        workbook.close()
+        docx = self.request(client, "GET", f"{exports}/duty", params={"version": duty_version, "format": "docx"})
+        self.assertTrue(any(duty_teacher in cell.text.splitlines() for table in Document(BytesIO(docx.content)).tables
+                            for row in table.rows for cell in row.cells))
+
+    def test_anonymous_cannot_access_school_data(self):
+        anonymous = self.client()
+        self.request(anonymous, "GET", "/health")
+        self.request(anonymous, "GET", "/api/terms", 401)
+        self.request(anonymous, "POST", "/api/auth/login", 403, headers={"X-Lise-Request": ""},
+                     json={"username": "pilot-admin", "password": PASSWORD})
+
+    def test_staff_first_login_permissions_and_revocation(self):
+        admin = self.admin()
+        staff_api = "/api/staff-accounts"
+        staff = self.request(admin, "POST", staff_api, 201, json={
+            "display_name": "Pilot Personel", "username": "pilot-staff", "admin_password": PASSWORD,
+        }).json()
+        client = self.client()
+        self.login(client, "pilot-staff", staff["temporary_password"])
+        self.request(client, "GET", "/api/terms", 403)
+        self.change_password(client, staff["temporary_password"])
+        self.login(client, "pilot-staff", NEW_PASSWORD)
+        self.request(client, "GET", "/api/terms")
+        self.request(client, "GET", staff_api, 403)
+        self.request(admin, "POST", f"{staff_api}/{staff['id']}/disable", 204, json={"admin_password": PASSWORD})
+        self.request(client, "GET", "/api/terms", 401)
+
+    def test_saved_duty_download_fits_long_teacher_names(self):
+        names = [f"Pilot Öğretmen {index} Birden Fazla Uzun Soyadı" for index in range(4)]
+        week = DutyWeek.model_validate({"starts_on": MONDAY, "partial": False, "days": [{
+            "date": MONDAY, "weekday": 1, "start_time": "08:20", "end_time": "14:55",
+            "deputy_principal": None, "posts": [{"place_id": 1, "place_name": "Bahçe",
+                "required_teachers": 4, "teachers": [
+                    {"id": index, "full_name": name} for index, name in enumerate(names, start=1)
+                ],
+            }],
+        }]})
+        response = week_workbook(week, filled=True, filename="pilot.xlsx")
+        workbook = load_workbook(BytesIO(response.body))
+        sheet = workbook.active
+        cell = next(cell for cell in sheet["B"] if cell.value == "\n".join(names))
+        self.assertTrue(cell.alignment.wrap_text)
+        self.assertGreaterEqual(sheet.row_dimensions[cell.row].height, 130)
+        workbook.close()

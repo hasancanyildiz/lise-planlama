@@ -295,7 +295,7 @@ def generation_readiness(
     ).where(
         TeacherAvailabilityConfirmation.term_id == term_id,
         TeacherAvailabilityConfirmation.teacher_id.in_(teacher_ids),
-    )).tuples().all()) if teacher_ids else {}
+    )).all()) if teacher_ids else {}
     return GenerationReadiness(
         teacher_count=len(teacher_ids),
         missing_teachers=[teacher.full_name for id_, teacher in inputs.teachers.items()

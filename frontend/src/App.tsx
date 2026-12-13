@@ -14,6 +14,7 @@ import VacantLessons from './VacantLessons'
 import Files from './Files'
 import TimetablePreparation from './TimetablePreparation'
 import type { TimetableSourcePage } from './TimetablePreparation'
+import UsageGuide from './UsageGuide'
 import './App.css'
 
 function value(form: FormData, field: string) {
@@ -737,7 +738,7 @@ function ServiceStatus() {
   )
 }
 
-type AdminPage = TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff'
+type AdminPage = TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
 function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined)
@@ -847,6 +848,8 @@ function App() {
                   aria-pressed={adminPage === 'files'} onClick={() => openPlanningPage('files')}>Dosyalar</button>
                 {canManageAccounts && <button type="button" className={adminPage === 'staff' ? 'primary' : 'secondary'}
                   aria-pressed={adminPage === 'staff'} onClick={() => openPlanningPage('staff')}>İdari Personel</button>}
+                <button type="button" className={adminPage === 'guide' ? 'primary' : 'secondary'}
+                  aria-pressed={adminPage === 'guide'} onClick={() => openPlanningPage('guide')}>Kullanım Rehberi</button>
               </nav>
             )}
             <div className="topbar-account">
@@ -860,6 +863,8 @@ function App() {
           {canPlan
             ? adminPage === null
               ? <main className="workspace"><p role="status">Çalışma alanı yükleniyor…</p></main>
+              : adminPage === 'guide'
+              ? <UsageGuide onOpenPage={openPlanningPage} />
               : adminPage === 'calendar'
               ? <SchoolCalendar onSessionExpired={handleExpired} preferredTermId={setupTermId}
                   onOpenSections={(termId) => openPlanningPage('sections', termId)} />

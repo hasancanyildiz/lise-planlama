@@ -32,7 +32,7 @@ try {
 }
 ```
 
-Render Free, SSH ve web terminali sunmadığı için bu iki işlem yerel terminalden Neon’a bağlanarak yapılır. Bir sonraki sürümde veritabanı güncellemesi varsa yeni sürümü yayımlamadan önce Neon yedeğini al ve güncellemeyi aynı yöntemle uygula.
+Render Free, SSH ve web terminali sunmadığı için ilk yönetici hesabı yerel terminalden Neon’a bağlanarak oluşturulur. Üretim imajı her başlangıçta Alembic güncellemelerini çalıştırır. Uygulama, güncelleme başarılı olunca açılır. Şema değişikliği içeren yeni sürümü yayımlamadan önce Neon yedeğini al.
 
 ## 3. Render web servisini oluştur
 

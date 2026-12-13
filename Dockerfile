@@ -16,4 +16,4 @@ COPY backend/ ./
 COPY --from=frontend-build /build/frontend/dist /app/frontend/dist
 USER lise
 EXPOSE 10000
-CMD ["sh", "-c", "exec python -m uvicorn main:app --host 0.0.0.0 --port \"${PORT:-10000}\""]
+CMD ["sh", "-c", "python -m alembic upgrade head && exec python -m uvicorn main:app --host 0.0.0.0 --port \"${PORT:-10000}\""]

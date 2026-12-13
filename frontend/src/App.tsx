@@ -381,6 +381,8 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   const [showAllTeachers, setShowAllTeachers] = useState(false)
   const [showCreateTeacher, setShowCreateTeacher] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const [rosterAttempt, setRosterAttempt] = useState(0)
+  const [rosterSlow, setRosterSlow] = useState(false)
   const [search, setSearch] = useState('')
   const query = search.trim().toLocaleLowerCase('tr')
   const matching = (teachers ?? []).filter((teacher) => [teacher.full_name, teacher.branch, teacher.username ?? '']
@@ -399,7 +401,10 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
 
   useEffect(() => {
     const controller = new AbortController()
-    void api<Teacher[]>('/api/teachers', { signal: controller.signal })
+    const slowTimer = window.setTimeout(() => setRosterSlow(true), 4000)
+    const deadline = AbortSignal.timeout(75000)
+    const signal = AbortSignal.any([controller.signal, deadline])
+    void api<Teacher[]>('/api/teachers', { signal })
       .then((data) => setTeachers(data.sort(compareTeachers)))
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -407,10 +412,16 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
           onSessionExpired()
           return
         }
-        setError(errorMessage(error))
+        setError(deadline.aborted
+          ? 'Öğretmen listesi zamanında alınamadı. Tekrar deneyebilirsin.'
+          : errorMessage(error))
       })
-    return () => controller.abort()
-  }, [onSessionExpired])
+      .finally(() => window.clearTimeout(slowTimer))
+    return () => {
+      controller.abort()
+      window.clearTimeout(slowTimer)
+    }
+  }, [onSessionExpired, rosterAttempt])
 
   function saved(teacher: Teacher, message: string) {
     setTeachers((previous) => [...(previous ?? []).filter((item) => item.id !== teacher.id), teacher]
@@ -574,8 +585,18 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
             )}
           </div>}
           {exportError && <p className="message error" role="alert">{exportError}</p>}
-          {error ? <p className="message error" role="alert">{error}</p>
-            : teachers === null ? <p className="muted" role="status">Yükleniyor…</p>
+          {error ? <div className="actions">
+              <p className="message error" role="alert">{error}</p>
+              <button type="button" className="secondary" onClick={() => {
+                setError('')
+                setRosterSlow(false)
+                setRosterAttempt((attempt) => attempt + 1)
+              }}>Tekrar Dene</button>
+            </div>
+            : teachers === null ? <div className="message roster-loading" role="status">
+                <strong>Öğretmenler yükleniyor…</strong>
+                {rosterSlow && <p>Sunucu henüz yanıt vermedi. Liste hazır olduğunda burada görünecek.</p>}
+              </div>
             : teachers.length === 0 ? <p className="muted empty">Henüz öğretmen kaydı yok.</p>
             : matching.length === 0 ? <p className="muted empty" role="status">Aramayla eşleşen öğretmen bulunamadı.</p>
             : (

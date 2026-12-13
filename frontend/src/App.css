@@ -104,6 +104,8 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .success { color: #215041; background: #e0f1e6; margin-bottom: 1rem; }
 .startup-error { margin-top: 1rem; }
 .muted { color: var(--muted); }
+.roster-loading { background: #eaf2ec; color: #215041; margin-top: 0.75rem; }
+.roster-loading p { margin: 0.25rem 0 0; }
 
 .topbar {
   display: flex;

@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, SecretStr, StringConstraints
 from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from auth_guardrails import audit_auth_action, limit_auth_attempt
 from database import PRODUCTION, get_db
@@ -293,6 +293,11 @@ def list_teachers(db: Database, response: Response) -> list[TeacherView]:
 def teacher_profiles(db: Database, *, in_trash: bool = False) -> list[TeacherView]:
     rows = db.execute(
         select(Teacher, User.username)
+        .options(load_only(
+            Teacher.id, Teacher.full_name, Teacher.branch, Teacher.phone,
+            Teacher.max_weekly_lessons, Teacher.target_weekly_lessons, Teacher.duty_exempt,
+            raiseload=True,
+        ))
         .outerjoin(User, Teacher.user_id == User.id)
         .where(Teacher.deleted_at.is_not(None) if in_trash else Teacher.deleted_at.is_(None))
         .order_by(Teacher.full_name, Teacher.id)

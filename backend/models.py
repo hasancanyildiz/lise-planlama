@@ -265,6 +265,7 @@ class DutyCountAdjustment(Base):
         ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True
     )
     adjustment: Mapped[int] = mapped_column()
+    place_adjustments: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class DutyDraft(Base):

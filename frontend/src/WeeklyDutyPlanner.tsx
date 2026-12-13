@@ -18,12 +18,20 @@ type Day = {
 type Week = { starts_on: string; partial: boolean; days: Day[]; edit_revision: number; duty_notes: string[] }
 type Publication = { version: number; draft_revision: number; published_at: string }
 type Details = { week: Week; saved: boolean; draft_revision: number | null; published: Publication | null; published_matches: boolean }
+type PlaceTotal = {
+  place_id: number
+  place_name: string
+  assignments: number
+  published_assignments: number
+  adjustment: number
+}
 type RosterTotal = {
   teacher: { id: number; full_name: string }
   assignments: number
   published_assignments: number
   adjustment: number
   duty_exempt: boolean
+  places: PlaceTotal[]
 }
 type Index = {
   drafts: string[]
@@ -78,7 +86,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
   const [applySettings, setApplySettings] = useState(false)
   const [totalSearch, setTotalSearch] = useState('')
   const [totalOrder, setTotalOrder] = useState<'count' | 'name'>('count')
-  const [editingTotal, setEditingTotal] = useState<{ id: number; value: string } | null>(null)
+  const [editingTotal, setEditingTotal] = useState<{ id: number; value: string; placeId: number | null } | null>(null)
   const [totalsPending, setTotalsPending] = useState(false)
   const [totalsError, setTotalsError] = useState('')
   const [totalsNotice, setTotalsNotice] = useState('')
@@ -151,19 +159,23 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       || first.teacher.full_name.localeCompare(second.teacher.full_name, 'tr'))
   const exemptCount = index?.totals.filter((item) => item.duty_exempt).length ?? 0
 
-  async function saveDutyTotal(item: RosterTotal, total: number | null) {
+  async function saveDutyTotal(item: RosterTotal, total: number | null, place?: PlaceTotal) {
     if (totalsPending) return
     setTotalsPending(true)
     setTotalsError('')
     setTotalsNotice('')
     try {
       const updated = await put<RosterTotal>(base + '/totals/' + item.teacher.id, {
-        total, expected_published: item.published_assignments, expected_adjustment: item.adjustment,
+        total, place_id: place?.place_id ?? null,
+        expected_published: place?.published_assignments ?? item.places.reduce((sum, row) => sum + row.assignments, 0),
+        expected_adjustment: place?.adjustment ?? item.adjustment,
       })
       setIndex((current) => current ? { ...current, totals: current.totals.map((row) =>
         row.teacher.id === updated.teacher.id ? updated : row) } : current)
       setEditingTotal(null)
-      setTotalsNotice(item.teacher.full_name + ' · Nöbet toplamı ' + updated.assignments + ' olarak kaydedildi.')
+      const savedPlace = updated.places.find((row) => row.place_id === place?.place_id)
+      const label = savedPlace?.place_name ?? 'Genel toplam'
+      setTotalsNotice(`${item.teacher.full_name} · ${label} · ${savedPlace?.assignments ?? updated.assignments} nöbet kaydedildi.`)
     } catch (failure) {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
       else {
@@ -629,7 +641,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <summary>Öğretmen Nöbet Sayıları</summary>
       <p><strong>{index.totals.length} Öğretmen · {index.totals.length - exemptCount} Nöbete Dahil · {exemptCount} Muaf</strong></p>
       <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
-        Elle girilen düzeltmeye yeni yayımlanan nöbetler eklenir.</p>
+        Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
       <p className="muted">Muafiyet için Öğretmenler → İşlemler → Düzenle → Nöbetten Muaf seçeneğini kullanın.</p>
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
@@ -644,32 +656,50 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}
       <div className="table-scroll"><table>
         <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th><th scope="col">Yayımlanan</th>
-          <th scope="col">Elle Düzeltme</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
-        <tbody>{totals.map((item) => <tr key={item.teacher.id}>
+          <th scope="col">Genel Düzeltme</th><th scope="col">Nöbet Yerlerine Göre</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
+        <tbody>{totals.map((item) => {
+          const editing = editingTotal?.id === item.teacher.id ? editingTotal : null
+          const place = item.places.find((row) => row.place_id === editing?.placeId)
+          return <tr key={item.teacher.id}>
           <th scope="row">{item.teacher.full_name}</th>
           <td>{item.duty_exempt ? 'Muaf' : 'Dahil'}</td>
           <td>{item.published_assignments}</td>
           <td>{item.adjustment > 0 ? '+' + item.adjustment : item.adjustment || '—'}</td>
+          <td>{item.places.length ? <ul className="duty-place-totals">
+            {item.places.map((row) => <li key={row.place_id}>{row.place_name} · {row.assignments}
+              {row.adjustment !== 0 && <small> ({row.published_assignments} yayımlanan)</small>}
+            </li>)}
+          </ul> : '—'}</td>
           <td>{item.assignments}</td>
-          <td>{editingTotal?.id === item.teacher.id ? <form className="duty-total-form" onSubmit={(event) => {
+          <td>{editing ? <form className="duty-total-form" onSubmit={(event) => {
             event.preventDefault()
-            void saveDutyTotal(item, Number(editingTotal.value))
+            void saveDutyTotal(item, Number(editing.value), place)
           }}>
+            <label>Düzenlenecek Sayı
+              <select value={editing.placeId ?? ''} disabled={totalsPending} onChange={(event) => {
+                const selected = item.places.find((row) => row.place_id === Number(event.target.value))
+                setEditingTotal({ id: item.teacher.id, placeId: selected?.place_id ?? null,
+                  value: String(selected?.assignments ?? item.assignments) })
+              }}>
+                <option value="">Genel Toplam</option>
+                {item.places.map((row) => <option key={row.place_id} value={row.place_id}>{row.place_name}</option>)}
+              </select>
+            </label>
             <label>Yeni Toplam
-              <input type="number" min={0} max={2147483647} step={1} required value={editingTotal.value} disabled={totalsPending}
-                onChange={(event) => setEditingTotal({ id: item.teacher.id, value: event.target.value })} />
+              <input type="number" min={0} max={2147483647} step={1} required value={editing.value} disabled={totalsPending}
+                onChange={(event) => setEditingTotal({ ...editing, value: event.target.value })} />
             </label>
             <button className="primary" disabled={totalsPending}>Kaydet</button>
             <button className="secondary" type="button" disabled={totalsPending} onClick={() => setEditingTotal(null)}>Vazgeç</button>
-            {item.adjustment !== 0 && <button className="text-button" type="button" disabled={totalsPending}
-              onClick={() => void saveDutyTotal(item, null)}>Yayımlanan Sayıya Dön</button>}
+            {(place?.adjustment ?? item.adjustment) !== 0 && <button className="text-button" type="button" disabled={totalsPending}
+              onClick={() => void saveDutyTotal(item, null, place)}>Düzeltmeyi Kaldır</button>}
           </form> : <button className="secondary" type="button" disabled={totalsPending}
             aria-label={item.teacher.full_name + ' nöbet toplamını düzenle'} onClick={() => {
               setTotalsError('')
               setTotalsNotice('')
-              setEditingTotal({ id: item.teacher.id, value: String(item.assignments) })
+              setEditingTotal({ id: item.teacher.id, value: String(item.assignments), placeId: null })
             }}>Düzenle</button>}</td>
-        </tr>)}</tbody>
+        </tr>})}</tbody>
       </table></div>
     </details>}
     <dialog ref={cellDialog} className="card timetable-edit" aria-labelledby="duty-cell-title"

@@ -6,6 +6,7 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from ortools.graph.python.min_cost_flow import SimpleMinCostFlow
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -16,7 +17,7 @@ from duty_settings import DutyDayInput
 from duty_solver import DutyAssignment, DutyPost, DutySchedule, DutyTeacher, DutyTotal, DutyWeek, ScheduledDay
 from file_imports import read_upload
 from models import DutyCountAdjustment, DutyDraft, DutyPublication, SchoolTerm
-from school_calendar import get_term, weekdays
+from school_calendar import duty_place_order, get_term, weekdays
 from spreadsheet_layout import wrapped_row_height
 from timetable_imports import safe_workbook
 
@@ -63,16 +64,26 @@ class DutyCandidate(DutyTeacher):
     reason: str | None = None
 
 
+class DutyPlaceTotal(BaseModel):
+    place_id: int
+    place_name: str
+    published_assignments: int
+    adjustment: int
+    assignments: int
+
+
 class DutyRosterTotal(DutyTotal):
     published_assignments: int
     adjustment: int
     duty_exempt: bool
+    places: list[DutyPlaceTotal]
 
 
 class AdjustDutyTotal(BaseModel):
     total: int | None = Field(ge=0, le=2_147_483_647)
     expected_published: int = Field(ge=0)
     expected_adjustment: int
+    place_id: int | None = Field(default=None, gt=0)
 
 
 def term_draft(db: Database, term_id: int) -> tuple[DutyDraft | None, DutySchedule]:
@@ -107,15 +118,38 @@ def roster_totals(weeks: list[DutyWeek], inputs: DutyInputs) -> list[DutyTotal]:
 
 
 def adjusted_roster_totals(db: Database, term_id: int, weeks: list[DutyWeek], inputs: DutyInputs) -> list[DutyRosterTotal]:
-    adjustments = dict(db.execute(select(DutyCountAdjustment.teacher_id, DutyCountAdjustment.adjustment)
-                                  .where(DutyCountAdjustment.term_id == term_id)).all())
-    return [
-        DutyRosterTotal(teacher=item.teacher, published_assignments=item.assignments,
-                        adjustment=adjustments.get(item.teacher.id, 0),
-                        assignments=max(0, item.assignments + adjustments.get(item.teacher.id, 0)),
-                        duty_exempt=inputs.teachers[item.teacher.id].duty_exempt)
-        for item in roster_totals(weeks, inputs) if item.teacher.id in inputs.teachers
-    ]
+    edits = {row.teacher_id: row for row in db.scalars(select(DutyCountAdjustment)
+             .where(DutyCountAdjustment.term_id == term_id))}
+    names: dict[int, str] = {}
+    counts: Counter[tuple[int, int]] = Counter()
+    for week in sorted(weeks, key=lambda item: item.starts_on):
+        for day in week.days:
+            if day.cancelled:
+                continue
+            for post in day.posts:
+                names[post.place_id] = post.place_name
+                counts.update((teacher.id, post.place_id) for teacher in post.teachers)
+    names.update((place.id, place.name) for place in inputs.places)
+    ordered = sorted(names.items(), key=lambda item: duty_place_order(item[1]))
+    totals = []
+    for teacher in inputs.teachers.values():
+        edit = edits.get(teacher.id)
+        place_edits = edit.place_adjustments if edit else {}
+        places = []
+        for place_id, name in ordered:
+            published = counts[teacher.id, place_id]
+            delta = place_edits.get(str(place_id), 0)
+            places.append(DutyPlaceTotal(place_id=place_id, place_name=name,
+                                         published_assignments=published, adjustment=delta,
+                                         assignments=max(0, published + delta)))
+        delta = edit.adjustment if edit else 0
+        totals.append(DutyRosterTotal(
+            teacher=DutyTeacher(id=teacher.id, full_name=teacher.full_name),
+            published_assignments=sum(place.published_assignments for place in places),
+            adjustment=delta, assignments=max(0, sum(place.assignments for place in places) + delta),
+            duty_exempt=teacher.duty_exempt, places=places,
+        ))
+    return totals
 
 
 def validate_monday(term: SchoolTerm, monday: date) -> None:
@@ -274,17 +308,35 @@ def adjust_duty_total(term_id: int, teacher_id: int, data: AdjustDutyTotal, db: 
         raise HTTPException(404, "Öğretmen bulunamadı.")
     weeks = list(published_weeks(publications(db, term_id)).values())
     item = next(item for item in adjusted_roster_totals(db, term_id, weeks, inputs) if item.teacher.id == teacher_id)
-    if (item.published_assignments, item.adjustment) != (data.expected_published, data.expected_adjustment):
+    place = next((row for row in item.places if row.place_id == data.place_id), None)
+    if data.place_id is not None and place is None:
+        raise HTTPException(404, "Nöbet yeri bulunamadı.")
+    baseline = place.published_assignments if place else sum(row.assignments for row in item.places)
+    previous_adjustment = place.adjustment if place else item.adjustment
+    if (baseline, previous_adjustment) != (data.expected_published, data.expected_adjustment):
         raise HTTPException(409, "Nöbet sayısı değişti. Güncel sayıyı kontrol edip tekrar deneyin.")
-    adjustment = 0 if data.total is None else data.total - item.published_assignments
+    adjustment = 0 if data.total is None else data.total - baseline
+    if not -2_147_483_648 <= adjustment <= 2_147_483_647:
+        raise HTTPException(422, "Nöbet sayısı düzeltmesi izin verilen aralığı aşıyor.")
     existing = db.get(DutyCountAdjustment, (term_id, teacher_id))
-    if existing is not None and not adjustment:
-        db.delete(existing)
-    elif existing is not None:
-        existing.adjustment = adjustment
+    place_edits = dict(existing.place_adjustments) if existing else {}
+    overall_adjustment = item.adjustment
+    if place is None:
+        overall_adjustment = adjustment
     elif adjustment:
-        db.add(DutyCountAdjustment(term_id=term_id, teacher_id=teacher_id, adjustment=adjustment))
-    result = item.model_copy(update={"adjustment": adjustment, "assignments": item.published_assignments + adjustment})
+        place_edits[str(place.place_id)] = adjustment
+    else:
+        place_edits.pop(str(place.place_id), None)
+    if overall_adjustment or place_edits:
+        if existing is None:
+            existing = DutyCountAdjustment(term_id=term_id, teacher_id=teacher_id)
+            db.add(existing)
+        existing.adjustment = overall_adjustment
+        existing.place_adjustments = place_edits
+    elif existing is not None:
+        db.delete(existing)
+    db.flush()
+    result = next(row for row in adjusted_roster_totals(db, term_id, weeks, inputs) if row.teacher.id == teacher_id)
     db.commit()
     return result
 
@@ -385,43 +437,89 @@ def week_candidates(term_id: int, monday: date, data: CandidateRequest, db: Data
     ]
 
 
-def suggest_assignments(week: DutyWeek, term: SchoolTerm, inputs: DutyInputs, totals: list[DutyTotal]) -> WeekPreview:
+def duty_suggestion_history(
+    week: DutyWeek, published: list[DutyWeek],
+) -> tuple[dict[int, int], dict[int, int]]:
+    weekdays_by_teacher: dict[int, Counter[int]] = defaultdict(Counter)
+    previous_places: dict[int, int] = {}
+    previous_monday = week.starts_on - timedelta(days=7)
+    # For equally frequent days, prefer the one used most recently.
+    earlier = sorted((item for item in published if item.starts_on < week.starts_on),
+                     key=lambda item: item.starts_on, reverse=True)
+    for past in earlier:
+        for day in past.days:
+            if day.cancelled:
+                continue
+            for post in day.posts:
+                for teacher in post.teachers:
+                    weekdays_by_teacher[teacher.id][day.weekday] += 1
+                    if past.starts_on == previous_monday:
+                        previous_places[teacher.id] = post.place_id
+    usual_days = {teacher_id: counts.most_common(1)[0][0] for teacher_id, counts in weekdays_by_teacher.items()}
+    return usual_days, previous_places
+
+
+def count_ranks(counts: list[int]) -> dict[int, int]:
+    return {count: rank for rank, count in enumerate(sorted(set(counts)))}
+
+
+def suggest_assignments(
+    week: DutyWeek, term: SchoolTerm, inputs: DutyInputs, totals: list[DutyRosterTotal],
+    published: list[DutyWeek],
+) -> WeekPreview:
     assigned = {teacher.id for day in week.days for post in day.posts for teacher in post.teachers}
-    counts = {item.teacher.id: item.assignments for item in totals}
-    teachers = sorted((teacher for teacher in inputs.teachers.values() if teacher.id not in assigned),
-                      key=lambda teacher: (counts.get(teacher.id, 0), duty_name_key(teacher.full_name), teacher.id))
-    seats = []
-    options = {teacher.id: [] for teacher in teachers}
-    for day in week.days:
-        if day.cancelled:
-            continue
-        for post in day.posts:
-            available = min(len(teachers), post.required_teachers - len(post.teachers))
-            if available <= 0:
-                continue
-            keys = range(len(seats), len(seats) + available)
-            seats.extend([post] * available)
-            for teacher in teachers:
-                if assignment_issue(teacher, day, post, term, inputs) is None:
-                    options[teacher.id].extend(keys)
-    matches: dict[int, int] = {}
+    teachers = sorted(
+        (teacher for teacher in inputs.teachers.values() if teacher.id not in assigned and not teacher.duty_exempt),
+        key=lambda teacher: (duty_name_key(teacher.full_name), teacher.id),
+    )
+    cells = [(day, post, (post.required_teachers or 0) - len(post.teachers))
+             for day in week.days if not day.cancelled for post in day.posts
+             if len(post.teachers) < (post.required_teachers or 0)]
+    limit = min(len(teachers), sum(capacity for _, _, capacity in cells))
+    if not limit:
+        return WeekPreview(week=week)
 
-    def match(teacher_id: int, visited: set[int]) -> bool:
-        for seat in options[teacher_id]:
-            if seat in visited:
-                continue
-            visited.add(seat)
-            previous = matches.get(seat)
-            if previous is None or match(previous, visited):
-                matches[seat] = teacher_id
-                return True
-        return False
+    totals_by_teacher = {item.teacher.id: item for item in totals}
+    overall_ranks = count_ranks([item.assignments for item in totals] + [0])
+    usual_days, previous_places = duty_suggestion_history(week, published)
+    place_ids = {post.place_id for _, post, _ in cells}
+    # Ranks preserve count order and bound the costs even for very large manual corrections.
+    # Each weight exceeds the possible sum of every lower-priority cost across all assignments.
+    repeat_weight = limit * (len(place_ids) - 1) + 1
+    day_weight = (limit + 1) * repeat_weight
+    total_weight = (limit + 1) * day_weight
 
-    for teacher in teachers:
-        match(teacher.id, set())
-    for seat, teacher_id in sorted(matches.items()):
-        teacher = inputs.teachers[teacher_id]
-        seats[seat].teachers.append(DutyAssignment(id=teacher.id, full_name=teacher.full_name))
+    flow = SimpleMinCostFlow()
+    source = 0
+    first_cell = len(teachers) + 1
+    sink = first_cell + len(cells)
+    for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
+        flow.add_arc_with_capacity_and_unit_cost(cell_node, sink, min(limit, capacity), 0)
+
+    assignment_arcs = []
+    for teacher_node, teacher in enumerate(teachers, start=1):
+        total = totals_by_teacher.get(teacher.id)
+        overall_count = total.assignments if total else 0
+        flow.add_arc_with_capacity_and_unit_cost(source, teacher_node, 1, overall_ranks[overall_count] * total_weight)
+        counts = {place.place_id: place.assignments for place in total.places} if total else {}
+        ranks = count_ranks([counts.get(place_id, 0) for place_id in place_ids])
+        for cell_node, (day, post, _) in enumerate(cells, start=first_cell):
+            if assignment_issue(teacher, day, post, term, inputs) is not None:
+                continue
+            day_cost = day_weight if usual_days.get(teacher.id, day.weekday) != day.weekday else 0
+            repeat_cost = repeat_weight if previous_places.get(teacher.id) == post.place_id else 0
+            place_cost = ranks[counts.get(post.place_id, 0)]
+            arc = flow.add_arc_with_capacity_and_unit_cost(teacher_node, cell_node, 1,
+                                                           day_cost + repeat_cost + place_cost)
+            assignment_arcs.append((arc, teacher, post))
+
+    flow.set_node_supply(source, limit)
+    flow.set_node_supply(sink, -limit)
+    if flow.solve_max_flow_with_min_cost() != flow.OPTIMAL:
+        raise HTTPException(503, "Nöbet önerileri hesaplanamadı. Tekrar deneyin.")
+    for arc, teacher, post in assignment_arcs:
+        if flow.flow(arc):
+            post.teachers.append(DutyAssignment(id=teacher.id, full_name=teacher.full_name))
     return WeekPreview(week=week)
 
 
@@ -431,8 +529,9 @@ def suggest_week(term_id: int, monday: date, data: WeekEdit, db: Database) -> We
     _, draft = term_draft(db, term_id)
     inputs = load_inputs(db, term_id)
     _, week = week_edit_context(db, term, monday, data, draft, inputs)
-    prior_weeks = [week for start, week in published_weeks(publications(db, term_id)).items() if start != monday]
-    return suggest_assignments(week, term, inputs, adjusted_roster_totals(db, term_id, prior_weeks, inputs))
+    other_weeks = [item for start, item in published_weeks(publications(db, term_id)).items() if start != monday]
+    totals = adjusted_roster_totals(db, term_id, other_weeks, inputs)
+    return suggest_assignments(week, term, inputs, totals, other_weeks)
 
 
 @router.delete(base + "/{monday}", status_code=204, dependencies=write)
@@ -594,7 +693,8 @@ def excel_rows(week: DutyWeek) -> list[list[str | None]]:
 
 
 def week_place_names(week: DutyWeek) -> dict[int, str]:
-    return {post.place_id: post.place_name for day in week.days for post in day.posts}
+    names = {post.place_id: post.place_name for day in week.days for post in day.posts}
+    return dict(sorted(names.items(), key=lambda item: duty_place_order(item[1])))
 
 
 @router.get(base + "/{monday}/template")

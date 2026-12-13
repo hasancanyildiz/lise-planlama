@@ -18,7 +18,13 @@ DEFAULT_LESSON_PERIODS = (
     (time(13, 35), time(14, 15)), (time(14, 15), time(14, 55)),
 )
 DEFAULT_SECTION_NAMES = tuple(f"{grade}-{letter}" for grade in range(9, 13) for letter in "ABCDEF")
-DEFAULT_DUTY_PLACES = (("1. Kat", 3), ("2. Kat", 2), ("3. Kat", 2), ("Bahçe", 3), ("Zemin Kat", 1))
+DEFAULT_DUTY_PLACES = (("Bahçe", 3), ("Zemin Kat", 1), ("1. Kat", 3), ("2. Kat", 2), ("3. Kat", 2))
+_DUTY_PLACE_ORDER = {name.casefold(): index for index, (name, _) in enumerate(DEFAULT_DUTY_PLACES)}
+
+
+def duty_place_order(name: str) -> tuple[int, str]:
+    key = name.strip().casefold()
+    return _DUTY_PLACE_ORDER.get(key, len(_DUTY_PLACE_ORDER)), key
 
 
 class TermCreate(BaseModel):

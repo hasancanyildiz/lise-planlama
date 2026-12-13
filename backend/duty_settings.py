@@ -7,7 +7,7 @@ from sqlalchemy import delete, select
 
 from accounts import Database, require_management, require_app_header
 from models import DutyDay, DutyPlace, DutyPlaceExclusion, Teacher
-from school_calendar import DEFAULT_DUTY_PLACES, get_term, weekdays
+from school_calendar import DEFAULT_DUTY_PLACES, duty_place_order, get_term, weekdays
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
@@ -109,7 +109,7 @@ def list_places(term_id: int, db: Database) -> list[DutyPlaceRead]:
             places[place.id] = read_place(place, [])
         if teacher_id is not None:
             places[place.id].excluded_teacher_ids.append(teacher_id)
-    return list(places.values())
+    return sorted(places.values(), key=lambda place: duty_place_order(place.name))
 
 
 @router.post("/{term_id}/duty-places", status_code=201, dependencies=write_access)

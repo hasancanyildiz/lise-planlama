@@ -149,9 +149,15 @@ class PilotWorkflowTest(unittest.TestCase):
         week = self.request(admin, "GET", week_path).json()["week"]
         self.assertEqual(len(week["days"]), 5)
         self.assertEqual(week["days"][0]["start_time"], "08:20:00")
+        proposal = self.request(admin, "POST", f"{week_path}/suggestions", json={"week": week}).json()["week"]
+        suggested = [teacher["id"] for day in proposal["days"] for post in day["posts"] for teacher in post["teachers"]]
+        self.assertCountEqual(suggested, [teacher["id"] for teacher in teachers])
+        self.assertEqual(self.request(admin, "GET", week_path).json()["week"], week)
         duty_template = self.request(admin, "GET", f"{week_path}/template")
         workbook = load_workbook(BytesIO(duty_template.content))
         sheet = workbook["Nöbet Çizelgesi"]
+        self.assertEqual([cell.value for cell in sheet["A"]][2:],
+                         ["Bahçe", "Zemin Kat", "1. Kat", "2. Kat", "3. Kat"])
         monday_column = next(cell.column for cell in sheet[1] if cell.value == "Pazartesi")
         yard_row = next(cell.row for cell in sheet["A"] if cell.value == "Bahçe")
         sheet.cell(yard_row, monday_column, "Bilinmeyen Öğretmen")
@@ -171,6 +177,22 @@ class PilotWorkflowTest(unittest.TestCase):
                             json={"edit_revision": saved["week"]["edit_revision"]}).json()
         self.assertTrue(self.request(admin, "GET", week_path).json()["published_matches"])
         self.request(admin, "GET", f"{week_path}/export", params={"published": "true"})
+
+        index_url = f"{term_path}/duty-weeks/index"
+        totals_url = f"{term_path}/duty-weeks/totals/{teachers[0]['id']}"
+        totals = self.request(admin, "GET", index_url).json()["totals"]
+        teacher_total = next(row for row in totals if row["teacher"]["id"] == teachers[0]["id"])
+        yard = next(row for row in teacher_total["places"] if row["place_name"] == "Bahçe")
+        self.assertEqual(yard["published_assignments"], 1)
+        edit = {"place_id": yard["place_id"], "total": 3, "expected_published": 1, "expected_adjustment": 0}
+        self.assertEqual(self.request(admin, "PUT", totals_url, json=edit).json()["assignments"], 3)
+        self.request(admin, "PUT", totals_url, 409, json=edit)
+        refreshed = self.request(admin, "GET", index_url).json()["totals"]
+        teacher_total = next(row for row in refreshed if row["teacher"]["id"] == teachers[0]["id"])
+        self.assertEqual(teacher_total["places"][0]["assignments"], 3)
+        self.assertEqual(teacher_total["published_assignments"], 1)
+        reset = {**edit, "total": None, "expected_adjustment": 2}
+        self.assertEqual(self.request(admin, "PUT", totals_url, json=reset).json()["assignments"], 1)
 
         coverage_url = f"{term_path}/lesson-coverages"
         options = self.request(admin, "GET", f"{coverage_url}/options", params={"lesson_date": MONDAY}).json()

@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 const steps = [
   {
     page: 'calendar',
@@ -27,32 +28,54 @@ const steps = [
   {
     page: 'vacant-lessons',
     title: 'Boş Dersler',
-    description: 'Boş dersin tarihini, saatini ve şubesini bildir. Uygun öğretmeni seç ve görevlendirmeyi kaydet. Gerekirse hazır WhatsApp mesajını açıp gönder.',
+    description: 'Boş Ders Bildir bölümünde tarihi, şubeyi ve ders saatini seçip kaydı oluştur. Görevlendirme Listesi’nde o saatte uygun nöbetçilerden birini seç. Uygun nöbetçi yoksa o saatte boş olan bir öğretmeni elle görevlendirebilirsin. Atamadan sonra hazır WhatsApp mesajını açıp kendin gönderebilir, Öğretmenlerin Boş Ders Toplamları bölümünden dağılımı takip edebilirsin.',
   },
   {
     page: 'files',
     title: 'Dosyalar',
     description: 'Dönemi ve yayımlanmış çizelgeyi seç. Ders programını veya nöbet çizelgesini Excel ya da Word olarak indir.',
   },
+  {
+    page: 'staff',
+    title: 'İdari Personel',
+    description: 'Bir idareciye erişim vermek için Yeni İdari Personel Hesabı düğmesini kullan. Geçici parolayı ilgili kişiye özel olarak ilet. Personel ilk girişinde kendi parolasını belirler.',
+  },
 ] as const
 
 type GuidePage = (typeof steps)[number]['page']
 
-export default function UsageGuide({ onOpenPage }: { onOpenPage: (page: GuidePage) => void }) {
+export default function UsageGuide({ onOpenPage, pageOrder }: {
+  onOpenPage: (page: GuidePage) => void
+  pageOrder: readonly string[]
+}) {
+  const orderedSteps = pageOrder.flatMap((page) => steps.filter((step) => step.page === page))
+  const setupSteps = steps.slice(0, 4)
+  const initial = orderedSteps.filter((step) => setupSteps.includes(step))
+  const daily = orderedSteps.filter((step) => !setupSteps.includes(step))
   return (
-    <main className="workspace" aria-labelledby="guide-heading">
-      <section className="card">
-        <h1 id="guide-heading">Kullanım Rehberi</h1>
-        <p className="muted">İlk kurulum için adımları sırayla takip et. Her adımın başlığından ilgili ekrana gidebilirsin.</p>
-        <ol className="guide-steps">
-          {steps.map(({ page, title, description }) => (
+    <main className="workspace calendar" aria-labelledby="guide-heading">
+      <WorkspaceHeading title="Kullanım Rehberi" id="guide-heading"
+        description="İlk kurulum için adımları sırayla takip et. Başlıklardan ilgili ekrana gidebilirsin." />
+      <section className="card section-lessons">
+        <h2>Lise Planlama Nedir?</h2>
+        <p>Lise Planlama, okul idaresinin ders programını, nöbet çizelgesini ve boş ders görevlendirmelerini
+          tek yerden yönetmesini sağlar. İdare çizelgeleri hazırlayıp yayımlar, öğretmenler kendi ders ve nöbet
+          programlarını hesaplarından görüntüler. Yayımlanan çizelgeler Excel veya Word olarak indirilebilir.</p>
+      </section>
+      {[
+        { title: 'İlk Kurulum', steps: initial, start: 1 },
+        { title: 'Günlük Kullanım', steps: daily, start: initial.length + 1 },
+      ].map((group) => <section className="card" key={group.title}>
+        <h2>{group.title}</h2>
+        <ol className="guide-steps" start={group.start}>
+          {group.steps.map(({ page, title, description }) => (
             <li key={page}>
-              <h2><button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button></h2>
+              <h3><button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button></h3>
               <p>{description}</p>
             </li>
           ))}
         </ol>
-      </section>
+      </section>)}
     </main>
   )
 }

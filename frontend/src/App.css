@@ -96,7 +96,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 
 .guide-steps { display: grid; gap: 0.9rem; padding-inline-start: 1.5rem; }
 .guide-steps li::marker { color: #245646; font-weight: 700; }
-.guide-steps h2 { font-size: 1.1rem; margin: 0 0 0.25rem; }
+.guide-steps h3 { font-size: 1.05rem; margin: 0 0 0.25rem; }
 .guide-steps p { margin: 0; max-width: 72ch; }
 
 .message { border-radius: 0.6rem; padding: 0.7rem 0.85rem; }
@@ -106,8 +106,24 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .muted { color: var(--muted); }
 .roster-loading { background: #eaf2ec; color: #215041; margin-top: 0.75rem; }
 .roster-loading p { margin: 0.25rem 0 0; }
-.duty-place-totals { list-style: none; padding: 0; margin: 0; min-width: 7rem; }
-.duty-place-totals small { color: var(--muted); }
+.duty-totals-grid { font-variant-numeric: tabular-nums; }
+.duty-totals-grid :is(td, th) { min-width: 4.5rem; }
+.duty-totals-grid :is(td, th):not(:first-child) { text-align: center; }
+.duty-totals-grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 10rem; background: #fff; }
+.duty-totals-grid .duty-total-number small { display: block; color: var(--muted); }
+.duty-total-form { text-align: start; }
+.ui-status {
+  align-self: center;
+  display: inline-block;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.35rem;
+  background: #edf1ee;
+  color: #40544c;
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+.ui-status-warning { background: #fff1d9; color: #774700; }
+.ui-status-success { background: #e2f2e8; color: #215041; }
 
 .topbar {
   display: flex;
@@ -123,6 +139,173 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .topbar-account { display: flex; align-items: center; flex-wrap: wrap; gap: 0.8rem; overflow-wrap: anywhere; }
 .workspace { padding-block: 2rem 3rem; flex: 1; }
 .workspace h1 { font-size: clamp(1.9rem, 5vw, 3rem); letter-spacing: -0.045em; margin-bottom: 1.25rem; }
+
+.management-shell {
+  --sidebar-width: 14rem;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  background: #f5f7f6;
+}
+.management-shell > :not(.management-sidebar) { grid-column: 2; }
+.management-shell > .workspace, .management-shell > .footer, .management-shell > .startup-error {
+  min-width: 0;
+  width: min(100% - 2 * clamp(1rem, 3vw, 3rem), 100rem);
+}
+.management-shell > .workspace { grid-row: 2; }
+.management-sidebar {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  position: sticky;
+  inset-block-start: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  padding: 1.25rem 0.85rem;
+  overflow-y: auto;
+  background: #fff;
+  border-inline-end: 1px solid var(--line);
+}
+.management-sidebar .brand { display: flex; align-items: center; gap: 0.65rem; padding-inline: 0.4rem; }
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 0.65rem;
+  background: #245646;
+  color: #fff;
+  font-size: 0.83rem;
+}
+.brand-schedule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 1px;
+  width: 1.22rem;
+  height: 1.3rem;
+  padding: 1px;
+  border-radius: 0.18rem;
+  background: #e9f4ed;
+}
+.brand-schedule-grid > span { background: #245646; }
+.brand-schedule-grid > span:nth-child(4) { background: #b5ddc5; }
+.management-nav, .management-nav-group { display: grid; gap: 0.28rem; }
+.management-nav { gap: 1.2rem; }
+.management-nav-group > span {
+  padding-inline: 0.75rem;
+  margin-bottom: 0.12rem;
+  color: #245646;
+  font-size: 0.9rem;
+  font-weight: 800;
+}
+.management-nav button {
+  min-height: 2.55rem;
+  padding: 0.4rem 0.75rem;
+  text-align: start;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: #40544c;
+  font-size: 0.92rem;
+}
+.management-nav button:hover { background: #f2f6f3; }
+.management-nav button[aria-current] { background: #e4efe8; color: #184636; box-shadow: inset 3px 0 #37705b; }
+.management-sidebar .topbar-account { margin-top: auto; padding: 0.75rem 0.4rem 0; border-top: 1px solid var(--line); }
+.sidebar-status { display: grid; gap: 0.2rem; justify-items: start; margin-top: -1.15rem; padding-inline: 0.4rem; font-size: 0.8rem; }
+.sidebar-status span:empty { display: none; }
+
+.workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 0.9rem 1.5rem;
+  margin-bottom: 0.3rem;
+}
+.workspace-heading h1, .duty-schedule-heading h2 { margin: 0; }
+.workspace-heading p { margin-top: 0.35rem; }
+.workspace-heading-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 0.55rem; min-width: 0; }
+.workspace-heading-controls label { min-width: min(100%, 14rem); max-width: 100%; }
+.workspace-heading-controls select { min-width: 0; max-width: 100%; }
+.workspace-view-nav { display: flex; flex-wrap: wrap; gap: 0.35rem; border-bottom: 1px solid var(--line); }
+.workspace-view-nav button {
+  min-height: 2.75rem;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  padding: 0.4rem 0.8rem;
+}
+.workspace-view-nav button:hover { background: #eff4f0; }
+.workspace-view-nav button[aria-pressed="true"] { color: #184636; border-color: #37705b; }
+.management-shell .table-scroll, .workspace .timetable-week-scroll {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: #fff;
+}
+.management-shell .table-scroll thead th, .workspace .timetable-week-scroll thead th {
+  background: #edf3ef;
+  color: #375247;
+  padding-inline: 0.65rem;
+}
+.management-shell .table-scroll tbody > tr:last-child > :is(td, th),
+.workspace .timetable-week-scroll tbody > tr:last-child > :is(td, th) { border-bottom: 0; }
+.management-shell .table-scroll tbody tr:hover { background: #f6f9f7; }
+.staff-workspace { display: grid; gap: 1rem; }
+.staff-workspace > section { min-width: 0; }
+.file-download-actions, .calendar-day-toolbar, .calendar-footer, .coverage-list-tools { align-items: end; }
+.file-download-actions p, .calendar-day-toolbar p { align-self: center; }
+.coverage-list-tools label { width: min(100%, 15rem); }
+.roster-result { margin-block: 0.15rem 0.6rem; font-size: 0.88rem; }
+.timetable-utility-bar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 0.75rem; align-items: start; }
+.timetable-utility-bar > .card { padding: 0.8rem 1rem; min-width: 0; }
+@media (min-width: 1260px) {
+  .staff-workspace-with-form { grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr); align-items: start; }
+}
+.duty-configuration { display: grid; gap: 0.9rem; }
+.duty-workspace [hidden] { display: none; }
+.duty-schedule, .duty-totals-panel { min-width: 0; }
+.duty-schedule .duty-week-controls { align-items: end; padding-block: 0.9rem; border-block: 1px solid var(--line); }
+.duty-schedule .duty-week-grid { width: 100%; min-width: 48rem; }
+.duty-schedule .duty-week-grid thead th { background: #edf3ef; width: auto; }
+.duty-schedule .duty-week-grid th:first-child {
+  position: sticky;
+  left: 0;
+  width: 9rem;
+  background: #edf3ef;
+}
+.duty-schedule .duty-week-grid td { border-inline-start: 1px solid #edf0ed; padding: 0.75rem 0.6rem; }
+.duty-schedule .duty-week-grid td small { display: block; color: var(--muted); margin-bottom: 0.45rem; }
+.duty-excel-menu { position: relative; }
+.duty-excel-menu > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 0.5rem; font-weight: 650; }
+.duty-excel-menu > summary::-webkit-details-marker { display: none; }
+.duty-excel-options {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 0.35rem);
+  width: min(30rem, 65vw);
+  display: grid;
+  gap: 0.8rem;
+  box-shadow: 0 0.65rem 1.6rem #18383026;
+}
+.duty-excel-options form { min-width: 0; }
+.duty-excel-options input { width: 100%; }
+
+@media (max-width: 780px) {
+  .management-shell { display: flex; }
+  .management-sidebar { position: static; height: auto; overflow: visible; gap: 0.75rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .management-nav { gap: 0.65rem; }
+  .management-nav-group { display: flex; flex-wrap: wrap; }
+  .management-nav-group > span { flex-basis: 100%; }
+  .management-sidebar .topbar-account { margin-top: 0; }
+  .sidebar-status { margin-top: 0; }
+  .duty-schedule .duty-saved-weeks { margin-inline-start: 0; }
+  .duty-excel-options { position: static; width: min(100%, 30rem); margin-top: 0.35rem; }
+}
+
 .admin-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
 .admin-grid > .roster { grid-column: 1 / -1; min-width: 0; }
 .roster-heading { align-items: center; justify-content: space-between; }
@@ -187,8 +370,6 @@ td .secondary { white-space: nowrap; }
 .availability-table .availability-status-preferred { border-color: #b97917; background: #fff4dd; }
 .availability-table .availability-status-unavailable { border-color: #b74a42; background: #fff0ed; }
 .availability-table .availability-empty { color: var(--muted); background: #f3f5f4; }
-.teacher-planning-heading { align-items: end; }
-.teacher-planning-heading p { margin: 0.4rem 0 0; }
 .teacher-availability-state { padding: 0.4rem 0.65rem; border: 1px solid var(--line); border-radius: 0.45rem; font-weight: 600; }
 .teacher-availability-confirmed { color: #245646; background: #edf5ee; }
 .teacher-availability-changed, .teacher-availability-pending { color: #764800; background: #fff4dd; }
@@ -213,7 +394,11 @@ td .secondary { white-space: nowrap; }
 .section-copy { display: grid; grid-template-columns: minmax(0, 22rem) auto; gap: 0.75rem; align-items: end; justify-content: start; }
 .section-workspace { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
 .section-sidebar { display: grid; gap: 1rem; min-width: 0; }
-.section-group-list { display: grid; gap: 0.85rem; }
+.section-group-list { display: grid; gap: 0.55rem; max-height: 24rem; overflow: auto; padding: 0.2rem; }
+.section-grade-group .actions { gap: 0.32rem; }
+.section-grade-group .actions button { min-height: 2.15rem; padding: 0.2rem 0.5rem; }
+.section-grade-group button[aria-pressed="true"] { box-shadow: 0 0 0 2px #c7ded1; }
+.section-lesson-heading p { margin-top: 0.3rem; }
 .section-grade-group h3 { margin: 0 0 0.4rem; font-size: 1rem; }
 .section-sidebar .section-mobile-select { display: none; }
 .section-selection-actions { border-top: 1px solid var(--line); padding-top: 0.6rem; }

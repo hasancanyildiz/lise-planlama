@@ -63,11 +63,12 @@ function initialWeek(term: Term) {
   return mondayOf(today < term.start_date ? term.start_date : today > term.end_date ? term.end_date : today)
 }
 
-export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onSessionExpired }: {
+export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onSessionExpired, view }: {
   term: Term
   dutyDays: { weekday: number; deputy_principal: string | null }[]
   settingsVersion: number
   onSessionExpired: () => void
+  view: 'schedule' | 'totals' | 'settings'
 }) {
   const [monday, setMonday] = useState(() => initialWeek(term))
   const [details, setDetails] = useState<Details | null>(null)
@@ -86,7 +87,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
   const [settingsPreview, setSettingsPreview] = useState<Preview | null>(null)
   const [applySettings, setApplySettings] = useState(false)
   const [totalSearch, setTotalSearch] = useState('')
-  const [totalOrder, setTotalOrder] = useState<'count' | 'name'>('count')
+  const [totalOrder, setTotalOrder] = useState('desc')
   const [editingTotal, setEditingTotal] = useState<{ id: number; value: string; placeId: number | null } | null>(null)
   const [totalsPending, setTotalsPending] = useState(false)
   const [totalsError, setTotalsError] = useState('')
@@ -156,9 +157,13 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
   const selectedPost = selectedDay?.posts.find((post) => post.place_id === activeCell?.placeId)
   const eligible = candidates.filter((candidate) => !candidate.reason)
   const totals = (index?.totals ?? []).filter((item) => item.teacher.full_name.toLocaleLowerCase('tr').includes(totalSearch.trim().toLocaleLowerCase('tr')))
-    .sort((first, second) => (totalOrder === 'count' ? first.assignments - second.assignments : 0)
+    .sort((first, second) => (totalOrder === 'desc' ? second.assignments - first.assignments
+      : totalOrder === 'asc' ? first.assignments - second.assignments : 0)
       || first.teacher.full_name.localeCompare(second.teacher.full_name, 'tr'))
   const exemptCount = index?.totals.filter((item) => item.duty_exempt).length ?? 0
+  const totalPlaces = index?.totals[0]?.places ?? []
+  const weekStatus = details?.published ? 'Yayında' : details?.saved ? 'Taslak Kaydedildi' : 'Taslak Yok'
+  const unpublishedChanges = details?.published && details.saved && (!details.published_matches || deputiesChanged)
 
   async function saveDutyTotal(item: RosterTotal, total: number | null, place?: PlaceTotal) {
     if (totalsPending) return
@@ -424,11 +429,22 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
   const maxWeek = mondayOf(term.end_date)
   const minWeek = mondayOf(term.start_date)
 
-  return <section className="card section-lessons">
-    <div className="actions roster-heading">
+  return <>
+    <section className="card section-lessons duty-schedule" hidden={view !== 'schedule'}>
+    <div className="actions roster-heading duty-schedule-heading">
       <h2>Nöbet Taslağı</h2>
+      <div className="actions">
       <button type="button" className="secondary" aria-expanded={showHelp} aria-controls="weekly-duty-help"
         onClick={() => setShowHelp((visible) => !visible)}>Nasıl Kullanılır?</button>
+      {week && <>
+        <button type="button" className="secondary" disabled={pending || unresolved.length > 0 || (details?.saved === true && !changed)}
+          aria-describedby={missingCells.length > 0 && unresolved.length === 0 ? 'duty-partial-save-help' : undefined}
+          onClick={save}>Taslağı Kaydet</button>
+        <button type="button" className="primary"
+          disabled={pending || !details?.saved || changed || !hasAssignments || (details.published_matches && !deputiesChanged)}
+          onClick={publish}>Bu Haftayı Yayımla</button>
+      </>}
+      </div>
     </div>
     <div id="weekly-duty-help" hidden={!showHelp}>
       <ol>
@@ -441,7 +457,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       </ol>
     </div>
     <div className="actions duty-week-controls">
-      <label>Haftanın pazartesi tarihini seçiniz
+      <label>Hafta Başlangıcı (Pazartesi)
         <input type="date" value={monday} min={minWeek} max={maxWeek} step={7}
           disabled={pending} onChange={(event) => changeWeek(event.target.value)} />
       </label>
@@ -449,6 +465,12 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         onClick={() => changeWeek(dateAfter(monday, -7))}>Önceki Hafta</button>
       <button type="button" className="secondary" disabled={pending || monday >= maxWeek}
         onClick={() => changeWeek(dateAfter(monday, 7))}>Sonraki Hafta</button>
+      {week && <div className="actions duty-week-status">
+        <span className={'ui-status' + (details?.published ? ' ui-status-success' : '')}>{weekStatus}</span>
+        {(changed || unpublishedChanges) && <span className="ui-status ui-status-warning">
+          {changed ? 'Kaydedilmemiş Değişiklikler' : 'Yayımlanmamış Taslak'}
+        </span>}
+      </div>}
       <div className="duty-saved-weeks">
         {savedWeeks.length > 0 && <label>Kayıtlı Haftalar
           <select value={savedWeeks.includes(monday) ? monday : ''} disabled={pending}
@@ -482,16 +504,43 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     {notice && <p className="message success" role="status">{notice}</p>}
     {week && <>
       <div className="actions roster-heading">
-        <p className="muted">{formatSchoolDate(monday)} – {formatSchoolDate(dateAfter(monday, 6))} · {
-          details?.published ? (changed || details.saved && (!details.published_matches || deputiesChanged)
-            ? 'Yayında · Taslakta Yeni Değişiklik Var' : 'Yayında')
-            : changed ? 'Kaydedilmemiş Değişiklikler Var' : details?.saved ? 'Taslak Kaydedildi' : 'Taslak Yok'
-        }</p>
+        <p className="muted">{formatSchoolDate(monday)} – {formatSchoolDate(dateAfter(monday, 6))}</p>
         <div className="actions">
           <button type="button" className="secondary" disabled={pending || !missingCells.length || unresolved.length > 0}
             onClick={suggest}>Boş Hücreleri Öneriyle Doldur</button>
           {(details?.saved || details?.published || changed) && <button type="button" className="secondary"
             disabled={pending || unresolved.length > 0} onClick={previewSettings}>Güncel Ayarları Bu Haftaya Uygula</button>}
+          <details className="duty-excel-menu">
+          <summary className="secondary">Excel <span aria-hidden="true">▾</span></summary>
+          <div className="card duty-excel-options">
+          <p className="muted">Excel’de yalnızca gün, nöbet yeri ve öğretmen isimlerini kullanın. Tarihler ve nöbet saatleri seçili haftadan alınır.</p>
+          {applySettings && <p className="muted">Güncel ayarlara göre Excel işlemi yapmak için önce taslağı kaydedin.</p>}
+          <div className="actions">
+            <button className="secondary" type="button" disabled={pending || applySettings} onClick={() => void run(async () => {
+              await downloadFile(path + '/template', 'nobet-' + monday + '.xlsx')
+            })}>Boş Haftalık Excel Şablonunu İndir</button>
+            {index?.reference_available && <button className="secondary" type="button" disabled={pending || applySettings} onClick={previewExample}>
+              Örnek Haftayı Yükle
+            </button>}
+          </div>
+          <form onSubmit={(event) => { event.preventDefault(); previewExcel() }}>
+            {file ? <div className="teacher-import-file">
+              <span>{file.name}</span>
+              <button type="button" className="secondary teacher-import-remove" aria-label="Seçili Dosyayı Kaldır"
+                disabled={pending} onClick={() => setFile(null)}>×</button>
+            </div> : <label>Haftalık Nöbet Çizelgesi (.xlsx)
+              <input type="file" accept=".xlsx" disabled={pending || applySettings} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+            </label>}
+            <button className="secondary" disabled={pending || !file || applySettings}>Excel’i Önizle</button>
+          </form>
+          {(details?.saved || details?.published) && <div className="actions">
+            {details.saved && <button className="secondary" type="button" disabled={pending}
+              onClick={() => downloadSavedWeek(false)}>Kayıtlı Taslağı İndir</button>}
+            {details.published && <button className="secondary" type="button" disabled={pending}
+              onClick={() => downloadSavedWeek(true)}>Yayımlanan Haftayı İndir</button>}
+          </div>}
+          </div>
+          </details>
         </div>
       </div>
       {settingsPreview && <section className="timetable-issues" aria-label="Nöbet ayarları önizlemesi">
@@ -508,29 +557,6 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
           }}>Ayarlara Göre Tabloyu Güncelle</button>
         </div>
       </section>}
-      <details className="roster-disclosure">
-      <summary>Excel Ve Şablonlar</summary>
-      <p className="muted">Excel’de yalnızca gün, nöbet yeri ve öğretmen isimlerini kullanın. Tarihler ve nöbet saatleri seçili haftadan alınır.</p>
-      {applySettings && <p className="muted">Güncel ayarlara göre Excel işlemi yapmak için önce taslağı kaydedin.</p>}
-      <div className="actions">
-        <button className="secondary" type="button" disabled={pending || applySettings} onClick={() => void run(async () => {
-          await downloadFile(path + '/template', 'nobet-' + monday + '.xlsx')
-        })}>Boş Haftalık Excel Şablonunu İndir</button>
-        {index?.reference_available && <button className="secondary" type="button" disabled={pending || applySettings} onClick={previewExample}>
-          Örnek Haftayı Yükle
-        </button>}
-      </div>
-      <form onSubmit={(event) => { event.preventDefault(); previewExcel() }}>
-        {file ? <div className="teacher-import-file">
-          <span>{file.name}</span>
-          <button type="button" className="secondary teacher-import-remove" aria-label="Seçili Dosyayı Kaldır"
-            disabled={pending} onClick={() => setFile(null)}>×</button>
-        </div> : <label>Haftalık Nöbet Çizelgesi (.xlsx)
-          <input type="file" accept=".xlsx" disabled={pending || applySettings} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
-        </label>}
-        <button className="secondary" disabled={pending || !file || applySettings}>Excel’i Önizle</button>
-      </form>
-      </details>
       {issues.length > 0 && <details open>
         <summary>Excel Kontrolü · {issues.length} uyarı</summary>
         <ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
@@ -589,28 +615,6 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
           ? 'Eksik öğretmenlerle taslağı kaydedebilir ve haftayı yayımlayabilirsiniz.'
           : 'Taslağı boş olarak kaydedebilirsiniz. Yayımlamak için en az bir nöbetçi öğretmen atayın.'}
       </p>}
-      <div className="actions duty-save-actions">
-        <div className="duty-save-stack">
-          <button type="button" className="primary" disabled={pending || unresolved.length > 0 || (details?.saved === true && !changed)}
-            aria-describedby={missingCells.length > 0 && unresolved.length === 0 ? 'duty-partial-save-help' : undefined}
-            onClick={save}>Taslağı Kaydet</button>
-          {details?.saved && <button className="secondary roster-danger" type="button" disabled={pending} onClick={deleteDraft}>
-            Hafta Taslağını Sil
-          </button>}
-        </div>
-        <button type="button" className="secondary"
-          disabled={pending || !details?.saved || changed || !hasAssignments || (details.published_matches && !deputiesChanged)}
-          onClick={publish}>Bu Haftayı Yayımla</button>
-        {(details?.saved || details?.published) && <details className="roster-disclosure">
-          <summary>Excel’e İndir</summary>
-          <div className="actions">
-            {details.saved && <button className="secondary" type="button" disabled={pending}
-              onClick={() => downloadSavedWeek(false)}>Kayıtlı Taslağı İndir</button>}
-            {details.published && <button className="secondary" type="button" disabled={pending}
-              onClick={() => downloadSavedWeek(true)}>Yayımlanan Haftayı İndir</button>}
-          </div>
-        </details>}
-      </div>
       {missingCells.length > 0 && <details className="roster-disclosure">
         <summary>Eksik Nöbet Hücreleri ({missingCells.length})</summary>
         <ul>{missingCells.map(({ day, post, count }) => <li key={day.date + '/' + post.place_id}>
@@ -618,6 +622,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         </li>)}</ul>
       </details>}
       <div className="actions">
+        {details?.saved && <button className="secondary roster-danger" type="button" disabled={pending}
+          onClick={deleteDraft}>Hafta Taslağını Sil</button>}
         <button className="secondary roster-danger" type="button" disabled={pending || !week.days.some((day) => day.posts.some((post) => post.teachers.length))}
           onClick={clear}>Tablodaki Atamaları Temizle</button>
       </div>
@@ -638,8 +644,11 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         </button>
       </div>}
     </details>}
-    {index && <details className="roster-disclosure">
-      <summary>Öğretmen Nöbet Sayıları</summary>
+    </section>
+    <section className="card section-lessons duty-totals-panel" hidden={view !== 'totals'} aria-labelledby="duty-totals-heading">
+      <h2 id="duty-totals-heading">Öğretmen Nöbet Sayıları</h2>
+      {!index && <p role={error ? 'alert' : 'status'}>{error || 'Nöbet sayıları yükleniyor…'}</p>}
+      {index && <>
       <p><strong>{index.totals.length} Öğretmen · {index.totals.length - exemptCount} Nöbete Dahil · {exemptCount} Muaf</strong></p>
       <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
         Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
@@ -648,30 +657,34 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
         <label>Sırala
-          <select value={totalOrder} onChange={(event) => setTotalOrder(event.target.value === 'name' ? 'name' : 'count')}>
-            <option value="count">Azdan Çoğa</option>
+          <select value={totalOrder} onChange={(event) => setTotalOrder(event.target.value)}>
+            <option value="desc">Çoktan Aza</option>
+            <option value="asc">Azdan Çoğa</option>
             <option value="name">Alfabetik</option>
           </select>
         </label>
       </div>
       {totalsError && <p className="message error" role="alert">{totalsError}</p>}
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}
-      <div className="table-scroll"><table>
-        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th><th scope="col">Yayımlanan</th>
-          <th scope="col">Genel Düzeltme</th><th scope="col">Nöbet Yerlerine Göre</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
+      <div className="table-scroll" role="region" aria-label="Yer Bazında Nöbet Sayıları" tabIndex={0}><table className="duty-totals-grid">
+        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th>
+          {totalPlaces.map((place) => <th scope="col" key={place.place_id}>{place.place_name}</th>)}
+          <th scope="col">Yayımlanan</th><th scope="col">Genel Düzeltme</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
         <tbody>{totals.map((item) => {
           const editing = editingTotal?.id === item.teacher.id ? editingTotal : null
           const place = item.places.find((row) => row.place_id === editing?.placeId)
           return <tr key={item.teacher.id}>
           <th scope="row">{item.teacher.full_name}</th>
           <td>{item.duty_exempt ? 'Muaf' : 'Dahil'}</td>
+          {totalPlaces.map(({ place_id }) => {
+            const count = item.places.find((row) => row.place_id === place_id)
+            return <td key={place_id} className="duty-total-number">
+              {count?.assignments ?? '—'}
+              {!!count?.adjustment && <small>{count.published_assignments} yayında</small>}
+            </td>
+          })}
           <td>{item.published_assignments}</td>
           <td>{item.adjustment > 0 ? '+' + item.adjustment : item.adjustment || '—'}</td>
-          <td>{item.places.length ? <ul className="duty-place-totals">
-            {item.places.map((row) => <li key={row.place_id}>{row.place_name} · {row.assignments}
-              {row.adjustment !== 0 && <small> ({row.published_assignments} yayımlanan)</small>}
-            </li>)}
-          </ul> : '—'}</td>
           <td>{item.assignments}</td>
           <td>{editing ? <form className="duty-total-form" onSubmit={(event) => {
             event.preventDefault()
@@ -703,7 +716,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
             }}>Düzenle</button>}</td>
         </tr>})}</tbody>
       </table></div>
-    </details>}
+      </>}
+    </section>
     <dialog ref={cellDialog} className="card timetable-edit" aria-labelledby="duty-cell-title"
       onCancel={(event) => { if (pending) event.preventDefault() }} onClose={() => { setActiveCell(null); setError('') }}>
       <h3 id="duty-cell-title">{selectedPost && selectedDay
@@ -747,5 +761,5 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       </form>}
     </dialog>
     <DutyNotes notes={week?.duty_notes} />
-  </section>
+  </>
 }

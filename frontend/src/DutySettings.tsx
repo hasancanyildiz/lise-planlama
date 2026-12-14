@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
@@ -298,6 +299,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
 function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Term }) {
   const [settings, setSettings] = useState<{ days: DutyDay[]; places: DutyPlace[]; teachers: Teacher[] } | null>(null)
   const [settingsVersion, setSettingsVersion] = useState(0)
+  const [view, setView] = useState<'schedule' | 'totals' | 'settings'>('schedule')
   const { error, report } = useDutyError(onSessionExpired)
   const path = '/api/terms/' + term.id
 
@@ -317,6 +319,15 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
     <>
       {error && <p className="message error" role="alert">{error}</p>}
       {settings ? <>
+        <nav className="workspace-view-nav" aria-label="Nöbet Görünümleri">
+          {([
+            ['schedule', 'Haftalık Çizelge'],
+            ['totals', 'Nöbet Sayıları'],
+            ['settings', 'Nöbet Düzeni Ve Yerleri'],
+          ] as const).map(([id, title]) => <button type="button" key={id} aria-pressed={view === id}
+            onClick={() => setView(id)}>{title}</button>)}
+        </nav>
+        <div className="duty-configuration" hidden={view !== 'settings'}>
         <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired}
           onSaved={(days) => {
             setSettings((current) => current ? { ...current, days } : current)
@@ -327,8 +338,9 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
             setSettings((current) => current ? { ...current, places } : current)
             setSettingsVersion((version) => version + 1)
           }} />
+        </div>
         <WeeklyDutyPlanner term={term} dutyDays={settings.days} settingsVersion={settingsVersion}
-          onSessionExpired={onSessionExpired} />
+          onSessionExpired={onSessionExpired} view={view} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )
@@ -349,16 +361,17 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
   }, [report])
 
   return (
-    <main className="workspace calendar">
-      <h1>Nöbet Ayarları</h1>
-      {error ? <p className="message error" role="alert">{error}</p>
-        : terms === null ? <p role="status">Dönemler yükleniyor…</p>
-        : terms.length === 0 ? <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>
-        : <label>Dönem
+    <main className="workspace calendar duty-workspace">
+      <WorkspaceHeading title="Nöbet Ayarları">
+        {!!terms?.length && <label>Dönem
             <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
               {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
             </select>
           </label>}
+      </WorkspaceHeading>
+      {error ? <p className="message error" role="alert">{error}</p>
+        : terms === null ? <p role="status">Dönemler yükleniyor…</p>
+        : terms.length === 0 && <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>}
       {term && <TermDutySettings key={term.id} term={term} onSessionExpired={onSessionExpired} />}
     </main>
   )

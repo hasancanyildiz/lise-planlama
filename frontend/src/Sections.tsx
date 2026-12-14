@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
@@ -183,7 +184,10 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
   return (
     <section className="card section-lessons">
       <div className="actions roster-heading">
-        <h2>{section.name}{lessons && (' · ' + lessons.length + ' Ders · Haftada ' + lessons.reduce((sum, lesson) => sum + lesson.weekly_hours, 0) + ' Saat')}</h2>
+        <div className="section-lesson-heading">
+          <h2>{section.name} Dersleri</h2>
+          {lessons && <p className="muted">{lessons.length} ders · Haftada {lessons.reduce((sum, lesson) => sum + lesson.weekly_hours, 0)} saat</p>}
+        </div>
         <div className="actions">
           {sources.length > 0 && <button className="secondary" type="button" aria-haspopup="dialog"
             disabled={pending || lessons === null} onClick={() => {
@@ -677,22 +681,21 @@ export default function Sections({ onSessionExpired, preferredTermId, onOpenCale
 
   return (
     <main className="workspace calendar">
-      <h1>Şubeler Ve Dersler</h1>
+      <WorkspaceHeading title="Şubeler Ve Dersler">
+        {!!terms?.length && <label>Dönem
+          <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
+            {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
+          </select>
+        </label>}
+      </WorkspaceHeading>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : terms.length === 0 ? <section className="card">
           <p>Şubeleri eklemek için önce bir dönem oluştur.</p>
           <button className="primary" type="button" onClick={onOpenCalendar}>Okul Takvimine Git</button>
         </section>
-        : <>
-            <label>Dönem
-              <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
-                {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
-              </select>
-            </label>
-            {termId !== null && <TermSections key={termId} termId={termId} onSessionExpired={onSessionExpired}
-              onOpenTeachers={onOpenTeachers} />}
-          </>}
+        : termId !== null && <TermSections key={termId} termId={termId} onSessionExpired={onSessionExpired}
+            onOpenTeachers={onOpenTeachers} />}
     </main>
   )
 }

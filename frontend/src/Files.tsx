@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useState } from 'react'
 import { api, downloadFile, errorMessage, HttpError, remove } from './api'
 import type { Teacher } from './api'
@@ -116,7 +117,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
   }
 
   return (
-    <section className="card file-template-card" aria-labelledby="export-heading">
+    <section className="card file-template-card file-export-panel" aria-labelledby="export-heading">
       <h2 id="export-heading">Yayımlanmış Çizelgeyi İndir</h2>
       <p>Nöbet veya ders programının yayımlanmış bir sürümünü Excel ya da yazdırılabilir Word belgesi olarak indirin.</p>
       {kind === 'duty' && <p className="muted">Nöbet çizelgesi haftalık tablo olarak iner. Excel’de her hafta ayrı çalışma sayfasında, Word’de ayrı sayfada başlar.</p>}
@@ -140,12 +141,6 @@ function ScheduleExports({ terms, onSessionExpired }: {
             }}>
               <option value="duty">Nöbet</option>
               <option value="timetable">Ders programı</option>
-            </select>
-          </label>
-          <label>Dosya biçimi
-            <select value={fileFormat} onChange={(event) => setFileFormat(event.target.value as 'xlsx' | 'docx')}>
-              <option value="xlsx">Excel (.xlsx)</option>
-              <option value="docx">Word (.docx)</option>
             </select>
           </label>
           {kind === 'timetable' && <label>Program görünümü
@@ -175,14 +170,26 @@ function ScheduleExports({ terms, onSessionExpired }: {
               </option>)}
             </select>
           </label>
+          <label>Dosya Biçimi
+            <select value={fileFormat} onChange={(event) => setFileFormat(event.target.value as 'xlsx' | 'docx')}>
+              <option value="xlsx">Excel (.xlsx)</option>
+              <option value="docx">Word (.docx)</option>
+            </select>
+          </label>
         </div>
         {error && <p className="message error" role="alert">{error}</p>}
         {message && <p className="message success" role="status">{message}</p>}
+        <div className="actions file-download-actions">
         <button className="primary" type="button" onClick={() => void downloadSchedule()}
+          aria-describedby={currentVersions && !availableVersions.length ? 'file-download-unavailable' : undefined}
           disabled={pending || deletingVersion !== null || !currentVersions || !availableVersions.length
             || (kind === 'timetable' && view !== 'school' && !targetId)}>
-          {pending ? 'Dosya hazırlanıyor…' : 'Çizelgeyi indir'}
+          {pending ? 'Dosya hazırlanıyor…' : fileFormat === 'xlsx' ? 'Excel’i İndir' : 'Word’ü İndir'}
         </button>
+        {currentVersions && !availableVersions.length && <p className="muted" id="file-download-unavailable">
+          Bu dönemde seçili çizelgenin yayımlanmış sürümü yok.
+        </p>}
+        </div>
         {currentVersions && <details className="roster-disclosure timetable-issues">
           <summary>Yayımlanmış Ders Programları ({currentVersions.timetable.length})</summary>
           {historyError && <p className="message error" role="alert">{historyError}</p>}
@@ -229,7 +236,7 @@ export default function Files({ onSessionExpired }: { onSessionExpired: () => vo
 
   return (
     <main className="workspace calendar" aria-labelledby="files-heading">
-      <h1 id="files-heading">Dosyalar</h1>
+      <WorkspaceHeading title="Dosyalar" id="files-heading" />
       {error && <p className="message error" role="alert">{error}</p>}
       <ScheduleExports terms={terms} onSessionExpired={onSessionExpired} />
     </main>

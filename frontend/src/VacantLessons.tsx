@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
@@ -159,7 +160,8 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const path = '/api/terms/' + term.id + '/lesson-coverages'
-  const sections = new Map(options?.lessons.map((lesson) => [lesson.section_id, lesson.section_name]))
+  const sections = new Map([...new Map(options?.lessons.map((lesson) => [lesson.section_id, lesson.section_name]))]
+    .sort((first, second) => first[1].localeCompare(second[1], 'tr', { numeric: true })))
   const section = sectionId ?? sections.keys().next().value
   const lessons = options?.lessons.filter((lesson) => lesson.section_id === section) ?? []
   const selected = lessons.find((lesson) => lesson.slot_id === slotId)
@@ -445,7 +447,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
   return (
     <section className="card section-lessons" aria-labelledby="coverage-list-heading">
       <h2 id="coverage-list-heading">Görevlendirme Listesi</h2>
-      <div className="timetable-view-controls">
+      <div className="actions coverage-list-tools">
         <label>Kayıt durumu
           <select value={filter} onChange={(event) => setFilter(event.target.value as CoverageStatus | '')}>
             <option value="">Tümü</option>
@@ -458,7 +460,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
           setRows(null)
           onChanged()
         }}>Listeyi yenile</button>
-        <button className="secondary" type="button" disabled={pending || !rows?.length}
+        <button className="secondary roster-danger" type="button" disabled={pending || !rows?.length}
           onClick={() => deleteRecord()}>Tümünü Sil</button>
         {undoIds.length > 0 && <button className="secondary" type="button" disabled={pending}
           onClick={() => restoreRecords(undoIds)}>Son Silmeyi Geri Al</button>}
@@ -479,7 +481,8 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
                     {row.period_number}. ders · {row.start_time.slice(0, 5)}–{row.end_time.slice(0, 5)}</th>
                   <td>{row.section_name} · {row.lesson_name}<br /><small className="muted">{row.original_teacher_name}</small></td>
                   <td>{row.assigned_teacher_name ?? '—'}</td>
-                  <td>{statusLabel[row.status]}</td>
+                  <td><span className={'ui-status ' + (row.status === 'pending' ? 'ui-status-warning'
+                    : row.status === 'assigned' ? 'ui-status-success' : '')}>{statusLabel[row.status]}</span></td>
                   <td>
                     {row.status !== 'cancelled' && <div className="actions">
                       <button className="secondary" type="button" disabled={pending} onClick={() => {
@@ -546,7 +549,13 @@ const coverageDutyOrder: Record<TeacherCoverageTotal['duty_status'], number> = {
 
 function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermProps, 'onChanged'>) {
   const [totals, setTotals] = useState<TeacherCoverageTotal[] | null>(null)
+  const [sortOrder, setSortOrder] = useState('status')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
+  const sortedTotals = totals?.toSorted((first, second) => (
+    sortOrder === 'status' ? coverageDutyOrder[first.duty_status] - coverageDutyOrder[second.duty_status]
+      : sortOrder === 'desc' ? second.assignments - first.assignments
+      : sortOrder === 'asc' ? first.assignments - second.assignments : 0
+  ) || first.full_name.localeCompare(second.full_name, 'tr'))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -554,8 +563,7 @@ function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermPro
       .then((items) => {
         if (!controller.signal.aborted) {
           setError('')
-          setTotals(items.sort((a, b) => coverageDutyOrder[a.duty_status] - coverageDutyOrder[b.duty_status]
-            || a.full_name.localeCompare(b.full_name, 'tr')))
+          setTotals(items)
         }
       })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
@@ -568,16 +576,28 @@ function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermPro
     {error && <p className="message error" role="alert">{error}</p>}
     {!totals && !error && <p role="status">Öğretmen listesi yükleniyor…</p>}
     {totals?.length === 0 && <p className="muted">Henüz öğretmen kaydı yok.</p>}
-    {totals && totals.length > 0 && <div className="table-scroll">
+    {!!sortedTotals?.length && <>
+      <div className="actions duty-total-tools">
+        <label>Sırala
+          <select value={sortOrder} onChange={(event) => setSortOrder(event.target.value)}>
+            <option value="status">Nöbet Durumuna Göre</option>
+            <option value="desc">Çoktan Aza</option>
+            <option value="asc">Azdan Çoğa</option>
+            <option value="name">Alfabetik</option>
+          </select>
+        </label>
+      </div>
+      <div className="table-scroll">
       <table aria-label="Öğretmenlerin boş ders görevlendirme sayıları">
         <thead><tr><th scope="col">Öğretmen</th><th scope="col">Boş Ders Toplamı</th><th scope="col">Nöbet Durumu</th></tr></thead>
-        <tbody>{totals.map((item) => <tr key={item.teacher_id}>
+        <tbody>{sortedTotals.map((item) => <tr key={item.teacher_id}>
           <th scope="row">{item.full_name}</th>
           <td>{item.assignments}</td>
           <td>{item.duty_status === 'on_roster' ? dutyStatusLabel.on_roster : <strong>{dutyStatusLabel[item.duty_status]}</strong>}</td>
         </tr>)}</tbody>
       </table>
-    </div>}
+      </div>
+    </>}
   </details>
 }
 
@@ -611,19 +631,17 @@ export default function VacantLessons({ onSessionExpired }: Props) {
 
   return (
     <main className="workspace calendar">
-      <h1>Boş Dersler</h1>
+      <WorkspaceHeading title="Boş Dersler">
+        {term && terms && <label>Dönem
+          <select value={term.id} onChange={(event) => setSelectedTerm(Number(event.target.value))}>
+            {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
+      </WorkspaceHeading>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
-        : term ? (
-          <>
-            <label>Dönem
-              <select value={term.id} onChange={(event) => setSelectedTerm(Number(event.target.value))}>
-                {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <TermVacantLessons key={term.id} term={term} onSessionExpired={onSessionExpired} />
-          </>
-        ) : <p className="muted">Önce bir okul dönemi oluşturun.</p>}
+        : term ? <TermVacantLessons key={term.id} term={term} onSessionExpired={onSessionExpired} />
+        : <p className="muted">Önce bir okul dönemi oluşturun.</p>}
     </main>
   )
 }

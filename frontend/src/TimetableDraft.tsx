@@ -171,8 +171,6 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
     <section className="card section-lessons" aria-labelledby="timetable-draft-heading">
       <div className="actions roster-heading">
         <h2 id="timetable-draft-heading">Haftalık Ders Taslağı</h2>
-        {draft && <button className="secondary roster-danger" type="button" disabled={busy}
-          onClick={() => void deleteDraft()}>{deleting ? 'Taslak siliniyor…' : 'Taslağı Sil'}</button>}
       </div>
       <div className="actions">
         <button className="primary" type="button" disabled={busy || !ready || blocked}
@@ -181,7 +179,12 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
         </button>
         <button className="secondary" type="button" disabled={busy}
           onClick={() => { setError(''); setEditing(null); reloadDraft() }}>Üretim kontrolünü yenile</button>
+        {!busy && readiness && readiness.missing_teachers.length > 0 && <span className="ui-status ui-status-warning">
+          {readiness.missing_teachers.length} öğretmenin uygunluk onayı bekleniyor
+        </span>}
       </div>
+      {draft && <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || busy}
+        onEdit={(item) => { setEditing(item); setEditError(''); setNotice('') }} />}
       {readiness && readiness.teacher_count > 0 && (
         <details className="timetable-issues duty-panel">
           <summary>
@@ -229,8 +232,6 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             <div><dt>Şube boşlukları</dt><dd>{draft.section_gaps}</dd></div>
             <div><dt>Karşılanamayan tercihler</dt><dd>{draft.unmet_preferences.length}</dd></div>
           </dl>
-          <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || busy}
-            onEdit={(item) => { setEditing(item); setEditError(''); setNotice('') }} />
           {editing && <TimetableEdit source={editing} slots={draft.slots} placements={draft.placements}
             pending={savingEdit} error={editError} onClose={() => setEditing(null)}
             onSave={(change) => void saveEdit(change)} />}
@@ -250,6 +251,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
         </>
       )}
       <TimetablePublication termId={termId} revision={draft?.revision ?? null}
+        onDeleteDraft={() => void deleteDraft()} deleteDisabled={busy} deleting={deleting}
         disabled={!ready || busy || Boolean(readiness?.invalid_placements.length)
           || (draft?.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
     </section>

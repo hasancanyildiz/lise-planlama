@@ -1,3 +1,5 @@
+import WorkspaceHeading from './WorkspaceHeading'
+import type { ReactNode } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { api, errorMessage, HttpError } from './api'
 import type { Term } from './calendarData'
@@ -87,7 +89,11 @@ function TimetableFeasibility({ termId, onSessionExpired }: {
   )
 }
 
-function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProps & { term: Term }) {
+function TermPreflight({ term, onSessionExpired, onOpenSource, importControl, refreshVersion }: PreparationProps & {
+  term: Term
+  importControl: ReactNode
+  refreshVersion: number
+}) {
   const [report, setReport] = useState<PreflightReport | null>(null)
   const [check, setCheck] = useState(0)
   const { error, setError, reportError } = useRequestError(onSessionExpired)
@@ -101,10 +107,12 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
         if (!controller.signal.aborted) reportError(failure)
       })
     return () => controller.abort()
-  }, [term.id, check, reportError])
+  }, [term.id, check, reportError, refreshVersion])
 
   return (
     <>
+      <div className="timetable-utility-bar">
+      {importControl}
       <details className="card roster-disclosure" open={report?.ready === false || Boolean(error) || undefined}>
         <summary>Program Verilerini Kontrol Et{report && (report.ready ? " · Temel kontroller geçti" : " · " + report.issues.length + " sorun")}</summary>
         <div className="actions">
@@ -149,7 +157,8 @@ function TermPreflight({ term, onSessionExpired, onOpenSource }: PreparationProp
           </>
         )}
       </details>
-      <TimetableDraft termId={term.id} ready={report?.ready === true} onSessionExpired={onSessionExpired} />
+      </div>
+      <TimetableDraft key={refreshVersion} termId={term.id} ready={report?.ready === true} onSessionExpired={onSessionExpired} />
     </>
   )
 }
@@ -173,20 +182,22 @@ export default function TimetablePreparation({ preferredTermId, ...props }: Prep
 
   return (
     <main className="workspace calendar">
-      <h1>Ders Programı</h1>
+      <WorkspaceHeading title="Ders Programı">
+        {term && terms && <label>Dönem
+          <select value={term.id} onChange={(event) => setTermId(Number(event.target.value))}>
+            {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>}
+      </WorkspaceHeading>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : term ? (
           <>
-            <label>Dönem
-              <select value={term.id} onChange={(event) => setTermId(Number(event.target.value))}>
-                {terms.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
-            <TeacherTimetableImport key={term.id} termId={term.id} onSessionExpired={props.onSessionExpired}
+            <TermPreflight key={term.id} term={term} {...props} importControl={
+            <TeacherTimetableImport termId={term.id} onSessionExpired={props.onSessionExpired}
               onOpenSections={() => props.onOpenSource('sections', term.id)}
-              onSaved={() => setImportVersion((version) => version + 1)} />
-            <TermPreflight key={term.id + '/' + importVersion} term={term} {...props} />
+              onSaved={() => setImportVersion((version) => version + 1)} />}
+              refreshVersion={importVersion} />
           </>
         ) : (
           <section className="card section-lessons">

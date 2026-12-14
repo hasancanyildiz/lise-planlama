@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useEffect, useState } from 'react'
 import { api, errorMessage, HttpError } from './api'
 import type { LessonSlot } from './calendarData'
@@ -56,22 +57,19 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
 
   return (
     <main className="workspace calendar">
-      <h1>Programım</h1>
-      <div>
+      <WorkspaceHeading title="Programım">
+        {!!terms.size && <label>Dönem
+          <select value={term} onChange={(event) => setSelectedTerm(Number(event.target.value))}>
+            {[...terms].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>}
         <button className="secondary" type="button" disabled={program === null} onClick={() => {
           setProgram(null)
           setRefresh((value) => value + 1)
         }}>Programı yenile</button>
-      </div>
+      </WorkspaceHeading>
       {program === null ? <p role="status">Program yükleniyor…</p> : (
         <>
-          {terms.size > 0 && (
-            <label>Dönem
-              <select value={term} onChange={(event) => setSelectedTerm(Number(event.target.value))}>
-                {[...terms].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-          )}
           <section className="card section-lessons">
             <h2>Derslerim</h2>
             {lessonError ? <p className="message error" role="alert">{lessonError}</p>

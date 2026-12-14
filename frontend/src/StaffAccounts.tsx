@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, remove } from './api'
@@ -15,6 +16,7 @@ type Action = { kind: 'create' } | { kind: 'reset' | 'disable' | 'delete'; accou
 export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: () => void }) {
   const [accounts, setAccounts] = useState<StaffAccount[]>([])
   const [action, setAction] = useState<Action>({ kind: 'create' })
+  const [showForm, setShowForm] = useState(false)
   const [credentials, setCredentials] = useState<Credentials | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
@@ -36,6 +38,7 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
 
   function choose(next: Action) {
     setAction(next)
+    setShowForm(true)
     setError('')
     setNotice('')
     setCredentials(null)
@@ -74,6 +77,7 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
       }
       form.reset()
       setAction({ kind: 'create' })
+      setShowForm(false)
     } catch (failure) {
       const passwordField = form.querySelector<HTMLInputElement>('[name="admin_password"]')
       if (passwordField) passwordField.value = ''
@@ -90,9 +94,12 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
         : action.account.disabled_at ? 'Yeniden Etkinleştir' : 'Geçici Parola Oluştur'
 
   return (
-    <main className="workspace">
-      <h1>İdari Personel</h1>
-      <p>Personel kendi hesabıyla okul takvimini, ders ve nöbet programlarını ve boş dersleri yönetebilir.</p>
+    <main className="workspace calendar">
+      <WorkspaceHeading title="İdari Personel"
+        description="Personel okul takvimini, ders ve nöbet programlarını ve boş dersleri kendi hesabından yönetebilir.">
+        <button type="button" className="primary" disabled={pending} aria-expanded={showForm && action.kind === 'create'}
+          onClick={() => choose({ kind: 'create' })}>+ Yeni İdari Personel Hesabı</button>
+      </WorkspaceHeading>
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
       {credentials && (
@@ -104,7 +111,8 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
           <button className="secondary" type="button" onClick={() => setCredentials(null)}>Parolayı gizle</button>
         </section>
       )}
-      <section className="card">
+      <div className={showForm ? 'staff-workspace staff-workspace-with-form' : 'staff-workspace'}>
+      <section className="card section-lessons">
         <h2>Personel Hesapları</h2>
         {loading ? <p role="status">Yükleniyor…</p> : accounts.length === 0 ? <p>Henüz idari personel hesabı yok.</p> : (
           <div className="table-scroll"><table>
@@ -127,7 +135,7 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
           </table></div>
         )}
       </section>
-      <section className="card">
+      {showForm && <section className="card section-lessons">
         <h2>{title}</h2>
         <form className="stack" key={action.kind === 'create' ? 'new' : action.kind + action.account.id}
           onSubmit={(event) => void update(event)}>
@@ -143,11 +151,14 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
           </label>}
           <div className="actions">
             <button className="primary" type="submit" disabled={pending}>{pending ? 'İşleniyor…' : title}</button>
-            {action.kind !== 'create' && <button className="secondary" type="button" disabled={pending}
-              onClick={() => choose({ kind: 'create' })}>Vazgeç</button>}
+            <button className="secondary" type="button" disabled={pending} onClick={() => {
+              setShowForm(false)
+              setError('')
+            }}>Vazgeç</button>
           </div>
         </form>
-      </section>
+      </section>}
+      </div>
     </main>
   )
 }

@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove } from './api'
@@ -552,38 +553,41 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   }
 
   return (
-    <main className="workspace">
-      <h1>Öğretmenler</h1>
+    <main className="workspace calendar">
+      <WorkspaceHeading title="Öğretmenler">
+        {canManageAccounts && <>
+          <button type="button" className="secondary" aria-expanded={showImport} aria-controls={showImport ? 'teacher-account-import' : undefined}
+            onClick={() => setShowImport((open) => !open)}>Excel’den Öğretmen Ekle</button>
+          <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setShowCreateTeacher(true)}>
+            + Yeni Öğretmen Hesabı
+          </button>
+        </>}
+      </WorkspaceHeading>
       {notice && <p className="message success" role="status">{notice}</p>}
       {deleteError && <p className="message error" role="alert">{deleteError}</p>}
       {passwordAction && <AdminPasswordDialog action={passwordAction} teacherCount={teacherAccountCount}
         onConfirm={confirmPasswordAction} onCancel={() => setPasswordAction(null)} />}
       <div className="admin-grid">
         <section className="card roster" aria-labelledby="roster-heading">
-          <div className="actions roster-heading">
-            <h2 id="roster-heading">Öğretmen Listesi</h2>
-            {canManageAccounts && <div className="actions">
-              <button type="button" className="secondary" aria-expanded={showImport} aria-controls={showImport ? 'teacher-account-import' : undefined}
-                onClick={() => setShowImport((open) => !open)}>Excel’den Öğretmen Ekle</button>
-              <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setShowCreateTeacher(true)}>
-                + Yeni Öğretmen Hesabı
-              </button>
-            </div>}
-          </div>
+          <h2 id="roster-heading">Öğretmen Listesi</h2>
           {!!teachers?.length && <div className="actions roster-tools">
             <label>Öğretmen Ara<input type="search" value={search} placeholder="Ad soyad, branş veya kullanıcı adı"
               onChange={(event) => { setSearch(event.target.value); setShowAllTeachers(false) }} /></label>
-            <button type="button" className="secondary" disabled={exportingTeachers || trashBusy}
-              onClick={() => void exportTeachers()}>
-              {exportingTeachers ? 'Excel hazırlanıyor…' : 'Öğretmen Listesini Excel’e İndir'}
-            </button>
             {matching.length > 10 && (
               <button type="button" className="secondary" aria-expanded={showAllTeachers} aria-controls="teacher-roster-table"
                 onClick={() => setShowAllTeachers((visible) => !visible)}>
                 {showAllTeachers ? 'İlk 10 Öğretmeni Göster' : `Tümünü Göster (${matching.length})`}
               </button>
             )}
+            <button type="button" className="secondary" disabled={exportingTeachers || trashBusy}
+              onClick={() => void exportTeachers()}>
+              {exportingTeachers ? 'Excel hazırlanıyor…' : 'Öğretmen Listesini Excel’e İndir'}
+            </button>
           </div>}
+          {!!matching.length && <p className="muted roster-result" role="status">
+            {query ? `${teachers?.length} öğretmenden ${matching.length} eşleşme · ` : ''}
+            {matching.length} {query ? 'eşleşmeden' : 'öğretmenden'} {showAllTeachers ? matching.length : Math.min(10, matching.length)} kayıt gösteriliyor.
+          </p>}
           {exportError && <p className="message error" role="alert">{exportError}</p>}
           {error ? <div className="actions">
               <p className="message error" role="alert">{error}</p>
@@ -720,11 +724,11 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                 </tr>)}</tbody>
               </table></div>
             </>}
-          </details>
           {!!teachers?.length && <div className="actions roster-trash-actions">
             <button type="button" className="secondary roster-danger" disabled={trashBusy}
               onClick={() => removeTeachers()}>Tüm Öğretmenleri Sil</button>
           </div>}
+          </details>
         </section>
       </>}
       {!!teachers?.length && <div className="actions roster-footer">
@@ -734,7 +738,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   )
 }
 
-function ServiceStatus() {
+function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
   const [status, setStatus] = useState('')
   const [pending, setPending] = useState(false)
 
@@ -752,14 +756,35 @@ function ServiceStatus() {
   }
 
   return (
-    <footer className="footer">
-      <button className="text-button" type="button" disabled={pending} onClick={check}>Backend’i kontrol et</button>
-      <span className="muted" role="status">{status && 'Backend durumu: ' + status}</span>
+    <footer className={inSidebar ? 'sidebar-status' : 'footer'}>
+      <button className="text-button" type="button" disabled={pending} onClick={check}>Sistem Durumunu Kontrol Et</button>
+      <span className="muted" role="status">{status && (status === 'ok' ? 'Sistem çalışıyor.' : status)}</span>
     </footer>
   )
 }
 
 type AdminPage = TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
+
+const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
+  { label: 'Planlama', pages: [
+    ['calendar', 'Okul Takvimi'], ['sections', 'Şubeler Ve Dersler'], ['teachers', 'Öğretmenler'],
+    ['timetable', 'Ders Programı'], ['duty', 'Nöbet Ayarları'], ['vacant-lessons', 'Boş Dersler'],
+  ] },
+  { label: 'Yönetim', pages: [
+    ['files', 'Dosyalar'], ['staff', 'İdari Personel'], ['guide', 'Kullanım Rehberi'],
+  ] },
+]
+
+function Brand({ showMark }: { showMark: boolean }) {
+  return (
+    <span className="brand">
+      {showMark && <span className="brand-mark" aria-hidden="true">
+        <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
+      </span>}
+      Lise Planlama
+    </span>
+  )
+}
 
 function App() {
   const [account, setAccount] = useState<Account | null | undefined>(undefined)
@@ -833,7 +858,7 @@ function App() {
   }
 
   return (
-    <div className="page">
+    <div className={canPlan ? 'page management-shell' : 'page'}>
       {account === undefined ? (
         <main className="workspace"><p role="status">Oturum kontrol ediliyor…</p></main>
       ) : account === null ? (
@@ -849,28 +874,16 @@ function App() {
         </>
       ) : (
         <>
-          <header className="topbar">
-            <span className="brand">Lise Planlama</span>
+          <header className={canPlan ? 'management-sidebar' : 'topbar'}>
+            <Brand showMark={canPlan} />
             {canPlan && (
-              <nav className="actions" aria-label="Yönetim">
-                <button type="button" className={adminPage === 'calendar' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'calendar'} onClick={() => openPlanningPage('calendar')}>Okul Takvimi</button>
-                <button type="button" className={adminPage === 'sections' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'sections'} onClick={() => openPlanningPage('sections')}>Şubeler Ve Dersler</button>
-                <button type="button" className={adminPage === 'teachers' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'teachers'} onClick={() => openPlanningPage('teachers')}>Öğretmenler</button>
-                <button type="button" className={adminPage === 'timetable' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'timetable'} onClick={() => openPlanningPage('timetable')}>Ders Programı</button>
-                <button type="button" className={adminPage === 'duty' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'duty'} onClick={() => openPlanningPage('duty')}>Nöbet Ayarları</button>
-                <button type="button" className={adminPage === 'vacant-lessons' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'vacant-lessons'} onClick={() => openPlanningPage('vacant-lessons')}>Boş Dersler</button>
-                <button type="button" className={adminPage === 'files' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'files'} onClick={() => openPlanningPage('files')}>Dosyalar</button>
-                {canManageAccounts && <button type="button" className={adminPage === 'staff' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'staff'} onClick={() => openPlanningPage('staff')}>İdari Personel</button>}
-                <button type="button" className={adminPage === 'guide' ? 'primary' : 'secondary'}
-                  aria-pressed={adminPage === 'guide'} onClick={() => openPlanningPage('guide')}>Kullanım Rehberi</button>
+              <nav className="management-nav" aria-label="Yönetim Menüleri">
+                {managementNavigation.map(({ label, pages }) => <div className="management-nav-group" key={label}>
+                  <span>{label}</span>
+                  {pages.filter(([page]) => page !== 'staff' || canManageAccounts).map(([page, title]) =>
+                    <button type="button" key={page} aria-current={adminPage === page ? 'page' : undefined}
+                      onClick={() => openPlanningPage(page)}>{title}</button>)}
+                </div>)}
               </nav>
             )}
             <div className="topbar-account">
@@ -879,13 +892,15 @@ function App() {
                 {loggingOut ? 'Çıkış Yapılıyor…' : 'Çıkış Yap'}
               </button>
             </div>
+            {canPlan && <ServiceStatus inSidebar />}
           </header>
           {logoutError && <p className="startup-error message error" role="alert">{logoutError}</p>}
           {canPlan
             ? adminPage === null
               ? <main className="workspace"><p role="status">Çalışma alanı yükleniyor…</p></main>
               : adminPage === 'guide'
-              ? <UsageGuide onOpenPage={openPlanningPage} />
+              ? <UsageGuide onOpenPage={openPlanningPage} pageOrder={managementNavigation.flatMap(({ pages }) =>
+                  pages.filter(([page]) => page !== 'staff' || canManageAccounts).map(([page]) => page))} />
               : adminPage === 'calendar'
               ? <SchoolCalendar onSessionExpired={handleExpired} preferredTermId={setupTermId}
                   onOpenSections={(termId) => openPlanningPage('sections', termId)} />
@@ -914,7 +929,7 @@ function App() {
             : <TeacherProgram onSessionExpired={handleExpired} />}
         </>
       )}
-      <ServiceStatus />
+      {!canPlan && <ServiceStatus />}
     </div>
   )
 }

@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useEffect, useState } from 'react'
 import { api, errorMessage, HttpError, put } from './api'
 import type { Teacher } from './api'
@@ -234,11 +235,7 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
   return (
     <main className="workspace calendar">
       <div><button className="secondary" type="button" onClick={() => { if (canLeave()) onBack() }}>← Öğretmenlere Dön</button></div>
-      <div className="actions roster-heading teacher-planning-heading">
-        <div>
-          <h1>Öğretmen Programı Ve Uygunluğu</h1>
-          <p className="muted">{teacher.full_name} · {teacher.branch}</p>
-        </div>
+      <WorkspaceHeading title="Öğretmen Programı Ve Uygunluğu" description={`${teacher.full_name} · ${teacher.branch}`}>
         {!!terms?.length && <label>Dönem
           <select value={termId ?? ''} onChange={(event) => {
             if (!canLeave()) return
@@ -250,7 +247,9 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
             {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
           </select>
         </label>}
-      </div>
+        {termId !== null && <span className={'teacher-availability-state teacher-availability-' + availabilityState}
+          role="status">{availabilityLabels[availabilityState]}</span>}
+      </WorkspaceHeading>
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p className="muted" role="status">Dönemler yükleniyor…</p>
         : terms.length === 0 ? <section className="card">
@@ -260,14 +259,12 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
         : (
           <>
             <div className="actions roster-heading">
-              <nav className="actions" aria-label="Öğretmen Planlama Bölümleri">
-                <button type="button" className={activeTab === 'availability' ? 'primary' : 'secondary'}
+              <nav className="workspace-view-nav" aria-label="Öğretmen Planlama Bölümleri">
+                <button type="button"
                   aria-pressed={activeTab === 'availability'} onClick={() => setActiveTab('availability')}>Uygunluk</button>
-                <button type="button" className={activeTab === 'program' ? 'primary' : 'secondary'}
+                <button type="button"
                   aria-pressed={activeTab === 'program'} onClick={() => setActiveTab('program')}>Ders Programı</button>
               </nav>
-              <span className={'teacher-availability-state teacher-availability-' + availabilityState}
-                role="status">{availabilityLabels[availabilityState]}</span>
             </div>
             {termId !== null && (
               <>

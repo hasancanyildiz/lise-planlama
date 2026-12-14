@@ -1,3 +1,4 @@
+import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
@@ -168,13 +169,15 @@ function WeeklySchedule({ termId, busy, onBusy, onDirty, onError, onOpenSections
       <h2>Haftalık Ders Saatleri</h2>
       {slots === null ? <p className="muted">{failed ? 'Ders saatleri yüklenemedi.' : 'Yükleniyor…'}</p> : (
         <form onSubmit={save} className="calendar-week">
-          <p className="calendar-week-summary">{weekSummary}</p>
           {preview && <p className="muted">Hazır saatleri kontrol edin. Onayınızı verdiğinizde döneme kaydedilir.</p>}
+          <div className="actions calendar-day-toolbar">
           <label className="calendar-day-picker">Gün Seç
             <select value={weekday} onChange={(event) => selectDay(Number(event.target.value))} disabled={busy}>
               {days.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}
             </select>
           </label>
+          <p className="calendar-week-summary muted">{weekSummary}</p>
+          </div>
           <fieldset className="calendar-day" disabled={busy}>
             <legend>{days[weekday - 1]}</legend>
             {!currentDay.length && <p className="muted">Bu gün için ders saati yok.</p>}
@@ -214,6 +217,7 @@ function WeeklySchedule({ termId, busy, onBusy, onDirty, onError, onOpenSections
           {notice && <p className="message success" role="status">{notice}</p>}
           {!slots.length && <p className="muted">Kaydetmek için haftaya en az bir ders saati ekleyin.</p>}
           <div className="calendar-footer actions">
+            {edited && <span className="ui-status ui-status-warning" role="status">Kaydedilmemiş Değişiklikler</span>}
             {!preview && !edited && <button type="button" className="secondary" onClick={onOpenSections} disabled={busy}>Şubeler Ve Derslere Git</button>}
             <button className="primary" disabled={busy || !slots.length || (!preview && !edited)}>
               {busy ? 'Kaydediliyor…' : preview && !edited ? 'Bu Saatleri Kullan' : 'Ders Saatlerini Kaydet'}
@@ -321,12 +325,9 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
 
   return (
     <main className="workspace calendar">
-      <h1>Okul Takvimi</h1>
-      {error && <p className="message error" role="alert">{error}</p>}
-      {notice && <p className="message success" role="status">{notice}</p>}
-      {term && <section className="card">
-        <h2>Kayıtlı Dönemler</h2>
-        <div className="calendar-controls">
+      <WorkspaceHeading title="Okul Takvimi"
+        description={term ? `${formatSchoolDate(term.start_date)} – ${formatSchoolDate(term.end_date)}` : undefined}>
+        {term && <>
           <label>Dönem Seç
             <select value={term.id} disabled={busy} onChange={(event) => switchTerm(Number(event.target.value))}>
               {terms?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -342,9 +343,10 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
           }}>Yeni Dönem</button>
           <button type="button" className="secondary" disabled={busy || form !== null}
             onClick={() => { setNotice(''); setError(''); setForm('edit') }}>Dönemi Düzenle</button>
-        </div>
-        <p className="muted">{formatSchoolDate(term.start_date)} – {formatSchoolDate(term.end_date)}</p>
-      </section>}
+        </>}
+      </WorkspaceHeading>
+      {error && <p className="message error" role="alert">{error}</p>}
+      {notice && <p className="message success" role="status">{notice}</p>}
       {terms && (showNew || form === 'edit') && <TermForm key={showNew ? 'new' : termId}
         term={showNew ? undefined : term} busy={busy} onSave={saveTerm} onChange={() => setFormDirty(true)}
         onCancel={term ? () => {

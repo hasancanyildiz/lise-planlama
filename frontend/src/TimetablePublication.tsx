@@ -7,11 +7,16 @@ const publicationDate = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
 })
 
-export default function TimetablePublication({ termId, revision, disabled, onSessionExpired }: {
+export default function TimetablePublication({
+  termId, revision, disabled, onSessionExpired, onDeleteDraft, deleteDisabled, deleting,
+}: {
   termId: number
   revision: number | null
   disabled: boolean
   onSessionExpired: () => void
+  onDeleteDraft: () => void
+  deleteDisabled: boolean
+  deleting: boolean
 }) {
   const [latest, setLatest] = useState<Publication | null>(null)
   const [loading, setLoading] = useState(true)
@@ -59,11 +64,13 @@ export default function TimetablePublication({ termId, revision, disabled, onSes
       {latest && revision !== null && !current && <p className="muted">
         Bu taslağı yayımlayana kadar öğretmenler {latest.version}. sürümü görür.
       </p>}
-      {revision !== null && <div>
+      {revision !== null && <div className="actions">
         <button className="primary" type="button" disabled={disabled || loading || publishing || current}
           onClick={() => void publish()}>
           {publishing ? 'Yayımlanıyor…' : current ? 'Bu taslak yayımlandı' : latest ? 'Yeni sürümü yayımla' : 'Ders programını yayımla'}
         </button>
+        <button className="secondary roster-danger" type="button" disabled={deleteDisabled || publishing}
+          onClick={onDeleteDraft}>{deleting ? 'Taslak siliniyor…' : 'Taslağı Sil'}</button>
       </div>}
       {revision === null && !latest && !loading && !error && <p className="muted">Yayımlanmış program yok.</p>}
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}

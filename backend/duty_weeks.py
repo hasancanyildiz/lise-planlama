@@ -1,9 +1,10 @@
 import json
 from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from io import BytesIO
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from ortools.graph.python.min_cost_flow import SimpleMinCostFlow
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from accounts import Database, require_management, require_app_header
+from duty_count_imports import read_duty_count_rows
 from duty_drafts import REFERENCE_PATH, DutyInputs, destination_issue, duty_name_key, load_inputs, save_draft
 from duty_publications import PublicationInfo, publication_info
 from duty_settings import DutyDayInput
@@ -327,6 +329,15 @@ def adjust_duty_total(term_id: int, teacher_id: int, data: AdjustDutyTotal, db: 
         place_edits[str(place.place_id)] = adjustment
     else:
         place_edits.pop(str(place.place_id), None)
+    store_duty_adjustments(db, term_id, teacher_id, existing, overall_adjustment, place_edits)
+    db.flush()
+    result = next(row for row in adjusted_roster_totals(db, term_id, weeks, inputs) if row.teacher.id == teacher_id)
+    db.commit()
+    return result
+
+
+def store_duty_adjustments(db: Database, term_id: int, teacher_id: int, existing: DutyCountAdjustment | None,
+                           overall_adjustment: int, place_edits: dict[str, int]) -> None:
     if overall_adjustment or place_edits:
         if existing is None:
             existing = DutyCountAdjustment(term_id=term_id, teacher_id=teacher_id)
@@ -335,10 +346,69 @@ def adjust_duty_total(term_id: int, teacher_id: int, data: AdjustDutyTotal, db: 
         existing.place_adjustments = place_edits
     elif existing is not None:
         db.delete(existing)
-    db.flush()
-    result = next(row for row in adjusted_roster_totals(db, term_id, weeks, inputs) if row.teacher.id == teacher_id)
+
+
+def duty_count_import_plan(db: Database, term_id: int, contents: bytes, *, lock: bool = False) -> dict:
+    get_term(db, term_id, lock=lock)
+    inputs = load_inputs(db, term_id)
+    weeks = list(published_weeks(publications(db, term_id)).values())
+    totals = adjusted_roster_totals(db, term_id, weeks, inputs)
+    names = defaultdict(list)
+    for total in totals:
+        names[duty_name_key(total.teacher.full_name)].append(total)
+    rows = read_duty_count_rows(contents, {place.id: place.name for place in inputs.places})
+    place_names = {place.id: place.name for place in inputs.places}
+    ready, issues = [], []
+    for row in rows:
+        matches = names[duty_name_key(row.name)]
+        if row.issue or len(matches) != 1:
+            reason = row.issue or ("Birden fazla öğretmen eşleşti." if matches else "Öğretmen bulunamadı.")
+            issues.append({"row": row.row, "name": row.name, "message": reason})
+            continue
+        item = matches[0]
+        counts = {place.place_id: place for place in item.places}
+        ready.append({
+            "row": row.row, "name": item.teacher.full_name, "teacher_id": item.teacher.id,
+            "places": [
+                {"place_id": key, "place_name": place_names[key], "total": value,
+                 "current": counts[key].assignments, "published": counts[key].published_assignments,
+                 "adjustment": counts[key].adjustment}
+                for key, value in row.counts.items()
+            ],
+        })
+    payload = {"ready": ready, "issues": issues}
+    token = sha256(json.dumps([term_id, sha256(contents).hexdigest(), payload], sort_keys=True).encode()).hexdigest()
+    return {**payload, "review_token": token}
+
+
+@router.post(base + "/totals/import-preview", dependencies=write)
+def preview_duty_count_import(term_id: int, db: Database, response: Response, file: UploadFile = File(...)) -> dict:
+    response.headers["Cache-Control"] = "no-store"
+    _, contents = read_upload(file)
+    return duty_count_import_plan(db, term_id, contents)
+
+
+@router.post(base + "/totals/import-confirm", dependencies=write)
+def confirm_duty_count_import(term_id: int, db: Database, review_token: str = Form(...),
+                              file: UploadFile = File(...)) -> dict:
+    _, contents = read_upload(file)
+    plan = duty_count_import_plan(db, term_id, contents, lock=True)
+    if plan["review_token"] != review_token or not plan["ready"]:
+        raise HTTPException(409, "Dosya veya nöbet sayıları değişti. Önizlemeyi yenileyin.")
+    for row in plan["ready"]:
+        teacher_id = row["teacher_id"]
+        existing = db.get(DutyCountAdjustment, (term_id, teacher_id))
+        place_edits = dict(existing.place_adjustments) if existing else {}
+        for place in row["places"]:
+            key = str(place["place_id"])
+            delta = place["total"] - place["published"]
+            if delta:
+                place_edits[key] = delta
+            else:
+                place_edits.pop(key, None)
+        store_duty_adjustments(db, term_id, teacher_id, existing, existing.adjustment if existing else 0, place_edits)
     db.commit()
-    return result
+    return {"updated": len(plan["ready"]), "skipped": len(plan["issues"])}
 
 
 @router.get(base + "/{monday}")

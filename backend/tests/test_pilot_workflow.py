@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from docx import Document
 from fastapi.testclient import TestClient
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
@@ -193,6 +193,30 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(teacher_total["published_assignments"], 1)
         reset = {**edit, "total": None, "expected_adjustment": 2}
         self.assertEqual(self.request(admin, "PUT", totals_url, json=reset).json()["assignments"], 1)
+
+        def duty_counts_file():
+            workbook = Workbook()
+            workbook.active.append(["Sıra", "Adı Soyadı", "BAHÇE", "ZEMİN", "TOPLAM NÖBET"])
+            workbook.active.append([1, teacher_names[0], 4, 2, "=SUM(C5:D5)"])
+            workbook.active.append([2, "Bilinmeyen Öğretmen", 3, 1, "=SUM(C3:D3)"])
+            workbook.active.append([3, None, 4, 1])
+            return upload(workbook)
+
+        count_import = f"{term_path}/duty-weeks/totals"
+        files = duty_counts_file()
+        preview = self.request(admin, "POST", f"{count_import}/import-preview", files=files).json()
+        self.assertEqual(len(preview["ready"]), 1)
+        self.assertEqual([row["row"] for row in preview["issues"]], [3, 4])
+        self.assertEqual(self.request(admin, "GET", index_url).json()["totals"], totals)
+        self.request(admin, "POST", f"{count_import}/import-confirm", 409, files=files,
+                     data={"review_token": "expired"})
+        result = self.request(admin, "POST", f"{count_import}/import-confirm", files=files,
+                              data={"review_token": preview["review_token"]}).json()
+        self.assertEqual(result, {"updated": 1, "skipped": 2})
+        refreshed = self.request(admin, "GET", index_url).json()["totals"]
+        teacher_total = next(row for row in refreshed if row["teacher"]["id"] == teachers[0]["id"])
+        self.assertEqual(teacher_total["assignments"], 6)
+        self.assertEqual(teacher_total["published_assignments"], 1)
 
         coverage_url = f"{term_path}/lesson-coverages"
         options = self.request(admin, "GET", f"{coverage_url}/options", params={"lesson_date": MONDAY}).json()

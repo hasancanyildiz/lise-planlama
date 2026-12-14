@@ -3,6 +3,7 @@ import { api, downloadFile, errorMessage, HttpError, post, put, remove, uploadFi
 import { formatSchoolDate, weekdays } from './calendarData'
 import type { Term } from './calendarData'
 import { DutyNotes, WeekTable } from './DutyDraft'
+import DutyCountImport from './DutyCountImport'
 
 type Person = { id: number; full_name: string; locked: boolean }
 type Post = { place_id: number; place_name: string; required_teachers: number; teachers: Person[] }
@@ -643,6 +644,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
         Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
       <p className="muted">Muafiyet için Öğretmenler → İşlemler → Düzenle → Nöbetten Muaf seçeneğini kullanın.</p>
+      <DutyCountImport path={base + '/totals'} onSessionExpired={onSessionExpired} onSaved={refreshRecords} />
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
         <label>Sırala

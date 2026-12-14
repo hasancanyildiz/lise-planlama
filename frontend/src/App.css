@@ -168,6 +168,17 @@ button:disabled { cursor: wait; opacity: 0.65; }
   border-inline-end: 1px solid var(--line);
 }
 .management-sidebar .brand { display: flex; align-items: center; gap: 0.65rem; padding-inline: 0.4rem; }
+.brand-home {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  border-radius: 0.6rem;
+  align-self: start;
+  min-height: 2.6rem;
+}
+.brand-home:hover { background: #edf4ef; }
+.brand-mark { flex: none; }
 .brand-mark {
   display: grid;
   place-items: center;
@@ -215,6 +226,56 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .management-sidebar .topbar-account { margin-top: auto; padding: 0.75rem 0.4rem 0; border-top: 1px solid var(--line); }
 .sidebar-status { display: grid; gap: 0.2rem; justify-items: start; margin-top: -1.15rem; padding-inline: 0.4rem; font-size: 0.8rem; }
 .sidebar-status span:empty { display: none; }
+.management-sidebar-home .sidebar-status { margin-top: auto; }
+
+.management-shell > .management-home { width: min(100% - 2 * clamp(1rem, 3vw, 3rem), 62rem); }
+.management-home { align-content: start; display: grid; gap: 1.35rem; }
+.management-home .workspace-heading { align-items: center; }
+.management-home .topbar-account {
+  gap: 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: #fff;
+  padding: 0.4rem 0.45rem 0.4rem 0.8rem;
+}
+.management-home .topbar-account span { font-weight: 650; }
+.management-home-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+.management-home-group { padding: clamp(1rem, 2.4vw, 1.5rem); }
+.management-home-group h2 { color: #245646; margin-bottom: 0.85rem; }
+.management-home-group ul { display: grid; gap: 0.45rem; list-style: none; margin: 0; padding: 0; }
+.management-home-group button {
+  width: 100%;
+  min-height: 2.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  text-align: start;
+  border: 1px solid #e2eae4;
+  border-radius: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  background: #f7faf8;
+  color: #244c3e;
+}
+.management-home-group button:hover { border-color: #aac4b5; background: #eaf3ed; }
+.management-home-group button span { color: #447663; font-size: 1.4rem; line-height: 1; }
+.management-version {
+  grid-row: 3;
+  justify-self: end;
+  align-self: flex-end;
+  margin: 0 clamp(1rem, 3vw, 3rem) 1rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 560px) {
+  .management-home-grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 .workspace-heading {
   display: flex;
@@ -297,6 +358,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 @media (max-width: 780px) {
   .management-shell { display: flex; }
   .management-sidebar { position: static; height: auto; overflow: visible; gap: 0.75rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }
+  .management-sidebar-home .management-nav { display: none; }
   .management-nav { gap: 0.65rem; }
   .management-nav-group { display: flex; flex-wrap: wrap; }
   .management-nav-group > span { flex-basis: 100%; }

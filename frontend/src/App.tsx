@@ -4,7 +4,6 @@ import type { FormEvent } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove } from './api'
 import type { Account, Teacher, TeacherCredentials } from './api'
 import SchoolCalendar from './SchoolCalendar'
-import type { Term } from './calendarData'
 import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
@@ -763,7 +762,9 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
   )
 }
 
-type AdminPage = TimetableSourcePage | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
+type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
+
+const appVersion = '0.1'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -775,14 +776,16 @@ const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = 
   ] },
 ]
 
-function Brand({ showMark }: { showMark: boolean }) {
+function Brand({ onHome, isHome }: { onHome?: () => void; isHome: boolean }) {
+  if (!onHome) return <span className="brand">Lise Planlama</span>
   return (
-    <span className="brand">
-      {showMark && <span className="brand-mark" aria-hidden="true">
+    <button type="button" className="brand brand-home" aria-label="Lise Planlama Ana Ekran"
+      aria-current={isHome ? 'page' : undefined} onClick={onHome}>
+      <span className="brand-mark" aria-hidden="true">
         <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
-      </span>}
+      </span>
       Lise Planlama
-    </span>
+    </button>
   )
 }
 
@@ -792,7 +795,7 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<AdminPage | null>(null)
+  const [adminPage, setAdminPage] = useState<AdminPage>('home')
   const [setupTermId, setSetupTermId] = useState<number | null>(null)
   const teacherDirty = useRef(false)
   const setTeacherDirty = useCallback((dirty: boolean) => { teacherDirty.current = dirty }, [])
@@ -801,23 +804,6 @@ function App() {
   const handleExpired = useCallback(() => {
     setAccount(null)
   }, [])
-
-  useEffect(() => {
-    if (!canPlan || adminPage !== null) return
-    const controller = new AbortController()
-    void api<Term[]>('/api/terms', { signal: controller.signal })
-      .then((terms) => {
-        if (!controller.signal.aborted) {
-          setAdminPage((page) => page ?? (terms.length ? 'teachers' : 'calendar'))
-        }
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return
-        if (error instanceof HttpError && error.status === 401) handleExpired()
-        else setAdminPage((page) => page ?? 'teachers')
-      })
-    return () => controller.abort()
-  }, [adminPage, canPlan, handleExpired])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -857,6 +843,17 @@ function App() {
     setAdminPage(page)
   }
 
+  const isHome = canPlan && adminPage === 'home'
+  const navigation = managementNavigation.map(({ label, pages }) => ({
+    label, pages: pages.filter(([page]) => page !== 'staff' || canManageAccounts),
+  }))
+  const accountPanel = account && <div className="topbar-account">
+    <span>{account.full_name ?? account.username}</span>
+    <button className="secondary" type="button" onClick={logout} disabled={loggingOut}>
+      {loggingOut ? 'Çıkış Yapılıyor…' : 'Çıkış Yap'}
+    </button>
+  </div>
+
   return (
     <div className={canPlan ? 'page management-shell' : 'page'}>
       {account === undefined ? (
@@ -867,40 +864,47 @@ function App() {
           <Login notice={loginNotice} onLogin={(signedIn) => {
             setStartupError('')
             setLoginNotice('')
-            setAdminPage(null)
+            setAdminPage('home')
             setSetupTermId(null)
             setAccount(signedIn)
           }} />
         </>
       ) : (
         <>
-          <header className={canPlan ? 'management-sidebar' : 'topbar'}>
-            <Brand showMark={canPlan} />
+          <header className={canPlan ? `management-sidebar${isHome ? ' management-sidebar-home' : ''}` : 'topbar'}>
+            <Brand onHome={canPlan ? () => openPlanningPage('home') : undefined} isHome={isHome} />
             {canPlan && (
               <nav className="management-nav" aria-label="Yönetim Menüleri">
-                {managementNavigation.map(({ label, pages }) => <div className="management-nav-group" key={label}>
+                {navigation.map(({ label, pages }) => <div className="management-nav-group" key={label}>
                   <span>{label}</span>
-                  {pages.filter(([page]) => page !== 'staff' || canManageAccounts).map(([page, title]) =>
+                  {pages.map(([page, title]) =>
                     <button type="button" key={page} aria-current={adminPage === page ? 'page' : undefined}
                       onClick={() => openPlanningPage(page)}>{title}</button>)}
                 </div>)}
               </nav>
             )}
-            <div className="topbar-account">
-              <span>{account.full_name ?? account.username}</span>
-              <button className="secondary" type="button" onClick={logout} disabled={loggingOut}>
-                {loggingOut ? 'Çıkış Yapılıyor…' : 'Çıkış Yap'}
-              </button>
-            </div>
+            {!isHome && accountPanel}
             {canPlan && <ServiceStatus inSidebar />}
           </header>
           {logoutError && <p className="startup-error message error" role="alert">{logoutError}</p>}
           {canPlan
-            ? adminPage === null
-              ? <main className="workspace"><p role="status">Çalışma alanı yükleniyor…</p></main>
+            ? adminPage === 'home'
+              ? <main className="workspace management-home">
+                  <WorkspaceHeading title="Ana Ekran">{accountPanel}</WorkspaceHeading>
+                  <div className="management-home-grid">
+                    {navigation.map(({ label, pages }) => <section className="card management-home-group" key={label} aria-label={label}>
+                      <h2>{label}</h2>
+                      <ul>{pages.map(([page, title]) => <li key={page}>
+                        <button type="button" onClick={() => openPlanningPage(page)}>
+                          {title}<span aria-hidden="true">›</span>
+                        </button>
+                      </li>)}</ul>
+                    </section>)}
+                  </div>
+                </main>
               : adminPage === 'guide'
-              ? <UsageGuide onOpenPage={openPlanningPage} pageOrder={managementNavigation.flatMap(({ pages }) =>
-                  pages.filter(([page]) => page !== 'staff' || canManageAccounts).map(([page]) => page))} />
+              ? <UsageGuide onOpenPage={openPlanningPage} pageOrder={navigation.flatMap(({ pages }) =>
+                  pages.map(([page]) => page))} />
               : adminPage === 'calendar'
               ? <SchoolCalendar onSessionExpired={handleExpired} preferredTermId={setupTermId}
                   onOpenSections={(termId) => openPlanningPage('sections', termId)} />
@@ -927,6 +931,7 @@ function App() {
                 handleExpired()
               }} />
             : <TeacherProgram onSessionExpired={handleExpired} />}
+          {canPlan && <footer className="management-version">Sürüm {appVersion}</footer>}
         </>
       )}
       {!canPlan && <ServiceStatus />}

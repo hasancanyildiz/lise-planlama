@@ -82,6 +82,9 @@ def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyI
         seen = set()
         for day in week.days:
             for post in day.posts:
+                place = places.get(post.place_id)
+                if not day.cancelled and (place is None or len(post.teachers) != place.required_on(day.weekday)):
+                    raise HTTPException(422, f"{day.date:%d.%m.%Y} · {post.place_name}: Nöbet sayısını güncel ayarlarla eşleştirin.")
                 for teacher in post.teachers:
                     if teacher.id in seen:
                         raise HTTPException(422, f"{teacher.full_name} aynı haftada iki kez atanmış.")
@@ -130,7 +133,7 @@ def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyI
                 raise HTTPException(422, f"{current:%d.%m.%Y}: {stale}")
             for place_id, post in posts.items():
                 place = places[place_id]
-                if len(post.teachers) != place.required_teachers or post.place_name != place.name:
+                if len(post.teachers) != place.required_on(day.weekday) or post.place_name != place.name:
                     raise HTTPException(422, f"{current:%d.%m.%Y} · {post.place_name}: {stale}")
                 for assignment in post.teachers:
                     if assignment.id in assigned:

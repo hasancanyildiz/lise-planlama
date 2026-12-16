@@ -253,6 +253,7 @@ class DutyPlace(Base):
     )
     name: Mapped[str] = mapped_column(String(100))
     required_teachers: Mapped[int] = mapped_column()
+    weekday_requirements: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")
 
 
 class DutyPlaceExclusion(Base):

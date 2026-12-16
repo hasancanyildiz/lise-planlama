@@ -67,9 +67,10 @@ function initialWeek(term: Term) {
   return mondayOf(today < term.start_date ? term.start_date : today > term.end_date ? term.end_date : today)
 }
 
-export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onSessionExpired, onDutyStatusSaved, view }: {
+export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settingsVersion, onSessionExpired, onDutyStatusSaved, view }: {
   term: Term
   dutyDays: { weekday: number; deputy_principal: string | null; deputy_teacher_id: number | null }[]
+  dutyPlaces: { id: number; required_teachers: number; weekday_requirements: Record<number, number> }[]
   settingsVersion: number
   onSessionExpired: () => void
   onDutyStatusSaved: (teacher: Teacher) => Promise<void>
@@ -154,10 +155,17 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     !day.cancelled && (day.deputy_principal !== (deputies.get(day.weekday)?.deputy_principal ?? null)
       || day.deputy_teacher_id !== (deputies.get(day.weekday)?.deputy_teacher_id ?? null)))
   const placeNames = new Map(week?.days.flatMap((day) => day.posts.map((post) => [post.place_id, post.place_name] as const)))
-  const missingCells = (week?.days ?? []).filter((day) => !day.cancelled).flatMap((day) =>
-    day.posts.filter((post) => post.teachers.length < post.required_teachers).map((post) => ({
+  const placesById = new Map(dutyPlaces.map((place) => [place.id, place]))
+  const countsChanged = Boolean(week?.days.some((day) => !day.cancelled &&
+    (day.posts.length !== dutyPlaces.length || day.posts.some((post) => {
+      const place = placesById.get(post.place_id)
+      return !place || post.required_teachers !== (place.weekday_requirements[day.weekday] ?? place.required_teachers)
+    }))))
+  const mismatchedCells = (week?.days ?? []).filter((day) => !day.cancelled).flatMap((day) =>
+    day.posts.filter((post) => post.teachers.length !== post.required_teachers).map((post) => ({
       day, post, count: post.required_teachers - post.teachers.length,
     })))
+  const missingCells = mismatchedCells.filter(({ count }) => count > 0)
   const hasAssignments = Boolean(week?.days.some((day) => !day.cancelled &&
     (day.deputy_teacher_id || day.posts.some((post) => post.teachers.length))))
   const selectedDay = week?.days.find((day) => day.date === activeCell?.day)
@@ -296,20 +304,18 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     setActiveCell(null)
     setIssues([])
     setSettingsPreview(null)
-    setNotice('İsimler temizlendi. Değişikliği saklamak için Taslağı Kaydet düğmesine basın.')
+    setNotice('İsimler temizlendi. Kaydetmeden önce gereken sayıda öğretmen atayın.')
   }
 
   function save() {
-    if (!week || unresolved.length > 0) return
+    if (!week || unresolved.length > 0 || countsChanged || mismatchedCells.length > 0) return
     void run(async () => {
       const saved = await put<Details>(path, { week, apply_settings: applySettings })
       setWeek(saved.week)
       setDetails({ ...saved, published: details?.published ?? null })
       setApplySettings(false)
       setIssues([])
-      setNotice(missingCells.length
-        ? `Taslak kaydedildi. ${missingCells.length} nöbet hücresinde eksik öğretmen var.`
-        : 'Bu haftanın taslağı kaydedildi.')
+      setNotice('Bu haftanın taslağı kaydedildi.')
       const current = await api<Details>(path)
       setDetails(current)
       setWeek(current.week)
@@ -318,12 +324,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
   }
 
   function publish() {
-    if (!week || !hasAssignments) return
-    const missing = missingCells.reduce((sum, cell) => sum + cell.count, 0)
-    const message = missing
-      ? `${missingCells.length} nöbet hücresinde toplam ${missing} öğretmen eksik. Hafta bu haliyle yayımlansın mı?`
-      : 'Bu haftanın nöbet çizelgesi öğretmenlere yayımlansın mı?'
-    if (!window.confirm(message)) return
+    if (!week || !hasAssignments || countsChanged || mismatchedCells.length > 0) return
+    if (!window.confirm('Bu haftanın nöbet çizelgesi öğretmenlere yayımlansın mı?')) return
     void run(async () => {
       const published = await post<Publication>(path + '/publish', { edit_revision: week.edit_revision })
       const current = await api<Details>(path)
@@ -381,7 +383,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     void run(async () => {
       const data = new FormData()
       data.set('file', file)
-      const preview = await uploadFile<Preview>(path + '/excel-preview', data)
+      const preview = await uploadFile<Preview>(path + '/excel-preview?apply_settings=' + String(applySettings), data)
       setWeek(preview.week)
       setIssues(preview.issues)
       setUnresolved(preview.unresolved)
@@ -465,11 +467,13 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <button type="button" className="secondary" aria-expanded={showHelp} aria-controls="weekly-duty-help"
         onClick={() => setShowHelp((visible) => !visible)}>Nasıl Kullanılır?</button>
       {week && <>
-        <button type="button" className="secondary" disabled={pending || unresolved.length > 0 || (details?.saved === true && !changed)}
-          aria-describedby={missingCells.length > 0 && unresolved.length === 0 ? 'duty-partial-save-help' : undefined}
+        <button type="button" className="secondary" disabled={pending || unresolved.length > 0 || countsChanged
+          || mismatchedCells.length > 0 || (details?.saved === true && !changed)}
+          aria-describedby={mismatchedCells.length > 0 ? 'duty-count-help' : undefined}
           onClick={save}>Taslağı Kaydet</button>
         <button type="button" className="primary"
-          disabled={pending || !details?.saved || changed || !hasAssignments || (details.published_matches && !deputiesChanged)}
+          disabled={pending || !details?.saved || changed || !hasAssignments || countsChanged
+            || mismatchedCells.length > 0 || (details.published_matches && !deputiesChanged)}
           onClick={publish}>Bu Haftayı Yayımla</button>
       </>}
       </div>
@@ -480,8 +484,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         <li>Tablodan öğretmen ekleyin ya da boş Excel şablonunu doldurup Excel’i Önizle düğmesine basın.
           Excel’de aynı hücreye birden fazla öğretmen yazacaksanız her ismi ayrı satıra yazın.</li>
         <li>Nöbetçi müdür yardımcısını Haftalık Nöbet Düzeni bölümünde ayarlayın. İsimler tabloya otomatik gelir.</li>
-        <li>Taslağı Kaydet ile tabloyu saklayın. En az bir öğretmen atanmışsa,
-          eksik nöbetler olsa da Bu Haftayı Yayımla ile çizelgeyi paylaşabilirsiniz.</li>
+        <li>Her hücreye tam gereken sayıda öğretmen atayın, taslağı kaydedin ve haftayı yayımlayın.</li>
       </ol>
     </div>
     <div className="actions duty-week-controls">
@@ -534,20 +537,19 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <div className="actions roster-heading">
         <p className="muted">{formatSchoolDate(monday)} – {formatSchoolDate(dateAfter(monday, 6))}</p>
         <div className="actions">
-          <button type="button" className="secondary" disabled={pending || !missingCells.length || unresolved.length > 0}
+          <button type="button" className="secondary" disabled={pending || countsChanged || !missingCells.length || unresolved.length > 0}
             onClick={suggest}>Boş Hücreleri Öneriyle Doldur</button>
-          {(details?.saved || details?.published || changed) && <button type="button" className="secondary"
+          {(details?.saved || details?.published || changed || countsChanged) && <button type="button" className="secondary"
             disabled={pending || unresolved.length > 0} onClick={previewSettings}>Güncel Ayarları Bu Haftaya Uygula</button>}
           <details className="duty-excel-menu">
           <summary className="secondary">Excel <span aria-hidden="true">▾</span></summary>
           <div className="card duty-excel-options">
           <p className="muted">Excel’de yalnızca gün, nöbet yeri ve öğretmen isimlerini kullanın. Tarihler ve nöbet saatleri seçili haftadan alınır.</p>
-          {applySettings && <p className="muted">Güncel ayarlara göre Excel işlemi yapmak için önce taslağı kaydedin.</p>}
           <div className="actions">
-            <button className="secondary" type="button" disabled={pending || applySettings} onClick={() => void run(async () => {
-              await downloadFile(path + '/template', 'nobet-' + monday + '.xlsx')
+            <button className="secondary" type="button" disabled={pending || countsChanged} onClick={() => void run(async () => {
+              await downloadFile(path + '/template?apply_settings=' + String(applySettings), 'nobet-' + monday + '.xlsx')
             })}>Boş Haftalık Excel Şablonunu İndir</button>
-            {index?.reference_available && <button className="secondary" type="button" disabled={pending || applySettings} onClick={previewExample}>
+            {index?.reference_available && <button className="secondary" type="button" disabled={pending || applySettings || countsChanged} onClick={previewExample}>
               Örnek Haftayı Yükle
             </button>}
           </div>
@@ -557,9 +559,9 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
               <button type="button" className="secondary teacher-import-remove" aria-label="Seçili Dosyayı Kaldır"
                 disabled={pending} onClick={() => setFile(null)}>×</button>
             </div> : <label>Haftalık Nöbet Çizelgesi (.xlsx)
-              <input type="file" accept=".xlsx" disabled={pending || applySettings} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+              <input type="file" accept=".xlsx" disabled={pending || countsChanged} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
             </label>}
-            <button className="secondary" disabled={pending || !file || applySettings}>Excel’i Önizle</button>
+            <button className="secondary" disabled={pending || !file || countsChanged}>Excel’i Önizle</button>
           </form>
           {(details?.saved || details?.published) && <div className="actions">
             {details.saved && <button className="secondary" type="button" disabled={pending}
@@ -620,6 +622,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
             {[...placeNames].map(([id, name]) => <tr key={id}><th scope="row">{name}</th>{week.days.map((day) => {
               const cell = day.posts.find((post) => post.place_id === id)
               if (!cell || day.cancelled) return <td key={day.date}>—</td>
+              if (cell.required_teachers === 0 && cell.teachers.length === 0) return <td key={day.date}>Kapalı</td>
               return <td key={day.date}>
                 <small>{cell.teachers.length}/{cell.required_teachers} öğretmen</small>
                 <ul className="duty-assignments">{cell.teachers.map((person, index) => <li key={person.id + '/' + index}>
@@ -632,21 +635,20 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
                 </li>)}</ul>
                 <button type="button" className="text-button" aria-haspopup="dialog" disabled={pending}
                   aria-label={weekdays[day.weekday - 1] + ' · ' + name + ' nöbet hücresini düzenle'}
-                  onClick={() => openCell(day.date, id)}>{cell.teachers.length < cell.required_teachers ? 'Öğretmen Ekle' : 'Sayıyı Düzenle'}</button>
+                  onClick={() => openCell(day.date, id)}>{cell.teachers.length < cell.required_teachers ? 'Öğretmen Ekle' : 'Adayları Gör'}</button>
               </td>
             })}</tr>)}
           </tbody>
         </table>
       </div>
-      {missingCells.length > 0 && unresolved.length === 0 && <p className="muted" id="duty-partial-save-help">
-        {hasAssignments
-          ? 'Eksik öğretmenlerle taslağı kaydedebilir ve haftayı yayımlayabilirsiniz.'
-          : 'Taslağı boş olarak kaydedebilirsiniz. Yayımlamak için en az bir nöbetçi öğretmen atayın.'}
+      {countsChanged && <p className="muted">Nöbet yeri sayıları değişti. Devam etmek için güncel ayarları bu haftaya uygulayın.</p>}
+      {mismatchedCells.length > 0 && <p className="muted" id="duty-count-help">
+        Kaydetmek ve yayımlamak için her hücrede gereken öğretmen sayısını tamamlayın.
       </p>}
-      {missingCells.length > 0 && <details className="roster-disclosure">
-        <summary>Eksik Nöbet Hücreleri ({missingCells.length})</summary>
-        <ul>{missingCells.map(({ day, post, count }) => <li key={day.date + '/' + post.place_id}>
-          {weekdays[day.weekday - 1]} · {post.place_name} · {count} öğretmen eksik
+      {mismatchedCells.length > 0 && <details className="roster-disclosure">
+        <summary>Sayıları Uyuşmayan Hücreler ({mismatchedCells.length})</summary>
+        <ul>{mismatchedCells.map(({ day, post, count }) => <li key={day.date + '/' + post.place_id}>
+          {weekdays[day.weekday - 1]} · {post.place_name} · {Math.abs(count)} öğretmen {count > 0 ? 'eksik' : 'fazla'}
         </li>)}</ul>
       </details>}
       <div className="actions">
@@ -762,15 +764,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         addTeacher()
       }}>
         {activeCell.resolving && <p>Değiştirilecek isim · {activeCell.resolving.teacher_name}</p>}
-        <label>Gerekli Öğretmen
-          <input type="number" min={Math.max(1, selectedPost.teachers.length)} value={selectedPost.required_teachers} disabled={pending}
-            onChange={(event) => {
-              const count = event.target.valueAsNumber
-              if (Number.isInteger(count) && count >= Math.max(1, selectedPost.teachers.length)) {
-                updatePost(selectedDay.date, selectedPost.place_id, (post) => ({ ...post, required_teachers: count }))
-              }
-            }} />
-        </label>
+        <p>Gerekli öğretmen sayısı <strong>{selectedPost.required_teachers}</strong></p>
         <label>Uygun Öğretmen
           <select value={chosenTeacher} disabled={pending || !eligible.length || selectedPost.teachers.length >= selectedPost.required_teachers}
             onChange={(event) => setChosenTeacher(event.target.value)}>
@@ -780,7 +774,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
         </label>
         {pending && <p role="status">Öğretmen uygunluğu kontrol ediliyor…</p>}
         {!pending && !eligible.length && !error && <p className="muted">Bu hücreye atanabilecek öğretmen bulunamadı.</p>}
-        {selectedPost.teachers.length >= selectedPost.required_teachers && <p className="muted">Hücre dolu. Yeni öğretmen eklemek için gereken sayıyı artırın veya mevcut bir atamayı kaldırın.</p>}
+        {selectedPost.teachers.length >= selectedPost.required_teachers && <p className="muted">Hücre dolu. Öğretmeni değiştirmek için önce mevcut atamayı kaldırın.</p>}
         {error && <p className="message error" role="alert">{error}</p>}
         {candidates.some((teacher) => teacher.reason) && <details className="roster-disclosure">
           <summary>Atanamayan Öğretmenler</summary>

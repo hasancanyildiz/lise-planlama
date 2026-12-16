@@ -169,7 +169,7 @@ def blank_week(term: SchoolTerm, monday: date, inputs: DutyInputs) -> DutyWeek:
         ScheduledDay(date=current, weekday=rule.weekday, start_time=rule.start_time, end_time=rule.end_time,
                      deputy_principal=rule.deputy_principal, deputy_teacher_id=rule.deputy_teacher_id, posts=[
                          DutyPost(place_id=place.id, place_name=place.name, teachers=[],
-                                  required_teachers=place.required_teachers)
+                                  required_teachers=place.required_on(rule.weekday))
                          for place in inputs.places
                      ])
         for current, rule in dates if term.start_date <= current <= term.end_date
@@ -193,14 +193,14 @@ def editable_week(db: Database, term: SchoolTerm, monday: date, draft: DutySched
         found = True
     result = saved.model_copy(deep=True)
     result.duty_notes = result.duty_notes or draft.duty_notes
-    counts = {place.id: place.required_teachers for place in inputs.places}
+    places = {place.id: place for place in inputs.places}
     deputies = {rule.weekday: (rule.deputy_principal, rule.deputy_teacher_id) for rule in inputs.days}
     for day in result.days:
         day.deputy_principal, day.deputy_teacher_id = (None, None) if day.cancelled else deputies.get(day.weekday, (None, None))
         for post in day.posts:
             if post.required_teachers is None:
-                post.required_teachers = ((len(post.teachers) or counts.get(post.place_id, 1)) if draft.reference_week
-                                          else counts.get(post.place_id, len(post.teachers) or 1))
+                place = places.get(post.place_id)
+                post.required_teachers = place.required_on(day.weekday) if place else len(post.teachers)
     return result, found
 
 
@@ -232,13 +232,15 @@ def week_with_current_settings(term: SchoolTerm, monday: date,
 
 
 def week_edit_context(db: Database, term: SchoolTerm, monday: date, data: WeekEdit,
-                      draft: DutySchedule, inputs: DutyInputs) -> tuple[DutyWeek, DutyWeek]:
+                      draft: DutySchedule, inputs: DutyInputs, *, complete: bool = False) -> tuple[DutyWeek, DutyWeek]:
     original, _ = editable_week(db, term, monday, draft, inputs)
     base_week = week_with_current_settings(term, monday, inputs, original) if data.apply_settings else original
-    return original, validate_week(term, base_week, data.week, inputs)
+    return original, validate_week(term, base_week, data.week, inputs, complete=complete)
 
 
-def validate_week(term: SchoolTerm, original: DutyWeek, incoming: DutyWeek, inputs: DutyInputs) -> DutyWeek:
+def validate_week(
+    term: SchoolTerm, original: DutyWeek, incoming: DutyWeek, inputs: DutyInputs, *, complete: bool = False,
+) -> DutyWeek:
     if incoming.starts_on != original.starts_on:
         raise HTTPException(422, "Taslak haftası seçilen tarihle eşleşmiyor.")
     if incoming.edit_revision != original.edit_revision:
@@ -256,6 +258,8 @@ def validate_week(term: SchoolTerm, original: DutyWeek, incoming: DutyWeek, inpu
             raise HTTPException(409, "Haftanın gün, saat veya nöbet yeri ayarları değişmiş. Önizlemeyi yenileyin.")
         if not term.start_date <= original_day.date <= term.end_date:
             raise HTTPException(422, "Taslakta dönem dışında kalan bir gün var.")
+        if not original_day.cancelled and {post.place_id for post in original_day.posts} != known_places.keys():
+            raise HTTPException(409, "Nöbet yerleri değişmiş. Güncel ayarları bu haftaya uygulayın.")
         rule = DutyDayInput(weekday=original_day.weekday, start_time=original_day.start_time,
                             end_time=original_day.end_time, deputy_principal=original_day.deputy_principal)
         for post, changed_post in zip(original_day.posts, changed_day.posts, strict=True):
@@ -268,14 +272,15 @@ def validate_week(term: SchoolTerm, original: DutyWeek, incoming: DutyWeek, inpu
                 if changed_post.teachers:
                     raise HTTPException(422, "İptal edilen güne nöbetçi atanamaz.")
                 continue
-            required = changed_post.required_teachers
-            if required is None or required > max(1, len(inputs.teachers), place.required_teachers):
-                raise HTTPException(422, f"{post.place_name}: geçerli bir öğretmen sayısı girin.")
+            required = place.required_on(original_day.weekday)
+            label = f"{original_day.date:%d.%m.%Y} · {weekdays[original_day.weekday - 1]} · {post.place_name}"
+            if changed_post.required_teachers != required or post.required_teachers != required:
+                raise HTTPException(409, f"{label}: Gereken sayı {required}. Güncel ayarları bu haftaya uygulayın.")
             post.required_teachers = required
             post.teachers = []
-            if len(changed_post.teachers) > required:
-                raise HTTPException(422, f"{original_day.date:%d.%m.%Y} · {post.place_name}: "
-                                          f"{required} öğretmen gerekiyor, {len(changed_post.teachers)} atanmış.")
+            assigned = len(changed_post.teachers)
+            if assigned > required or (complete and assigned != required):
+                raise HTTPException(422, f"{label}: Tam {required} öğretmen gerekiyor, {assigned} atanmış.")
             for assignment in changed_post.teachers:
                 if assignment.id in seen:
                     raise HTTPException(422, f"{assignment.full_name} aynı haftada birden fazla nöbete atanmış.")
@@ -433,7 +438,7 @@ def save_week(term_id: int, monday: date, data: WeekEdit, db: Database) -> WeekD
     term = get_term(db, term_id, lock=True)
     row, draft = term_draft(db, term_id)
     inputs = load_inputs(db, term_id)
-    original, week = week_edit_context(db, term, monday, data, draft, inputs)
+    original, week = week_edit_context(db, term, monday, data, draft, inputs, complete=True)
     week.edit_revision = max(original.edit_revision, row.revision if row else 0) + 1
     if draft.reference_week:
         for other in draft.weeks:
@@ -636,7 +641,7 @@ def publish_week(term_id: int, monday: date, data: PublishWeek, db: Database) ->
     week, exists = editable_week(db, term, monday, draft, inputs)
     if not exists or row is None or data.edit_revision != week.edit_revision:
         raise HTTPException(409, "Yayımlamadan önce haftanın güncel taslağını kaydedin.")
-    week = validate_week(term, week, week, inputs)
+    week = validate_week(term, week, week, inputs, complete=True)
     if not any(day.deputy_teacher_id is not None or any(post.teachers for post in day.posts)
                for day in week.days if not day.cancelled):
         raise HTTPException(422, "Yayımlamak için en az bir nöbetçi öğretmen atayın.")
@@ -772,10 +777,13 @@ def week_place_names(week: DutyWeek) -> dict[int, str]:
 
 
 @router.get(base + "/{monday}/template")
-def download_week_template(term_id: int, monday: date, db: Database) -> Response:
+def download_week_template(term_id: int, monday: date, db: Database, apply_settings: bool = False) -> Response:
     term = get_term(db, term_id)
     _, draft = term_draft(db, term_id)
-    week, _ = editable_week(db, term, monday, draft, load_inputs(db, term_id))
+    inputs = load_inputs(db, term_id)
+    week, _ = editable_week(db, term, monday, draft, inputs)
+    if apply_settings:
+        week = week_with_current_settings(term, monday, inputs, week)
     return week_workbook(week, filled=False, filename=f"nobet-sablonu-{monday.isoformat()}.xlsx")
 
 
@@ -860,7 +868,7 @@ def preview_roster_names(week: DutyWeek, term: SchoolTerm, inputs: DutyInputs,
             for name in cells[day_index]:
                 matches = names[duty_name_key(name)]
                 reason = None
-                if post is None or day.cancelled:
+                if post is None or day.cancelled or post.required_teachers == 0:
                     reason = "Bu hücre nöbete açık değil."
                 elif len(matches) != 1:
                     reason = "İsim tek bir öğretmen kaydıyla eşleşmedi."
@@ -905,12 +913,14 @@ def preview_week_example(term_id: int, monday: date, db: Database, response: Res
 
 @router.post(base + "/{monday}/excel-preview", dependencies=write)
 def preview_week_excel(term_id: int, monday: date, db: Database, response: Response,
-                       file: UploadFile = File(...)) -> WeekPreview:
+                       file: UploadFile = File(...), apply_settings: bool = False) -> WeekPreview:
     response.headers["Cache-Control"] = "no-store"
     term = get_term(db, term_id)
     _, draft = term_draft(db, term_id)
     inputs = load_inputs(db, term_id)
     week, _ = editable_week(db, term, monday, draft, inputs)
+    if apply_settings:
+        week = week_with_current_settings(term, monday, inputs, week)
     _, contents = read_upload(file)
     workbook = safe_workbook(contents)
     try:

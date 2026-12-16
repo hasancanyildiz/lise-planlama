@@ -111,6 +111,8 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-totals-grid :is(td, th):not(:first-child) { text-align: center; }
 .duty-totals-grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 10rem; background: #fff; }
 .duty-totals-grid .duty-total-number small { display: block; color: var(--muted); }
+.duty-place-weekdays { margin-block: 1rem; }
+.duty-place-weekday-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.6rem; }
 .duty-totals-grid td:nth-child(2) select { min-width: 10.5rem; }
 .duty-total-form { text-align: start; }
 .ui-status {

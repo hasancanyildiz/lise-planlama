@@ -26,7 +26,7 @@ class DutyPost(BaseModel):
     place_id: int
     place_name: str
     teachers: list[DutyAssignment]
-    required_teachers: int | None = Field(default=None, ge=1)
+    required_teachers: int | None = Field(default=None, ge=0)
 
 
 class ScheduledDay(BaseModel):
@@ -195,7 +195,7 @@ def fixed_posts(
                 issue = "öğretmen o gün veya saatte uygun değil."
             elif teacher_id in assignments[monday]:
                 issue = "aynı öğretmenin bu hafta başka bir sabit nöbeti var."
-            elif counts[entry.date, entry.place_id] > place.required_teachers:
+            elif counts[entry.date, entry.place_id] > place.required_on(rule.weekday):
                 issue = "sabit atamalar yerin öğretmen ihtiyacını aşıyor."
             else:
                 assignments[monday][teacher_id] = (rule.weekday, place.id)
@@ -213,8 +213,8 @@ def validate_week(
     candidates: dict[tuple[int, int], list[int]],
     partial: bool,
 ) -> None:
-    daily_need = sum(place.required_teachers for place in places)
-    total_need = len(rules) * daily_need
+    daily_needs = {day.weekday: sum(place.required_on(day.weekday) for place in places) for _, day in rules}
+    total_need = sum(daily_needs.values())
     issues = []
     if total_need > len(teachers) or (not partial and total_need != len(teachers)):
         issues.append(
@@ -224,14 +224,18 @@ def validate_week(
         )
     eligible = set()
     for current, day in rules:
+        daily_need = daily_needs[day.weekday]
         day_name = f"{current:%d.%m.%Y} {weekdays[day.weekday - 1]}"
         day_teachers = set()
         for place in places:
+            required = place.required_on(day.weekday)
+            if not required:
+                continue
             available = candidates[day.weekday, place.id]
             day_teachers.update(available)
-            if len(available) < place.required_teachers:
+            if len(available) < required:
                 issues.append(
-                    f"{day_name} · {place.name}: {place.required_teachers} öğretmen gerekiyor, "
+                    f"{day_name} · {place.name}: {required} öğretmen gerekiyor, "
                     f"{len(available)} uygun öğretmen var."
                 )
         if len(day_teachers) < daily_need:
@@ -260,13 +264,13 @@ def shared_candidate_conflict(
         f"{rules[0][0]:%d.%m.%Y} haftasında bazı görevler aynı uygun öğretmenlere kalıyor. "
         "Bu görevlerin yer kısıtlarını ve öğretmen uygunluklarını birlikte kontrol edin."
     )
-    posts = [(day.weekday, place) for _, day in rules for place in places]
+    posts = [(day.weekday, place) for _, day in rules for place in places if place.required_on(day.weekday)]
     source, sink = 0, 1
     flow = SimpleMaxFlow()
-    total_need = sum(place.required_teachers for _, place in posts)
+    total_need = sum(place.required_on(weekday) for weekday, place in posts)
     teacher_nodes: dict[int, int] = {}
     for node, (weekday, place) in enumerate(posts, start=2):
-        flow.add_arc_with_capacity(source, node, place.required_teachers)
+        flow.add_arc_with_capacity(source, node, place.required_on(weekday))
         for teacher in candidates[weekday, place.id]:
             if teacher not in teacher_nodes:
                 teacher_nodes[teacher] = len(posts) + 2 + len(teacher_nodes)
@@ -278,7 +282,7 @@ def shared_candidate_conflict(
     # The source side of the cut identifies posts that share too few teachers.
     cut = set(flow.get_source_side_min_cut())
     affected = [(weekday, place) for node, (weekday, place) in enumerate(posts, start=2) if node in cut]
-    need = sum(place.required_teachers for _, place in affected)
+    need = sum(place.required_on(weekday) for weekday, place in affected)
     available = len({teacher for day, place in affected for teacher in candidates[day, place.id]})
     if need <= available:
         return summary
@@ -332,7 +336,7 @@ def solve_week(
                 )
                 if cost:
                     costs.append(cost * variable)
-            model.add(sum(assignments.values()) == place.required_teachers)
+            model.add(sum(assignments.values()) == place.required_on(day.weekday))
             by_post[post] = assignments
     for variables in by_teacher.values():
         model.add(sum(variables) <= 1)
@@ -449,6 +453,7 @@ def build_schedule(
                     current_places[teacher_id] = place.id
                 posts.append(DutyPost(
                     place_id=place.id, place_name=place.name,
+                    required_teachers=place.required_on(day.weekday),
                     teachers=[
                         DutyAssignment(
                             **teacher_by_id[teacher_id].model_dump(), locked=teacher_id in pins

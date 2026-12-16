@@ -12,6 +12,7 @@ from school_calendar import DEFAULT_DUTY_PLACES, duty_place_order, get_term, wee
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
 write_access = [Depends(require_app_header)]
+WeekdayRequirements = dict[Annotated[int, Field(ge=1, le=7)], Annotated[int, Field(ge=0, le=2_147_483_647)]]
 
 
 class DutyDayInput(BaseModel):
@@ -32,6 +33,7 @@ class DutyWeekInput(BaseModel):
 class DutyPlaceInput(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     required_teachers: int = Field(ge=1, le=2_147_483_647)
+    weekday_requirements: WeekdayRequirements | None = None
     excluded_teacher_ids: set[Annotated[int, Field(ge=1, le=2_147_483_647)]] = Field(
         default_factory=set
     )
@@ -42,6 +44,10 @@ class DutyPlaceRead(BaseModel):
     name: str
     required_teachers: int
     excluded_teacher_ids: list[int]
+    weekday_requirements: WeekdayRequirements = Field(default_factory=dict)
+
+    def required_on(self, weekday: int) -> int:
+        return self.weekday_requirements.get(weekday, self.required_teachers)
 
 
 def default_duty_days() -> list[DutyDayInput]:
@@ -52,7 +58,7 @@ def default_duty_days() -> list[DutyDayInput]:
 def read_place(place: DutyPlace, excluded_ids: list[int]) -> DutyPlaceRead:
     return DutyPlaceRead(
         id=place.id, name=place.name, required_teachers=place.required_teachers,
-        excluded_teacher_ids=excluded_ids,
+        excluded_teacher_ids=excluded_ids, weekday_requirements=place.weekday_requirements,
     )
 
 
@@ -174,6 +180,8 @@ def save_place(
 
     place.name = data.name
     place.required_teachers = data.required_teachers
+    if data.weekday_requirements is not None:
+        place.weekday_requirements = {str(day): count for day, count in data.weekday_requirements.items()}
     db.add(place)
     db.flush()
     query = select(DutyPlaceExclusion).where(DutyPlaceExclusion.place_id == place.id)

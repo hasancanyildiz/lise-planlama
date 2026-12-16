@@ -96,6 +96,16 @@ class PilotWorkflowTest(unittest.TestCase):
         self.login(client, "pilot-admin")
         return client
 
+    def set_yard_duty_requirements(self, admin, term_path, requirements):
+        places_path = f"{term_path}/duty-places"
+        for place in self.request(admin, "GET", places_path).json():
+            by_day = {str(day): requirements.get(day, 0) if place["name"] == "Bahçe" else 0
+                      for day in range(1, 6)}
+            self.request(admin, "PUT", f"{places_path}/{place['id']}", json={
+                "name": place["name"], "required_teachers": place["required_teachers"],
+                "excluded_teacher_ids": [], "weekday_requirements": by_day,
+            })
+
     def test_school_week_from_excel_to_publication_and_coverage(self):
         admin = self.admin()
         term = self.request(admin, "POST", "/api/terms", 201, json={
@@ -145,10 +155,13 @@ class PilotWorkflowTest(unittest.TestCase):
         self.request(admin, "POST", publication_url, 409, json={"revision": draft["revision"] + 1})
         timetable = self.request(admin, "POST", publication_url, json=draft).json()
 
+        self.set_yard_duty_requirements(admin, term_path, {1: 1, 2: 1})
         week_path = f"{term_path}/duty-weeks/{MONDAY}"
         week = self.request(admin, "GET", week_path).json()["week"]
         self.assertEqual(len(week["days"]), 5)
         self.assertEqual(week["days"][0]["start_time"], "08:20:00")
+        self.assertEqual([day["posts"][0]["required_teachers"] for day in week["days"]], [1, 1, 0, 0, 0])
+        self.request(admin, "PUT", week_path, 422, json={"week": week})
         proposal = self.request(admin, "POST", f"{week_path}/suggestions", json={"week": week}).json()["week"]
         suggested = [teacher["id"] for day in proposal["days"] for post in day["posts"] for teacher in post["teachers"]]
         self.assertCountEqual(suggested, [teacher["id"] for teacher in teachers])
@@ -170,6 +183,10 @@ class PilotWorkflowTest(unittest.TestCase):
         week = self.request(admin, "POST", f"{week_path}/excel-preview", files=upload(workbook)).json()["week"]
         tuesday_post = week["days"][1]["posts"][0]
         tuesday_post["teachers"] = [{"id": teachers[0]["id"], "full_name": teacher_names[0]}]
+        monday_post = week["days"][0]["posts"][0]
+        monday_post["teachers"].append(tuesday_post["teachers"][0])
+        self.request(admin, "PUT", week_path, 422, json={"week": week})
+        monday_post["teachers"].pop()
         saved = self.request(admin, "PUT", week_path, json={"week": week}).json()
         self.assertTrue(saved["saved"])
         self.request(admin, "PUT", week_path, 409, json={"week": week})
@@ -177,6 +194,19 @@ class PilotWorkflowTest(unittest.TestCase):
                             json={"edit_revision": saved["week"]["edit_revision"]}).json()
         self.assertTrue(self.request(admin, "GET", week_path).json()["published_matches"])
         self.request(admin, "GET", f"{week_path}/export", params={"published": "true"})
+        yard_path = f"{term_path}/duty-places/{monday_post['place_id']}"
+        yard_settings = next(place for place in self.request(admin, "GET", f"{term_path}/duty-places").json()
+                             if place["id"] == monday_post["place_id"])
+        self.request(admin, "PUT", yard_path, json={
+            **yard_settings, "weekday_requirements": {**yard_settings["weekday_requirements"], "1": 2},
+        })
+        self.request(admin, "POST", f"{week_path}/publish", 409,
+                     json={"edit_revision": saved["week"]["edit_revision"]})
+        updated_week = self.request(admin, "POST", f"{week_path}/settings-preview",
+                                    json={"week": saved["week"]}).json()["week"]
+        self.assertEqual(updated_week["days"][0]["posts"][0]["required_teachers"], 2)
+        self.request(admin, "PUT", week_path, 422, json={"week": updated_week, "apply_settings": True})
+        self.request(admin, "PUT", yard_path, json=yard_settings)
 
         index_url = f"{term_path}/duty-weeks/index"
         totals_url = f"{term_path}/duty-weeks/totals/{teachers[0]['id']}"
@@ -376,6 +406,7 @@ class PilotWorkflowTest(unittest.TestCase):
             "name": "Pilot Müdür Yardımcısı", "start_date": MONDAY, "end_date": "2026-12-18",
         }).json()
         term_path = f"/api/terms/{term['id']}"
+        self.set_yard_duty_requirements(admin, term_path, {})
         deputy = self.request(admin, "POST", "/api/teachers", 201, json={
             "full_name": "Pilot Müdür Yardımcısı", "username": "pilot-deputy",
             "branch": "Matematik", "target_weekly_lessons": 18, "password": PASSWORD, "is_deputy_principal": True,

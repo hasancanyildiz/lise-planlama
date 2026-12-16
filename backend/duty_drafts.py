@@ -30,7 +30,7 @@ from duty_solver import (
     unavailable_for_day,
 )
 from models import DutyDay, DutyDraft, DutyPlace, LessonSlot, SchoolTerm, Teacher, TeacherDayPreference, TeacherSlotPreference
-from school_calendar import DEFAULT_LESSON_PERIODS, get_term, term_slots
+from school_calendar import DEFAULT_LESSON_PERIODS, get_term, term_slots, weekdays
 
 
 router = APIRouter(prefix="/api/terms", dependencies=[Depends(require_management)])
@@ -192,7 +192,7 @@ def destination_issue(
         return f"{target}: tarih veya nöbet yeri güncel dönem ayarlarında bulunamadı."
     if (
         (day.start_time, day.end_time) != (day_rule.start_time, day_rule.end_time)
-        or (not reference_week and len(post.teachers) != place.required_teachers)
+        or (not reference_week and len(post.teachers) != place.required_on(day.weekday))
     ):
         return f"{target}: nöbet saati veya gereken öğretmen sayısı değişmiş."
     if teacher.id in place.excluded_teacher_ids:
@@ -245,7 +245,7 @@ def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) ->
     inputs = load_inputs(db, term_id)
     by_name = {}
     for teacher in inputs.teachers.values():
-        if teacher.is_deputy_principal:
+        if not teacher.eligible_for_regular_duty:
             continue
         by_name.setdefault(duty_name_key(teacher.full_name), []).append(teacher)
     reference_names = {name for days in reference["places"].values() for names in days for name in names}
@@ -258,9 +258,20 @@ def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) ->
 
     places = {duty_name_key(place.name): place for place in inputs.places}
     new_places: dict[str, DutyPlace] = {}
+    sample_places = {duty_name_key(name): days for name, days in reference["places"].items()}
+    for key, place in places.items():
+        sample = sample_places.get(key, [[] for _ in range(5)])
+        for weekday, assignments in enumerate(sample, start=1):
+            required = place.required_on(weekday)
+            if len(assignments) != required:
+                raise HTTPException(422, f"{weekdays[weekday - 1]} · {place.name}: Tam {required} öğretmen gerekiyor, "
+                                          f"örnekte {len(assignments)} kişi var.")
     for name, days in reference["places"].items():
         if duty_name_key(name) not in places:
-            place = DutyPlace(term_id=term_id, name=name, required_teachers=max(map(len, days)))
+            default = max(1, max(map(len, days)))
+            place = DutyPlace(term_id=term_id, name=name, required_teachers=default,
+                              weekday_requirements={str(day): len(names) for day, names in enumerate(days, 1)
+                                                    if len(names) != default})
             db.add(place)
             new_places[name] = place
     db.flush()
@@ -370,7 +381,8 @@ def empty_duty_draft(term_id: int, data: EmptyDraftInput, db: Database) -> DutyD
                 ScheduledDay(
                     date=current, weekday=rule.weekday, start_time=rule.start_time, end_time=rule.end_time,
                     deputy_principal=None, posts=[
-                        DutyPost(place_id=place.id, place_name=place.name, teachers=[]) for place in inputs.places
+                        DutyPost(place_id=place.id, place_name=place.name, teachers=[],
+                                 required_teachers=place.required_on(rule.weekday)) for place in inputs.places
                     ],
                 ) for current, rule in dates
             ]) for monday, dates in calendar.items()

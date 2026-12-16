@@ -21,6 +21,7 @@ type DutyPlace = {
   id: number
   name: string
   required_teachers: number
+  weekday_requirements: Record<number, number>
   excluded_teacher_ids: number[]
 }
 
@@ -164,9 +165,16 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
     event.preventDefault()
     const form = event.currentTarget
     const formData = new FormData(form)
+    const weekday_requirements: Record<number, number> = {}
+    weekdays.forEach((_, index) => {
+      const day = index + 1
+      const count = formData.get('weekday_' + day)
+      if (typeof count === 'string' && count !== '') weekday_requirements[day] = Number(count)
+    })
     const data = {
       name: String(formData.get('name') ?? ''),
       required_teachers: Number(formData.get('required_teachers')),
+      weekday_requirements,
       excluded_teacher_ids: formData.getAll('excluded_teacher_ids').map(Number),
     }
     setNotice('')
@@ -242,7 +250,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
   return (
     <details className="card section-lessons duty-panel">
       <summary>Nöbet Yerleri</summary>
-      <p className="muted">Her yer için belirlenen öğretmen sayısı, seçili dönemin tüm nöbet günlerinde geçerlidir.</p>
+      <p className="muted">Her nöbet yeri için günlere göre gereken öğretmen sayısını belirleyin. 0 girilen gün yer kapalıdır.</p>
       <div className="actions roster-heading">
         <button className="secondary" type="button" disabled={pending} onClick={() => void restoreDefaults()}>
           Varsayılan Yerleri Oluştur
@@ -253,13 +261,16 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
       {places.length === 0 ? <p className="muted">Henüz nöbet yeri eklenmedi.</p> : (
         <div className="table-scroll">
           <table>
-            <thead><tr><th scope="col">Yer</th><th scope="col">Gerekli öğretmen</th>
+            <thead><tr><th scope="col">Yer</th>
+              {weekdays.map((day) => <th scope="col" key={day}>{day}</th>)}
               <th scope="col">Bu yere atanamaz</th><th scope="col">İşlem</th></tr></thead>
             <tbody>
               {places.map((place) => (
                 <tr key={place.id}>
                   <th scope="row">{place.name}</th>
-                  <td>{place.required_teachers}</td>
+                  {weekdays.map((day, index) => <td key={day}>
+                    {place.weekday_requirements[index + 1] ?? place.required_teachers}
+                  </td>)}
                   <td>{place.excluded_teacher_ids.map((id) => teacherNames.get(id)).filter(Boolean).join(', ') || '—'}</td>
                   <td><div className="actions">
                     <button className="secondary" type="button" disabled={pending}
@@ -280,11 +291,21 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
           <label>Nöbet yeri adı
             <input name="name" maxLength={100} defaultValue={editing?.name} required placeholder="Örn. Bahçe" />
           </label>
-          <label>Gerekli öğretmen sayısı
+          <label>Varsayılan Öğretmen Sayısı
             <input name="required_teachers" type="number" min={1} max={2147483647}
               defaultValue={editing?.required_teachers ?? 1} required />
           </label>
         </div>
+        <fieldset className="duty-place-weekdays">
+          <legend>Günlere Göre Öğretmen Sayısı</legend>
+          <div className="duty-place-weekday-fields">
+            {weekdays.map((day, index) => <label key={day}>{day}
+              <input name={'weekday_' + (index + 1)} type="number" min={0} max={2147483647} step={1}
+                defaultValue={editing?.weekday_requirements[index + 1] ?? ''} placeholder="Varsayılan" />
+            </label>)}
+          </div>
+          <small className="muted">Boş bıraktığınız günlerde varsayılan sayı kullanılır.</small>
+        </fieldset>
         {teachers.length > 0 && (
           <details className="duty-exclusions" open={Boolean(editing?.excluded_teacher_ids.length) || undefined}>
             <summary>Bu Yere Atanamayacak Öğretmenler</summary>
@@ -366,7 +387,7 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
             setSettingsVersion((version) => version + 1)
           }} />
         </div>
-        <WeeklyDutyPlanner term={term} dutyDays={settings.days} settingsVersion={settingsVersion}
+        <WeeklyDutyPlanner term={term} dutyDays={settings.days} dutyPlaces={settings.places} settingsVersion={settingsVersion}
           onSessionExpired={onSessionExpired} onDutyStatusSaved={updateDutyStatus} view={view} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>

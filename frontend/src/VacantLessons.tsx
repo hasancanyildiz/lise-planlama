@@ -532,19 +532,21 @@ type TeacherCoverageTotal = {
   teacher_id: number
   full_name: string
   assignments: number
-  duty_status: 'on_roster' | 'no_published_duty' | 'exempt'
+  duty_status: 'on_roster' | 'no_published_duty' | 'exempt' | 'deputy'
 }
 
 const dutyStatusLabel = {
   on_roster: 'Yayımlanmış nöbeti var',
   no_published_duty: 'Yayımlanmış nöbeti yok',
   exempt: 'Nöbetten muaf',
+  deputy: 'Müdür Yardımcısı',
 }
 
 const coverageDutyOrder: Record<TeacherCoverageTotal['duty_status'], number> = {
   on_roster: 0,
   no_published_duty: 1,
   exempt: 2,
+  deputy: 3,
 }
 
 function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermProps, 'onChanged'>) {

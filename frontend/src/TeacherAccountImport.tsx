@@ -70,7 +70,7 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
       <h2>Excel'den Öğretmen Hesabı Aç</h2>
       <p>Nasıl doldurulacağını <strong>Örnek Öğretmenler</strong> sayfasında görebilirsiniz. Kendi listenizi
         <strong> Öğretmenler</strong> sayfasında 2. satırdan başlayarak yazın. Telefon isteğe bağlıdır.</p>
-      <p>Örnek satırlar içe aktarılmaz. Bir dosyada en fazla 100 öğretmen eklenebilir; parolaları uygulama oluşturur.</p>
+      <p>Örnek satırlar içe aktarılmaz. Bir dosyada en fazla 100 öğretmen eklenebilir. Uygulama parolaları oluşturur ve haftalık ders sınırını 30 saat olarak kaydeder.</p>
       <div><button className="secondary" type="button" disabled={pending}
         onClick={() => void run(() => downloadFile(path + 'template', 'ogretmen-listesi.xlsx'))}>Örnekli Excel Şablonunu İndir</button></div>
       <form onSubmit={inspect}>

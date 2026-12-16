@@ -1,6 +1,6 @@
 import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, MouseEvent } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove } from './api'
 import type { Account, Teacher, TeacherCredentials } from './api'
 import SchoolCalendar from './SchoolCalendar'
@@ -214,6 +214,7 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
             branch: value(fields, 'branch'),
             phone: value(fields, 'phone') || null,
             target_weekly_lessons: Number(value(fields, 'target_weekly_lessons')),
+            is_deputy_principal: fields.has('is_deputy_principal'),
           })
       form.reset()
       onSaved(saved)
@@ -244,8 +245,11 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
               <input name="phone" type="tel" maxLength={20} />
             </label>
             <label>Haftalık Hedef Ders Saati
-              <input name="target_weekly_lessons" type="number" min={0} max={2_147_483_647} step={1} required />
-              <small className="muted">İlk üst sınır bu hedefle aynı olur. Düzenle ekranından ayrı ayarlanabilir.</small>
+              <input name="target_weekly_lessons" type="number" min={0} max={30} step={1} required />
+              <small className="muted">Yeni öğretmenlerin haftalık ders sınırı 30 saattir.</small>
+            </label>
+            <label className="checkbox-label">
+              <input name="is_deputy_principal" type="checkbox" /> Müdür Yardımcısı
             </label>
           </>
         )}
@@ -288,6 +292,51 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
   </dialog>
 }
 
+function TeacherUsernameForm({ teacher, onSaved, onCancel, onSessionExpired }: {
+  teacher: Teacher
+  onSaved: (teacher: Teacher) => void
+  onCancel: () => void
+  onSessionExpired: () => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const fields = new FormData(form)
+    setPending(true)
+    setError('')
+    try {
+      onSaved(await put<Teacher>(`/api/teachers/${teacher.id}/username`, {
+        username: value(fields, 'username'),
+        admin_password: value(fields, 'admin_password'),
+      }))
+    } catch (failure) {
+      const passwordField = form.querySelector<HTMLInputElement>('[name="admin_password"]')
+      if (passwordField) passwordField.value = ''
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setError(errorMessage(failure))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <section className="card">
+    <h2>Kullanıcı Adını Değiştir</h2>
+    <p>{teacher.full_name}</p>
+    <form className="stack" onSubmit={submit}>
+      <label>Yeni Kullanıcı Adı<input name="username" defaultValue={teacher.username ?? ''} minLength={3} maxLength={50} required /></label>
+      <label>Kendi Yönetici Parolanız<input name="admin_password" type="password" autoComplete="current-password" maxLength={128} required /></label>
+      {error && <p className="message error" role="alert">{error}</p>}
+      <div className="actions">
+        <button className="primary" type="submit" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Kullanıcı Adını Kaydet'}</button>
+        <button className="secondary" type="button" disabled={pending} onClick={onCancel}>Vazgeç</button>
+      </div>
+    </form>
+  </section>
+}
+
 function TeacherEditForm({ teacher, onSaved, onCancel }: {
   teacher: Teacher
   onSaved: (teacher: Teacher) => void
@@ -310,7 +359,8 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
         phone: value(fields, 'phone').trim() || null,
         max_weekly_lessons: limit === '' ? null : Number(limit),
         target_weekly_lessons: target === '' ? null : Number(target),
-        duty_exempt: fields.has('duty_exempt'),
+        duty_exempt: value(fields, 'duty_role') === 'exempt',
+        is_deputy_principal: value(fields, 'duty_role') === 'deputy',
       })
       onSaved(saved)
     } catch (failure) {
@@ -337,9 +387,12 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
             defaultValue={teacher.max_weekly_lessons ?? ''} aria-describedby="weekly-limit-help" />
           <small id="weekly-limit-help" className="muted">Boş bırakırsan sınır belirlenmemiş olur. 0, ders atanamayacağı anlamına gelir.</small>
         </label>
-        <label className="checkbox-label">
-          <input name="duty_exempt" type="checkbox" defaultChecked={teacher.duty_exempt} />
-          Nöbetten Muaf
+        <label>Nöbet Rolü
+          <select name="duty_role" defaultValue={teacher.is_deputy_principal ? 'deputy' : teacher.duty_exempt ? 'exempt' : 'teacher'}>
+            <option value="teacher">Öğretmen</option>
+            <option value="deputy">Müdür Yardımcısı</option>
+            {teacher.duty_exempt && <option value="exempt">Nöbetten Muaf (Mevcut)</option>}
+          </select>
         </label>
         {error && <p className="message error" role="alert">{error}</p>}
         <div className="actions">
@@ -368,7 +421,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   const accountForm = useRef<HTMLDivElement>(null)
   const importSection = useRef<HTMLDivElement>(null)
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
-  const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password'; teacher: Teacher } | null>(null)
+  const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password' | 'username'; teacher: Teacher } | null>(null)
   const [credentials, setCredentials] = useState<TeacherCredentials[] | null>(null)
   const [passwordAction, setPasswordAction] = useState<PasswordAction | null>(null)
   const [error, setError] = useState('')
@@ -548,6 +601,10 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   if (selection?.mode === 'availability') {
     return <TeacherAvailability key={selection.teacher.id} teacher={selection.teacher}
       preferredTermId={preferredTermId} onTermChange={onTeacherTermChange} onDirtyChange={onTeacherDirtyChange}
+      onTeacherUpdated={(teacher) => {
+        setTeachers((previous) => previous?.map((item) => item.id === teacher.id ? teacher : item) ?? null)
+        setSelection((current) => current?.teacher.id === teacher.id ? { ...current, teacher } : current)
+      }}
       onOpenCalendar={onOpenCalendar} onBack={() => setSelection(null)} onSessionExpired={onSessionExpired} />
   }
 
@@ -628,7 +685,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                         </td>
                         <td>{teacher.target_weekly_lessons ?? '—'}</td>
                         <td>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
-                        <td>{teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
+                        <td>{teacher.is_deputy_principal ? 'Müdür Yardımcısı' : teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
                         <td>
                           <div className="actions roster-row-actions">
                             <button className="secondary" type="button" aria-label={teacher.full_name + ' programı ve uygunluğu'}
@@ -640,6 +697,11 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                                 setNotice('')
                                 setSelection({ mode: 'edit', teacher })
                               }}>Düzenle</button>
+                              {canManageAccounts && teacher.username && <button className="secondary" type="button" onClick={(event) => {
+                                event.currentTarget.closest('details')?.removeAttribute('open')
+                                setNotice('')
+                                setSelection({ mode: 'username', teacher })
+                              }}>Kullanıcı Adını Değiştir</button>}
                               {canManageAccounts && teacher.username && <button className="secondary" type="button" onClick={(event) => {
                                 event.currentTarget.closest('details')?.removeAttribute('open')
                                 setNotice('')
@@ -661,6 +723,10 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
           {selection.mode === 'edit' ? (
             <TeacherEditForm key={selection.teacher.id} teacher={selection.teacher}
               onSaved={(teacher) => saved(teacher, ' bilgileri güncellendi.')} onCancel={() => setSelection(null)} />
+          ) : selection.mode === 'username' ? (
+            <TeacherUsernameForm key={selection.teacher.id} teacher={selection.teacher}
+              onSaved={(teacher) => saved(teacher, ' kullanıcı adı güncellendi.')} onCancel={() => setSelection(null)}
+              onSessionExpired={onSessionExpired} />
           ) : (
             <TeacherForm key={selection.mode + '/' + selection.teacher.id} teacher={selection.teacher}
               resetPassword={selection.mode === 'password'}
@@ -764,7 +830,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.1'
+const appVersion = '0.2'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -776,16 +842,29 @@ const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = 
   ] },
 ]
 
-function Brand({ onHome, isHome }: { onHome?: () => void; isHome: boolean }) {
+function pageHref(page: AdminPage) {
+  return page === 'home' ? '/' : `/?page=${page}`
+}
+
+function pageFromLocation(): AdminPage {
+  const requested = new URLSearchParams(window.location.search).get('page')
+  return managementNavigation.flatMap(({ pages }) => pages).find(([page]) => page === requested)?.[0] ?? 'home'
+}
+
+function canLeaveTeacherEditor(dirty: boolean) {
+  return !dirty || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?')
+}
+
+function Brand({ onHome, isHome }: { onHome?: (event: MouseEvent<HTMLAnchorElement>) => void; isHome: boolean }) {
   if (!onHome) return <span className="brand">Lise Planlama</span>
   return (
-    <button type="button" className="brand brand-home" aria-label="Lise Planlama Ana Ekran"
+    <a href={pageHref('home')} className="brand brand-home" aria-label="Lise Planlama Ana Ekran"
       aria-current={isHome ? 'page' : undefined} onClick={onHome}>
       <span className="brand-mark" aria-hidden="true">
         <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
       </span>
       Lise Planlama
-    </button>
+    </a>
   )
 }
 
@@ -795,12 +874,13 @@ function App() {
   const [startupError, setStartupError] = useState('')
   const [logoutError, setLogoutError] = useState('')
   const [loggingOut, setLoggingOut] = useState(false)
-  const [adminPage, setAdminPage] = useState<AdminPage>('home')
+  const [requestedPage, setRequestedPage] = useState(pageFromLocation)
   const [setupTermId, setSetupTermId] = useState<number | null>(null)
   const teacherDirty = useRef(false)
   const setTeacherDirty = useCallback((dirty: boolean) => { teacherDirty.current = dirty }, [])
   const canManageAccounts = account?.role === 'admin'
   const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
+  const adminPage = requestedPage === 'staff' && !canManageAccounts ? 'home' : requestedPage
   const handleExpired = useCallback(() => {
     setAccount(null)
   }, [])
@@ -820,7 +900,7 @@ function App() {
   }, [])
 
   async function logout() {
-    if (!canLeaveTeacherEditor()) return
+    if (!canLeaveTeacherEditor(teacherDirty.current)) return
     setLogoutError('')
     setLoggingOut(true)
     try {
@@ -833,14 +913,30 @@ function App() {
     }
   }
 
-  function canLeaveTeacherEditor() {
-    return !teacherDirty.current || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?')
-  }
+  useEffect(() => {
+    function restorePage() {
+      const next = pageFromLocation()
+      if (next !== requestedPage && !canLeaveTeacherEditor(teacherDirty.current)) {
+        window.history.pushState(null, '', pageHref(requestedPage))
+        return
+      }
+      setRequestedPage(next)
+    }
+    window.addEventListener('popstate', restorePage)
+    return () => window.removeEventListener('popstate', restorePage)
+  }, [requestedPage])
 
   function openPlanningPage(page: AdminPage, termId?: number) {
-    if (page !== adminPage && !canLeaveTeacherEditor()) return
+    if (page !== adminPage && !canLeaveTeacherEditor(teacherDirty.current)) return
     if (termId !== undefined) setSetupTermId(termId)
-    setAdminPage(page)
+    if (page !== pageFromLocation()) window.history.pushState(null, '', pageHref(page))
+    setRequestedPage(page)
+  }
+
+  function followPageLink(event: MouseEvent<HTMLAnchorElement>, page: AdminPage) {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    openPlanningPage(page)
   }
 
   const isHome = canPlan && adminPage === 'home'
@@ -864,7 +960,7 @@ function App() {
           <Login notice={loginNotice} onLogin={(signedIn) => {
             setStartupError('')
             setLoginNotice('')
-            setAdminPage('home')
+            setRequestedPage(pageFromLocation())
             setSetupTermId(null)
             setAccount(signedIn)
           }} />
@@ -872,14 +968,14 @@ function App() {
       ) : (
         <>
           <header className={canPlan ? `management-sidebar${isHome ? ' management-sidebar-home' : ''}` : 'topbar'}>
-            <Brand onHome={canPlan ? () => openPlanningPage('home') : undefined} isHome={isHome} />
+            <Brand onHome={canPlan ? (event) => followPageLink(event, 'home') : undefined} isHome={isHome} />
             {canPlan && (
               <nav className="management-nav" aria-label="Yönetim Menüleri">
                 {navigation.map(({ label, pages }) => <div className="management-nav-group" key={label}>
                   <span>{label}</span>
                   {pages.map(([page, title]) =>
-                    <button type="button" key={page} aria-current={adminPage === page ? 'page' : undefined}
-                      onClick={() => openPlanningPage(page)}>{title}</button>)}
+                    <a href={pageHref(page)} key={page} aria-current={adminPage === page ? 'page' : undefined}
+                      onClick={(event) => followPageLink(event, page)}>{title}</a>)}
                 </div>)}
               </nav>
             )}
@@ -895,9 +991,9 @@ function App() {
                     {navigation.map(({ label, pages }) => <section className="card management-home-group" key={label} aria-label={label}>
                       <h2>{label}</h2>
                       <ul>{pages.map(([page, title]) => <li key={page}>
-                        <button type="button" onClick={() => openPlanningPage(page)}>
+                        <a href={pageHref(page)} onClick={(event) => followPageLink(event, page)}>
                           {title}<span aria-hidden="true">›</span>
-                        </button>
+                        </a>
                       </li>)}</ul>
                     </section>)}
                   </div>
@@ -910,7 +1006,7 @@ function App() {
                   onOpenSections={(termId) => openPlanningPage('sections', termId)} />
               : adminPage === 'sections'
                 ? <Sections onSessionExpired={handleExpired} preferredTermId={setupTermId}
-                    onOpenCalendar={() => setAdminPage('calendar')} onOpenTeachers={(termId) => openPlanningPage('teachers', termId)} />
+                    onOpenCalendar={() => openPlanningPage('calendar')} onOpenTeachers={(termId) => openPlanningPage('teachers', termId)} />
                 : adminPage === 'duty'
                   ? <DutySettings onSessionExpired={handleExpired} />
                   : adminPage === 'timetable'
@@ -920,7 +1016,7 @@ function App() {
                       : adminPage === 'files'
                         ? <Files onSessionExpired={handleExpired} />
                         : adminPage === 'staff' && canManageAccounts
-                          ? <StaffAccounts onSessionExpired={handleExpired} />
+                          ? <StaffAccounts adminUsername={account.username} onAccountUpdated={setAccount} onSessionExpired={handleExpired} />
                           : <AdminPanel onSessionExpired={handleExpired} canManageAccounts={canManageAccounts}
                               preferredTermId={setupTermId} onTeacherTermChange={setSetupTermId}
                               onTeacherDirtyChange={setTeacherDirty} onOpenCalendar={() => openPlanningPage('calendar', setupTermId ?? undefined)}

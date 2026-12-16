@@ -191,19 +191,20 @@ function AvailabilityEditor({ teacherId, termId, onSessionExpired, onSaved, onSt
   )
 }
 
-export default function TeacherAvailability({ teacher, preferredTermId, onTermChange, onDirtyChange, onBack, onOpenCalendar, onSessionExpired }: {
+export default function TeacherAvailability({ teacher, preferredTermId, onTermChange, onDirtyChange, onBack, onOpenCalendar, onTeacherUpdated, onSessionExpired }: {
   teacher: Teacher
   preferredTermId: number | null
   onTermChange: (termId: number) => void
   onDirtyChange: (dirty: boolean) => void
   onBack: () => void
   onOpenCalendar: () => void
+  onTeacherUpdated: (teacher: Teacher) => void
   onSessionExpired: () => void
 }) {
   const [terms, setTerms] = useState<Term[] | null>(null)
   const [termId, setTermId] = useState(preferredTermId)
   const [availabilityVersion, setAvailabilityVersion] = useState(0)
-  const [activeTab, setActiveTab] = useState<'availability' | 'program'>('availability')
+  const [activeTab, setActiveTab] = useState<'availability' | 'program'>('program')
   const [availabilityState, setAvailabilityState] = useState<AvailabilityState>('loading')
   const [error, setError] = useState('')
 
@@ -261,9 +262,9 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
             <div className="actions roster-heading">
               <nav className="workspace-view-nav" aria-label="Öğretmen Planlama Bölümleri">
                 <button type="button"
-                  aria-pressed={activeTab === 'availability'} onClick={() => setActiveTab('availability')}>Uygunluk</button>
-                <button type="button"
                   aria-pressed={activeTab === 'program'} onClick={() => setActiveTab('program')}>Ders Programı</button>
+                <button type="button"
+                  aria-pressed={activeTab === 'availability'} onClick={() => setActiveTab('availability')}>Uygunluk</button>
               </nav>
             </div>
             {termId !== null && (
@@ -276,7 +277,7 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
                 </section>
                 <div hidden={activeTab !== 'program'}>
                   <TeacherPlanning key={termId} teacher={teacher} termId={termId} availabilityVersion={availabilityVersion}
-                    onSessionExpired={onSessionExpired} />
+                    onTeacherUpdated={onTeacherUpdated} onSessionExpired={onSessionExpired} />
                 </div>
               </>
             )}

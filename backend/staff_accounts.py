@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from accounts import (
     AdminPasswordConfirmation, AdminUser, Database, NewAccount,
     TEMPORARY_PASSWORD_LIFETIME, add_user, admin_access, app_request,
-    confirm_admin_password, duplicate_username,
+    UsernameUpdate, confirm_admin_password, duplicate_username, update_username,
 )
 from auth_guardrails import audit_auth_action
 from models import AuthSession, User
@@ -74,6 +74,18 @@ def create_staff(
     audit_auth_action(db, admin.id, "staff_account_created", 1)
     db.commit()
     response.headers["Cache-Control"] = "no-store"
+    return result
+
+
+@router.put("/{staff_id}/username", dependencies=app_request)
+def change_staff_username(
+    staff_id: int, data: UsernameUpdate, request: Request, admin: AdminUser, db: Database,
+) -> StaffAccount:
+    confirm_admin_password(db, request, admin, data.admin_password)
+    user = lock_staff(db, staff_id)
+    update_username(db, user, data.username, admin)
+    result = StaffAccount.model_validate(user)
+    db.commit()
     return result
 
 

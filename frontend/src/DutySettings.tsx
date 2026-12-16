@@ -12,6 +12,7 @@ type DutyDay = {
   start_time: string
   end_time: string
   deputy_principal: string | null
+  deputy_teacher_id: number | null
 }
 
 type DayDraft = DutyDay & { enabled: boolean }
@@ -39,20 +40,24 @@ function dayDrafts(days: DutyDay[]): DayDraft[] {
     const weekday = index + 1
     const saved = days.find((day) => day.weekday === weekday)
     return saved ? { ...saved, enabled: true } : {
-      weekday, start_time: '', end_time: '', deputy_principal: null, enabled: false,
+      weekday, start_time: '', end_time: '', deputy_principal: null, deputy_teacher_id: null, enabled: false,
     }
   })
 }
 
-function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps & {
+function DutyWeek({ path, initialDays, teachers, onSessionExpired, onSaved }: SessionProps & {
   path: string
   initialDays: DutyDay[]
+  teachers: Teacher[]
   onSaved: (days: DutyDay[]) => void
 }) {
   const [days, setDays] = useState(() => dayDrafts(initialDays))
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const { error, setError, report } = useDutyError(onSessionExpired)
+  const deputies = teachers.filter((teacher) => teacher.is_deputy_principal)
+    .sort((first, second) => first.full_name.localeCompare(second.full_name, 'tr'))
+  const deputyIds = new Set(deputies.map((teacher) => teacher.id))
 
   function changeDay(weekday: number, changes: Partial<DayDraft>) {
     setNotice('')
@@ -65,8 +70,12 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
     setNotice('')
     setError('')
     const data = days.filter((day) => day.enabled).map(({
-      weekday, start_time, end_time, deputy_principal,
-    }) => ({ weekday, start_time, end_time, deputy_principal }))
+      weekday, start_time, end_time, deputy_principal, deputy_teacher_id,
+    }) => ({
+      weekday, start_time, end_time,
+      deputy_principal: deputy_teacher_id === null ? deputy_principal : null,
+      deputy_teacher_id: deputy_teacher_id !== null && deputyIds.has(deputy_teacher_id) ? deputy_teacher_id : null,
+    }))
     try {
       const saved = await put<DutyDay[]>(path, { days: data })
       setDays(dayDrafts(saved))
@@ -83,6 +92,7 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
     <details className="card section-lessons duty-panel">
       <summary>Haftalık Nöbet Düzeni</summary>
       <p className="muted">Varsayılan düzen Pazartesi–Cuma 08:20–14:55. Günleri ve saatleri okulunuza göre değiştirebilirsiniz.</p>
+      {deputies.length === 0 && <p className="muted">Listede kimse yoksa Öğretmenler ekranında ilgili kişiyi Müdür Yardımcısı olarak işaretleyin.</p>}
       <form onSubmit={save}>
         <div className="availability-days">
           {days.map((day) => (
@@ -106,9 +116,18 @@ function DutyWeek({ path, initialDays, onSessionExpired, onSaved }: SessionProps
                   setDays((current) => current.map((target) => target.enabled && target.weekday !== day.weekday
                     ? { ...target, start_time: day.start_time, end_time: day.end_time } : target))
                 }}>Diğer Günlere Uygula</button>
-                <label>Nöbetçi müdür yardımcısı
-                  <input value={day.deputy_principal ?? ''} maxLength={120} placeholder="Ad soyad (isteğe bağlı)"
-                    onChange={(event) => changeDay(day.weekday, { deputy_principal: event.target.value })} />
+                <label>Nöbetçi Müdür Yardımcısı
+                  <select value={day.deputy_teacher_id === null ? (day.deputy_principal ? 'legacy' : '')
+                    : deputyIds.has(day.deputy_teacher_id) ? day.deputy_teacher_id : ''}
+                    onChange={(event) => changeDay(day.weekday, {
+                      deputy_teacher_id: event.target.value ? Number(event.target.value) : null,
+                      deputy_principal: null,
+                    })}>
+                    <option value="">Seçilmedi</option>
+                    {!day.deputy_teacher_id && day.deputy_principal &&
+                      <option value="legacy" disabled>{day.deputy_principal} (Önceki Kayıt)</option>}
+                    {deputies.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.full_name}</option>)}
+                  </select>
                 </label>
               </>}
             </fieldset>
@@ -315,6 +334,14 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
     return () => controller.abort()
   }, [path, report])
 
+  async function updateDutyStatus(teacher: Teacher) {
+    setSettings((current) => current ? { ...current, teachers: current.teachers.map((row) =>
+      row.id === teacher.id ? teacher : row) } : current)
+    const days = await api<DutyDay[]>(path + '/duty-days')
+    setSettings((current) => current ? { ...current, days } : current)
+    setSettingsVersion((version) => version + 1)
+  }
+
   return (
     <>
       {error && <p className="message error" role="alert">{error}</p>}
@@ -328,7 +355,7 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
             onClick={() => setView(id)}>{title}</button>)}
         </nav>
         <div className="duty-configuration" hidden={view !== 'settings'}>
-        <DutyWeek path={path + '/duty-days'} initialDays={settings.days} onSessionExpired={onSessionExpired}
+        <DutyWeek path={path + '/duty-days'} initialDays={settings.days} teachers={settings.teachers} onSessionExpired={onSessionExpired}
           onSaved={(days) => {
             setSettings((current) => current ? { ...current, days } : current)
             setSettingsVersion((version) => version + 1)
@@ -340,7 +367,7 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
           }} />
         </div>
         <WeeklyDutyPlanner term={term} dutyDays={settings.days} settingsVersion={settingsVersion}
-          onSessionExpired={onSessionExpired} view={view} />
+          onSessionExpired={onSessionExpired} onDutyStatusSaved={updateDutyStatus} view={view} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )

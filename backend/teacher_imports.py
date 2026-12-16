@@ -14,7 +14,7 @@ from accounts import (
 )
 from auth_guardrails import audit_auth_action
 from file_imports import read_upload
-from models import User
+from models import DEFAULT_TEACHER_WEEKLY_LIMIT, User
 from timetable_imports import safe_workbook
 
 
@@ -87,6 +87,8 @@ def parse_teacher_list(contents: bytes, db: Database) -> tuple[TeacherImportPrev
     for row, data in entries:
         if data is None:
             continue
+        if data.target_weekly_lessons is not None and data.target_weekly_lessons > DEFAULT_TEACHER_WEEKLY_LIMIT:
+            row.errors.append(f"Haftalık hedef, yeni öğretmenler için {DEFAULT_TEACHER_WEEKLY_LIMIT} saati aşamaz.")
         if counts[data.username] > 1:
             row.errors.append("Bu kullanıcı adı dosyada tekrarlanıyor.")
         if data.username in occupied:

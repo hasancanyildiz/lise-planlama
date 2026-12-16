@@ -1,7 +1,8 @@
 import WorkspaceHeading from './WorkspaceHeading'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, errorMessage, HttpError, post, remove } from './api'
+import { api, errorMessage, HttpError, post, put, remove } from './api'
+import type { Account } from './api'
 
 type StaffAccount = {
   id: number
@@ -11,9 +12,13 @@ type StaffAccount = {
 }
 
 type Credentials = StaffAccount & { temporary_password: string }
-type Action = { kind: 'create' } | { kind: 'reset' | 'disable' | 'delete'; account: StaffAccount }
+type Action = { kind: 'create' } | { kind: 'own-username' } | { kind: 'reset' | 'disable' | 'delete' | 'username'; account: StaffAccount }
 
-export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: () => void }) {
+export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessionExpired }: {
+  adminUsername: string
+  onAccountUpdated: (account: Account) => void
+  onSessionExpired: () => void
+}) {
   const [accounts, setAccounts] = useState<StaffAccount[]>([])
   const [action, setAction] = useState<Action>({ kind: 'create' })
   const [showForm, setShowForm] = useState(false)
@@ -65,6 +70,15 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
           account.id === action.account.id ? { ...account, disabled_at: new Date().toISOString() } : account,
         ))
         setNotice('Erişim kapatıldı. Açık oturumlar sonlandırıldı.')
+      } else if (action.kind === 'username' || action.kind === 'own-username') {
+        const body = { admin_password, username: values.get('username') }
+        if (action.kind === 'username') {
+          const updated = await put<StaffAccount>(path + '/' + action.account.id + '/username', body)
+          setAccounts((current) => current.map((account) => account.id === updated.id ? updated : account))
+        } else {
+          onAccountUpdated(await put<Account>('/api/auth/username', body))
+        }
+        setNotice('Kullanıcı adı güncellendi.')
       } else {
         const result = await post<Credentials>(action.kind === 'create' ? path : path + '/' + action.account.id + '/reset-password',
           action.kind === 'create'
@@ -88,7 +102,8 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
     }
   }
 
-  const title = action.kind === 'create' ? 'Yeni İdari Personel Hesabı'
+  const title = action.kind === 'username' || action.kind === 'own-username' ? 'Kullanıcı Adını Değiştir'
+    : action.kind === 'create' ? 'Yeni İdari Personel Hesabı'
     : action.kind === 'disable' ? 'Erişimi Kapat'
       : action.kind === 'delete' ? 'Hesabı Kalıcı Olarak Sil'
         : action.account.disabled_at ? 'Yeniden Etkinleştir' : 'Geçici Parola Oluştur'
@@ -99,6 +114,8 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
         description="Personel okul takvimini, ders ve nöbet programlarını ve boş dersleri kendi hesabından yönetebilir.">
         <button type="button" className="primary" disabled={pending} aria-expanded={showForm && action.kind === 'create'}
           onClick={() => choose({ kind: 'create' })}>+ Yeni İdari Personel Hesabı</button>
+        <button type="button" className="secondary" disabled={pending} aria-expanded={showForm && action.kind === 'own-username'}
+          onClick={() => choose({ kind: 'own-username' })}>Kendi Kullanıcı Adımı Değiştir</button>
       </WorkspaceHeading>
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
@@ -121,6 +138,8 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
               <tr key={account.id}>
                 <td>{account.display_name}</td><td>{account.username}</td><td>{account.disabled_at ? 'Erişim kapalı' : 'Etkin'}</td>
                 <td><div className="actions">
+                  <button className="secondary" type="button" disabled={pending}
+                    onClick={() => choose({ kind: 'username', account })}>Kullanıcı Adını Değiştir</button>
                   <button className="secondary" type="button" disabled={pending} onClick={() => choose({ kind: 'reset', account })}>
                     {account.disabled_at ? 'Yeniden etkinleştir' : 'Parolayı yenile'}
                   </button>
@@ -137,12 +156,16 @@ export default function StaffAccounts({ onSessionExpired }: { onSessionExpired: 
       </section>
       {showForm && <section className="card section-lessons">
         <h2>{title}</h2>
-        <form className="stack" key={action.kind === 'create' ? 'new' : action.kind + action.account.id}
+        <form className="stack" key={'account' in action ? action.kind + action.account.id : action.kind}
           onSubmit={(event) => void update(event)}>
           {action.kind === 'create' ? <>
             <label>Ad soyad<input name="display_name" maxLength={120} required /></label>
             <label>Kullanıcı adı<input name="username" minLength={3} maxLength={50} required /></label>
-          </> : <p>{action.account.display_name} · {action.account.username}</p>}
+          </> : 'account' in action ? <p>{action.account.display_name} · {action.account.username}</p> : null}
+          {(action.kind === 'username' || action.kind === 'own-username') &&
+            <label>Yeni Kullanıcı Adı<input name="username"
+              defaultValue={action.kind === 'username' ? action.account.username : adminUsername}
+              minLength={3} maxLength={50} required /></label>}
           <label>Kendi yönetici parolanız<input name="admin_password" type="password" autoComplete="current-password"
             maxLength={128} required /></label>
           {action.kind === 'delete' && <label className="checkbox-label">

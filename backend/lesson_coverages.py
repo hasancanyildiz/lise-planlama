@@ -102,7 +102,7 @@ class CoverageTeacherTotal(BaseModel):
     teacher_id: int
     full_name: str
     assignments: int
-    duty_status: Literal["on_roster", "no_published_duty", "exempt"]
+    duty_status: Literal["on_roster", "no_published_duty", "exempt", "deputy"]
 
 
 def publication_for_date(db: Database, term: SchoolTerm, lesson_date: date) -> TimetablePublication:
@@ -259,7 +259,10 @@ def available_for_coverage(
         LessonCoverage.start_time < coverage.end_time,
         LessonCoverage.end_time > coverage.start_time,
     )
-    remaining = teacher_ids - occupied - set(db.scalars(other_coverages)) - {coverage.original_teacher_id}
+    registered = set(db.scalars(select(Teacher.id).where(
+        Teacher.id.in_(teacher_ids), Teacher.deleted_at.is_(None), Teacher.is_deputy_principal.is_(False),
+    )))
+    remaining = registered - occupied - set(db.scalars(other_coverages)) - {coverage.original_teacher_id}
     if not remaining:
         return remaining
     weekday = coverage.lesson_date.isoweekday()
@@ -331,7 +334,7 @@ def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> l
     return [
         CoverageTeacherTotal(
             teacher_id=teacher.id, full_name=teacher.full_name, assignments=counts.get(teacher.id, 0),
-            duty_status="exempt" if teacher.duty_exempt else (
+            duty_status="deputy" if teacher.is_deputy_principal else "exempt" if teacher.duty_exempt else (
                 "on_roster" if teacher.id in assigned_duty else "no_published_duty"
             ),
         )

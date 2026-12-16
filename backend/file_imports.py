@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from accounts import Database, require_management, require_app_header
-from models import SchoolTerm, Section, SectionLesson, Teacher
+from models import DEFAULT_TEACHER_WEEKLY_LIMIT, SchoolTerm, Section, SectionLesson, Teacher
 from school_curriculum import school_lesson_key, school_lesson_name, school_section_key
 from teacher_workload import term_loads
 
@@ -501,7 +501,8 @@ def preview_workbook(
                 teacher_limit[ref] = 0
         else:
             ref = ("new", key)
-            teacher_limit[ref] = row.data["max_weekly_lessons"]
+            limit = row.data["max_weekly_lessons"]
+            teacher_limit[ref] = DEFAULT_TEACHER_WEEKLY_LIMIT if limit is None else limit
         teacher_ref_by_key[key] = ref
         teacher_row_for_ref[ref] = row
         teacher_name_for_ref[ref] = f'{row.data["name"]} ({row.data["branch"]})'
@@ -678,7 +679,7 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
                 branch=branch,
                 phone=clean_value(row, "Telefon") or None,
                 max_weekly_lessons=(int(clean_value(row, "Haftalık Ders Üst Sınırı") or "0")
-                                    if clean_value(row, "Haftalık Ders Üst Sınırı") else None),
+                                    if clean_value(row, "Haftalık Ders Üst Sınırı") else DEFAULT_TEACHER_WEEKLY_LIMIT),
                 duty_exempt=clean_value(row, "Nöbet Muaf").casefold() == "evet",
             )
             db.add(teacher)

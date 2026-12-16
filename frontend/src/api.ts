@@ -14,6 +14,7 @@ export type Teacher = {
   max_weekly_lessons: number | null
   target_weekly_lessons: number | null
   duty_exempt: boolean
+  is_deputy_principal: boolean
 }
 
 export type TeacherCredentials = Teacher & { temporary_password: string | null }

@@ -111,6 +111,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-totals-grid :is(td, th):not(:first-child) { text-align: center; }
 .duty-totals-grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 10rem; background: #fff; }
 .duty-totals-grid .duty-total-number small { display: block; color: var(--muted); }
+.duty-totals-grid td:nth-child(2) select { min-width: 10.5rem; }
 .duty-total-form { text-align: start; }
 .ui-status {
   align-self: center;
@@ -169,6 +170,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 }
 .management-sidebar .brand { display: flex; align-items: center; gap: 0.65rem; padding-inline: 0.4rem; }
 .brand-home {
+  text-decoration: none;
   border: 0;
   background: transparent;
   color: inherit;
@@ -211,7 +213,11 @@ button:disabled { cursor: wait; opacity: 0.65; }
   font-size: 0.9rem;
   font-weight: 800;
 }
-.management-nav button {
+.management-nav a {
+  display: flex;
+  align-items: center;
+  text-decoration: none;
+  font-weight: 650;
   min-height: 2.55rem;
   padding: 0.4rem 0.75rem;
   text-align: start;
@@ -221,8 +227,8 @@ button:disabled { cursor: wait; opacity: 0.65; }
   color: #40544c;
   font-size: 0.92rem;
 }
-.management-nav button:hover { background: #f2f6f3; }
-.management-nav button[aria-current] { background: #e4efe8; color: #184636; box-shadow: inset 3px 0 #37705b; }
+.management-nav a:hover { background: #f2f6f3; }
+.management-nav a[aria-current] { background: #e4efe8; color: #184636; box-shadow: inset 3px 0 #37705b; }
 .management-sidebar .topbar-account { margin-top: auto; padding: 0.75rem 0.4rem 0; border-top: 1px solid var(--line); }
 .sidebar-status { display: grid; gap: 0.2rem; justify-items: start; margin-top: -1.15rem; padding-inline: 0.4rem; font-size: 0.8rem; }
 .sidebar-status span:empty { display: none; }
@@ -248,7 +254,9 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .management-home-group { padding: clamp(1rem, 2.4vw, 1.5rem); }
 .management-home-group h2 { color: #245646; margin-bottom: 0.85rem; }
 .management-home-group ul { display: grid; gap: 0.45rem; list-style: none; margin: 0; padding: 0; }
-.management-home-group button {
+.management-home-group a {
+  text-decoration: none;
+  font-weight: 650;
   width: 100%;
   min-height: 2.85rem;
   display: flex;
@@ -262,8 +270,8 @@ button:disabled { cursor: wait; opacity: 0.65; }
   background: #f7faf8;
   color: #244c3e;
 }
-.management-home-group button:hover { border-color: #aac4b5; background: #eaf3ed; }
-.management-home-group button span { color: #447663; font-size: 1.4rem; line-height: 1; }
+.management-home-group a:hover { border-color: #aac4b5; background: #eaf3ed; }
+.management-home-group a span { color: #447663; font-size: 1.4rem; line-height: 1; }
 .management-version {
   grid-row: 3;
   justify-self: end;

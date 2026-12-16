@@ -97,7 +97,7 @@ class DutyInputs:
     def eligible_teachers(self) -> list[DutyTeacher]:
         return [
             DutyTeacher(id=teacher.id, full_name=teacher.full_name)
-            for teacher in self.teachers.values() if not teacher.duty_exempt
+            for teacher in self.teachers.values() if teacher.eligible_for_regular_duty
         ]
 
 
@@ -184,6 +184,8 @@ def destination_issue(
     target = f"{teacher_name} · {day.date:%d.%m.%Y} · {post.place_name}"
     if teacher is None:
         return f"{target}: öğretmen kaydı bulunamadı."
+    if teacher.is_deputy_principal:
+        return f"{target}: bu kişi yalnızca nöbetçi müdür yardımcısı olarak atanabilir."
     if teacher.duty_exempt:
         return f"{target}: öğretmen nöbetten muaf."
     if not term.start_date <= day.date <= term.end_date or day_rule is None or place is None:
@@ -243,6 +245,8 @@ def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) ->
     inputs = load_inputs(db, term_id)
     by_name = {}
     for teacher in inputs.teachers.values():
+        if teacher.is_deputy_principal:
+            continue
         by_name.setdefault(duty_name_key(teacher.full_name), []).append(teacher)
     reference_names = {name for days in reference["places"].values() for names in days for name in names}
     missing = sorted(name for name in reference_names if len(by_name.get(duty_name_key(name), [])) != 1)

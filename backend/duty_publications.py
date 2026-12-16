@@ -62,7 +62,9 @@ def latest_duty_publication(db: Database, term_id: int) -> DutyPublication | Non
 def personal_duty_week(week: DutyWeek, teacher_id: int) -> DutyWeek:
     own = week.model_copy(deep=True)
     for day in own.days:
-        day.deputy_principal = None
+        if day.cancelled or day.deputy_teacher_id != teacher_id:
+            day.deputy_principal = None
+            day.deputy_teacher_id = None
         for post in day.posts:
             post.teachers = [teacher for teacher in post.teachers if teacher.id == teacher_id and not day.cancelled]
     return own
@@ -118,8 +120,8 @@ def validate_publication(term: SchoolTerm, schedule: DutySchedule, inputs: DutyI
             day = days[current]
             if (
                 day.weekday != rule.weekday or day.cancelled != (current in cancelled)
-                or (day.start_time, day.end_time, day.deputy_principal)
-                != (rule.start_time, rule.end_time, rule.deputy_principal)
+                or (day.start_time, day.end_time, day.deputy_principal, day.deputy_teacher_id)
+                != (rule.start_time, rule.end_time, rule.deputy_principal, rule.deputy_teacher_id)
             ):
                 raise HTTPException(422, f"{current:%d.%m.%Y}: {stale}")
             posts = {post.place_id: post for post in day.posts}
@@ -228,6 +230,13 @@ def personal_duty_schedules(user: CurrentUser, db: Database, response: Response)
             for week in schedule.weeks for day in week.days for post in day.posts
             if not day.cancelled and any(teacher.id == teacher_id for teacher in post.teachers)
         ]
+        assignments.extend(
+            PersonalDuty(date=day.date, place_name="Nöbetçi Müdür Yardımcısı",
+                         start_time=day.start_time, end_time=day.end_time)
+            for week in schedule.weeks for day in week.days
+            if not day.cancelled and day.deputy_teacher_id == teacher_id
+        )
+        assignments.sort(key=lambda assignment: assignment.date)
         show_chart = bool(schedule.weeks) and (
             schedule.reference_week or schedule.published_week_start is not None or schedule.withdrawn_week_start is not None
         )

@@ -35,6 +35,7 @@ class ScheduledDay(BaseModel):
     start_time: time
     end_time: time
     deputy_principal: str | None
+    deputy_teacher_id: int | None = None
     posts: list[DutyPost]
     cancelled: bool = False
 
@@ -113,6 +114,8 @@ def duty_calendar(
                     "start_time": change.start_time,
                     "end_time": change.end_time,
                     "deputy_principal": change.deputy_principal,
+                    "deputy_teacher_id": rule.deputy_teacher_id
+                    if change.deputy_principal == rule.deputy_principal else None,
                 })
             monday = current - timedelta(days=current.weekday())
             weeks[monday].append((current, rule))

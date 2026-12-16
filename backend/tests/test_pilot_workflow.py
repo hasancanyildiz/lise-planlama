@@ -326,6 +326,96 @@ class PilotWorkflowTest(unittest.TestCase):
         self.request(admin, "POST", f"{staff_api}/{staff['id']}/disable", 204, json={"admin_password": PASSWORD})
         self.request(client, "GET", "/api/terms", 401)
 
+    def test_account_renames_and_teacher_workload(self):
+        admin = self.admin()
+        teacher = self.request(admin, "POST", "/api/teachers", 201, json={
+            "full_name": "Pilot Program Öğretmeni", "branch": "Matematik",
+            "username": "pilot-rename-teacher", "password": PASSWORD,
+        }).json()
+        teacher_path = f"/api/teachers/{teacher['id']}"
+        self.addCleanup(self.request, admin, "DELETE", teacher_path, 204)
+        staff = self.request(admin, "POST", "/api/staff-accounts", 201, json={
+            "display_name": "Pilot Program Personeli", "username": "pilot-rename-staff", "admin_password": PASSWORD,
+        }).json()
+        staff_path = f"/api/staff-accounts/{staff['id']}"
+        self.request(admin, "PUT", f"{teacher_path}/username", 409,
+                     json={"username": "pilot-rename-staff", "admin_password": PASSWORD})
+        renamed = self.request(admin, "PUT", f"{teacher_path}/username",
+                               json={"username": "pilot-renamed-teacher", "admin_password": PASSWORD}).json()
+        self.assertEqual(renamed["username"], "pilot-renamed-teacher")
+        teacher_client = self.client()
+        self.login(teacher_client, "pilot-rename-teacher", status=401)
+        self.login(teacher_client, "pilot-renamed-teacher")
+        self.request(teacher_client, "PUT", f"{teacher_path}/workload", 403,
+                     json={"target_weekly_lessons": 18, "max_weekly_lessons": 22})
+        self.request(admin, "PUT", f"{staff_path}/username",
+                     json={"username": "pilot-renamed-staff", "admin_password": PASSWORD})
+        staff_client = self.client()
+        self.login(staff_client, "pilot-rename-staff", staff["temporary_password"], status=401)
+        self.login(staff_client, "pilot-renamed-staff", staff["temporary_password"])
+        self.change_password(staff_client, staff["temporary_password"])
+        self.login(staff_client, "pilot-renamed-staff", NEW_PASSWORD)
+        self.request(staff_client, "PUT", f"{teacher_path}/username", 403,
+                     json={"username": "pilot-forbidden", "admin_password": PASSWORD})
+        self.request(staff_client, "PUT", f"{teacher_path}/workload", 422,
+                     json={"target_weekly_lessons": 24, "max_weekly_lessons": 22})
+        result = self.request(staff_client, "PUT", f"{teacher_path}/workload",
+                              json={"target_weekly_lessons": 18, "max_weekly_lessons": 22}).json()
+        self.assertEqual(result, {**renamed, "target_weekly_lessons": 18, "max_weekly_lessons": 22})
+        self.request(admin, "PUT", "/api/auth/username",
+                     json={"username": "pilot-renamed-admin", "admin_password": PASSWORD})
+        self.addCleanup(self.request, admin, "PUT", "/api/auth/username",
+                        json={"username": "pilot-admin", "admin_password": PASSWORD})
+        self.assertEqual(self.request(admin, "GET", "/api/auth/me").json()["username"], "pilot-renamed-admin")
+        self.login(self.client(), "pilot-admin", status=401)
+        self.login(self.client(), "pilot-renamed-admin")
+
+    def test_deputy_principal_has_only_a_deputy_duty(self):
+        admin = self.admin()
+        term = self.request(admin, "POST", "/api/terms", 201, json={
+            "name": "Pilot Müdür Yardımcısı", "start_date": MONDAY, "end_date": "2026-12-18",
+        }).json()
+        term_path = f"/api/terms/{term['id']}"
+        deputy = self.request(admin, "POST", "/api/teachers", 201, json={
+            "full_name": "Pilot Müdür Yardımcısı", "username": "pilot-deputy",
+            "branch": "Matematik", "target_weekly_lessons": 18, "password": PASSWORD, "is_deputy_principal": True,
+        }).json()
+        self.addCleanup(self.request, admin, "DELETE", f"/api/teachers/{deputy['id']}", 204)
+        self.assertEqual(deputy["max_weekly_lessons"], 30)
+        days_path = f"{term_path}/duty-days"
+        days = self.request(admin, "GET", days_path).json()
+        days[0]["deputy_teacher_id"] = 2_147_483_647
+        self.request(admin, "PUT", days_path, 422, json={"days": days})
+        days[0]["deputy_teacher_id"] = deputy["id"]
+        self.request(admin, "PUT", days_path, json={"days": days})
+        week_path = f"{term_path}/duty-weeks/{MONDAY}"
+        week = self.request(admin, "GET", week_path).json()["week"]
+        self.assertEqual(week["days"][0]["deputy_teacher_id"], deputy["id"])
+        self.assertEqual(week["days"][0]["deputy_principal"], deputy["full_name"])
+        proposed = self.request(admin, "POST", f"{week_path}/suggestions", json={"week": week}).json()["week"]
+        self.assertNotIn(deputy["id"], {teacher["id"] for day in proposed["days"]
+                                        for post in day["posts"] for teacher in post["teachers"]})
+        week["days"][0]["posts"][0]["teachers"] = [{"id": deputy["id"], "full_name": deputy["full_name"]}]
+        self.request(admin, "PUT", week_path, 422, json={"week": week})
+        week["days"][0]["posts"][0]["teachers"] = []
+        saved = self.request(admin, "PUT", week_path, json={"week": week}).json()["week"]
+        self.request(admin, "POST", f"{week_path}/publish", json={"edit_revision": saved["edit_revision"]})
+        client = self.client()
+        self.login(client, "pilot-deputy")
+        self.change_password(client)
+        self.login(client, "pilot-deputy", NEW_PASSWORD)
+        schedule = self.request(client, "GET", "/api/me/duty-schedules").json()[0]
+        self.assertEqual([duty["place_name"] for duty in schedule["assignments"]], ["Nöbetçi Müdür Yardımcısı"])
+        status_path = f"/api/teachers/{deputy['id']}/duty-status"
+        self.request(client, "PUT", status_path, 403, json={"status": "included"})
+        for status, roles in [("exempt", (True, False)), ("included", (False, False)), ("deputy", (False, True))]:
+            updated = self.request(admin, "PUT", status_path, json={"status": status}).json()
+            self.assertEqual((updated["duty_exempt"], updated["is_deputy_principal"]), roles)
+            totals = self.request(admin, "GET", f"{term_path}/duty-weeks/index").json()["totals"]
+            row = next(item for item in totals if item["teacher"]["id"] == deputy["id"])
+            self.assertEqual((row["duty_exempt"], row["is_deputy_principal"]), roles)
+            self.assertEqual(updated["max_weekly_lessons"], deputy["max_weekly_lessons"])
+
     def test_saved_duty_download_fits_long_teacher_names(self):
         names = [f"Pilot Öğretmen {index} Birden Fazla Uzun Soyadı" for index in range(4)]
         week = DutyWeek.model_validate({"starts_on": MONDAY, "partial": False, "days": [{

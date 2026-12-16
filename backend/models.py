@@ -24,6 +24,9 @@ class User(Base):
     temporary_password_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+DEFAULT_TEACHER_WEEKLY_LIMIT = 30
+
+
 class Teacher(Base):
     __tablename__ = "teachers"
     __table_args__ = (
@@ -42,9 +45,14 @@ class Teacher(Base):
     generated_password_token: Mapped[str | None] = mapped_column(String(255))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duty_exempt: Mapped[bool] = mapped_column(default=False, server_default=false())
+    is_deputy_principal: Mapped[bool] = mapped_column(default=False, server_default=false())
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"), unique=True
     )
+
+    @property
+    def eligible_for_regular_duty(self) -> bool:
+        return not (self.duty_exempt or self.is_deputy_principal)
 
 
 class AuthSession(Base):
@@ -227,6 +235,9 @@ class DutyDay(Base):
     start_time: Mapped[time] = mapped_column()
     end_time: Mapped[time] = mapped_column()
     deputy_principal: Mapped[str | None] = mapped_column(String(120))
+    deputy_teacher_id: Mapped[int | None] = mapped_column(
+        ForeignKey("teachers.id", name="fk_duty_days_deputy_teacher", ondelete="SET NULL")
+    )
 
 
 class DutyPlace(Base):

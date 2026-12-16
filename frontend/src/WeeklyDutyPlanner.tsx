@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove, uploadFile } from './api'
+import type { Teacher } from './api'
 import { formatSchoolDate, weekdays } from './calendarData'
 import type { Term } from './calendarData'
 import { DutyNotes, WeekTable } from './DutyDraft'
@@ -13,6 +14,7 @@ type Day = {
   start_time: string
   end_time: string
   deputy_principal: string | null
+  deputy_teacher_id: number | null
   cancelled: boolean
   posts: Post[]
 }
@@ -32,6 +34,7 @@ type RosterTotal = {
   published_assignments: number
   adjustment: number
   duty_exempt: boolean
+  is_deputy_principal: boolean
   places: PlaceTotal[]
 }
 type Index = {
@@ -43,6 +46,7 @@ type Index = {
 type RosterIssue = { day: string; place_id: number | null; place_name: string; teacher_name: string; message: string }
 type Preview = { week: Week; issues: string[]; unresolved: RosterIssue[] }
 type Candidate = { id: number; full_name: string; reason: string | null }
+type DutyStatus = 'included' | 'exempt' | 'deputy'
 
 function dateAfter(iso: string, offset: number) {
   const date = new Date(iso + 'T00:00:00Z')
@@ -63,11 +67,12 @@ function initialWeek(term: Term) {
   return mondayOf(today < term.start_date ? term.start_date : today > term.end_date ? term.end_date : today)
 }
 
-export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onSessionExpired, view }: {
+export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onSessionExpired, onDutyStatusSaved, view }: {
   term: Term
-  dutyDays: { weekday: number; deputy_principal: string | null }[]
+  dutyDays: { weekday: number; deputy_principal: string | null; deputy_teacher_id: number | null }[]
   settingsVersion: number
   onSessionExpired: () => void
+  onDutyStatusSaved: (teacher: Teacher) => Promise<void>
   view: 'schedule' | 'totals' | 'settings'
 }) {
   const [monday, setMonday] = useState(() => initialWeek(term))
@@ -144,15 +149,17 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     }
   }, [settingsVersion, pending, details, changed])
 
-  const deputies = new Map(dutyDays.map((day) => [day.weekday, day.deputy_principal]))
+  const deputies = new Map(dutyDays.map((day) => [day.weekday, day]))
   const deputiesChanged = week?.days.some((day) =>
-    !day.cancelled && day.deputy_principal !== (deputies.get(day.weekday) ?? null))
+    !day.cancelled && (day.deputy_principal !== (deputies.get(day.weekday)?.deputy_principal ?? null)
+      || day.deputy_teacher_id !== (deputies.get(day.weekday)?.deputy_teacher_id ?? null)))
   const placeNames = new Map(week?.days.flatMap((day) => day.posts.map((post) => [post.place_id, post.place_name] as const)))
   const missingCells = (week?.days ?? []).filter((day) => !day.cancelled).flatMap((day) =>
     day.posts.filter((post) => post.teachers.length < post.required_teachers).map((post) => ({
       day, post, count: post.required_teachers - post.teachers.length,
     })))
-  const hasAssignments = Boolean(week?.days.some((day) => !day.cancelled && day.posts.some((post) => post.teachers.length)))
+  const hasAssignments = Boolean(week?.days.some((day) => !day.cancelled &&
+    (day.deputy_teacher_id || day.posts.some((post) => post.teachers.length))))
   const selectedDay = week?.days.find((day) => day.date === activeCell?.day)
   const selectedPost = selectedDay?.posts.find((post) => post.place_id === activeCell?.placeId)
   const eligible = candidates.filter((candidate) => !candidate.reason)
@@ -160,10 +167,31 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
     .sort((first, second) => (totalOrder === 'desc' ? second.assignments - first.assignments
       : totalOrder === 'asc' ? first.assignments - second.assignments : 0)
       || first.teacher.full_name.localeCompare(second.teacher.full_name, 'tr'))
-  const exemptCount = index?.totals.filter((item) => item.duty_exempt).length ?? 0
+  const exemptCount = index?.totals.filter((item) => item.duty_exempt && !item.is_deputy_principal).length ?? 0
+  const deputyCount = index?.totals.filter((item) => item.is_deputy_principal).length ?? 0
   const totalPlaces = index?.totals[0]?.places ?? []
   const weekStatus = details?.published ? 'Yayında' : details?.saved ? 'Taslak Kaydedildi' : 'Taslak Yok'
   const unpublishedChanges = details?.published && details.saved && (!details.published_matches || deputiesChanged)
+
+  async function saveDutyStatus(item: RosterTotal, status: DutyStatus) {
+    if (totalsPending) return
+    setTotalsPending(true)
+    setTotalsError('')
+    setTotalsNotice('')
+    try {
+      const updated = await put<Teacher>(`/api/teachers/${item.teacher.id}/duty-status`, { status })
+      setIndex((current) => current ? { ...current, totals: current.totals.map((row) =>
+        row.teacher.id === updated.id ? { ...row, duty_exempt: updated.duty_exempt,
+          is_deputy_principal: updated.is_deputy_principal } : row) } : current)
+      setTotalsNotice(`${updated.full_name} · Nöbet durumu kaydedildi.`)
+      await onDutyStatusSaved(updated)
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setTotalsError(errorMessage(failure))
+    } finally {
+      setTotalsPending(false)
+    }
+  }
 
   async function saveDutyTotal(item: RosterTotal, total: number | null, place?: PlaceTotal) {
     if (totalsPending) return
@@ -587,7 +615,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
           <tbody>
             <tr><th scope="row">Nöbetçi müdür yardımcısı<br /><small className="muted">Haftalık nöbet düzeninden</small></th>
               {week.days.map((day) => <td key={day.date}>
-              {day.cancelled ? '—' : deputies.get(day.weekday) ?? '—'}
+              {day.cancelled ? '—' : deputies.get(day.weekday)?.deputy_principal ?? '—'}
             </td>)}</tr>
             {[...placeNames].map(([id, name]) => <tr key={id}><th scope="row">{name}</th>{week.days.map((day) => {
               const cell = day.posts.find((post) => post.place_id === id)
@@ -649,10 +677,10 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
       <h2 id="duty-totals-heading">Öğretmen Nöbet Sayıları</h2>
       {!index && <p role={error ? 'alert' : 'status'}>{error || 'Nöbet sayıları yükleniyor…'}</p>}
       {index && <>
-      <p><strong>{index.totals.length} Öğretmen · {index.totals.length - exemptCount} Nöbete Dahil · {exemptCount} Muaf</strong></p>
+      <p><strong>{index.totals.length} Öğretmen · {index.totals.length - exemptCount - deputyCount} Nöbete Dahil · {exemptCount} Muaf · {deputyCount} Müdür Yardımcısı</strong></p>
       <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
         Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
-      <p className="muted">Muafiyet için Öğretmenler → İşlemler → Düzenle → Nöbetten Muaf seçeneğini kullanın.</p>
+      <p className="muted">Nöbet durumu seçildiğinde kaydedilir. Bu ayar tüm dönemlerde geçerlidir.</p>
       <DutyCountImport path={base + '/totals'} onSessionExpired={onSessionExpired} onSaved={refreshRecords} />
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
@@ -675,7 +703,13 @@ export default function WeeklyDutyPlanner({ term, dutyDays, settingsVersion, onS
           const place = item.places.find((row) => row.place_id === editing?.placeId)
           return <tr key={item.teacher.id}>
           <th scope="row">{item.teacher.full_name}</th>
-          <td>{item.duty_exempt ? 'Muaf' : 'Dahil'}</td>
+          <td><select aria-label={item.teacher.full_name + ' nöbet durumu'} disabled={totalsPending}
+            value={item.is_deputy_principal ? 'deputy' : item.duty_exempt ? 'exempt' : 'included'}
+            onChange={(event) => void saveDutyStatus(item, event.target.value as DutyStatus)}>
+            <option value="included">Dahil</option>
+            <option value="exempt">Muaf</option>
+            <option value="deputy">Müdür Yardımcısı</option>
+          </select></td>
           {totalPlaces.map(({ place_id }) => {
             const count = item.places.find((row) => row.place_id === place_id)
             return <td key={place_id} className="duty-total-number">

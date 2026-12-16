@@ -450,7 +450,7 @@ export default function DutyDraft({ termPath, teachers, onSessionExpired, onRefe
           </label>
           <WeekTable key={week.starts_on + '/' + draft.revision} week={week} pending={pending !== null}
             allowReplacement={draft.reference_week}
-            teachers={teachers.filter((teacher) => !teacher.duty_exempt)}
+            teachers={teachers.filter((teacher) => !teacher.duty_exempt && !teacher.is_deputy_principal)}
             onAssign={(assignment, teacherId, other) => {
               const context = { week_start: week.starts_on, revision: draft.revision }
               void update('assign',

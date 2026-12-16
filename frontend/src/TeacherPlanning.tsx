@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, errorMessage, HttpError, put } from './api'
 import type { Teacher } from './api'
 import { weekdays } from './calendarData'
@@ -41,16 +41,18 @@ function matchesBranch(branch: string, lesson: string) {
     .some((word) => name.split(' ').includes(word))
 }
 
-export default function TeacherPlanning({ teacher, termId, availabilityVersion, onSessionExpired }: {
+export default function TeacherPlanning({ teacher, termId, availabilityVersion, onTeacherUpdated, onSessionExpired }: {
   teacher: Teacher
   termId: number
   availabilityVersion: number
+  onTeacherUpdated: (teacher: Teacher) => void
   onSessionExpired: () => void
 }) {
   const [view, setView] = useState<PlanningView | null>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [editingWorkload, setEditingWorkload] = useState(false)
   const [allSubjects, setAllSubjects] = useState(false)
   const [sectionId, setSectionId] = useState('')
   const [lessonId, setLessonId] = useState('')
@@ -100,6 +102,21 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
   const preferredDaysOff = new Set(view?.preferred_days_off)
   const assignedHours = assigned.reduce((sum, lesson) => sum + lesson.weekly_hours, 0)
   const placedHours = assigned.reduce((sum, lesson) => sum + lesson.placed_hours, 0)
+
+  function saveWorkload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    const target = fields.get('target')
+    const limit = fields.get('limit')
+    void act(async () => {
+      onTeacherUpdated(await put<Teacher>(`/api/teachers/${teacher.id}/workload`, {
+        target_weekly_lessons: target === '' ? null : Number(target),
+        max_weekly_lessons: limit === '' ? null : Number(limit),
+      }))
+      setEditingWorkload(false)
+      setNotice('Haftalık ders hedefi ve sınırı kaydedildi.')
+    })
+  }
 
   function changeAssignment(lesson: Lesson, remove = false) {
     const ids = remove ? lesson.teacher_ids.filter((id) => id !== teacher.id) : [...lesson.teacher_ids, teacher.id]
@@ -158,6 +175,28 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
       </div>
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
+      <div className="actions">
+        <span>Haftalık hedef <strong>{teacher.target_weekly_lessons ?? 'Belirlenmedi'}</strong></span>
+        <span>Haftalık sınır <strong>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</strong></span>
+        <button type="button" className="secondary" disabled={pending} aria-expanded={editingWorkload}
+          aria-controls={editingWorkload ? 'teacher-program-workload' : undefined}
+          onClick={() => setEditingWorkload((open) => !open)}>Hedef Ve Sınırı Düzenle</button>
+      </div>
+      {editingWorkload && <form id="teacher-program-workload" className="stack" onSubmit={saveWorkload}>
+        <div className="actions">
+          <label>Haftalık Hedef Ders Saati
+            <input name="target" type="number" min={0} max={2_147_483_647} step={1} defaultValue={teacher.target_weekly_lessons ?? ''} />
+          </label>
+          <label>Haftalık Ders Sınırı
+            <input name="limit" type="number" min={0} max={2_147_483_647} step={1} defaultValue={teacher.max_weekly_lessons ?? ''} />
+          </label>
+        </div>
+        <small className="muted">Boş bıraktığınız alan için değer tanımlanmaz. 0 sınırı ders atamayı engeller.</small>
+        <div className="actions">
+          <button type="submit" className="primary" disabled={pending}>Hedef Ve Sınırı Kaydet</button>
+          <button type="button" className="secondary" disabled={pending} onClick={() => setEditingWorkload(false)}>Vazgeç</button>
+        </div>
+      </form>}
       {!view ? (!error && <p role="status">Program yükleniyor…</p>) : <>
         <p className="teacher-program-summary">Atanan {assignedHours} Saat · Yerleştirilen {placedHours} Saat · Kalan {assignedHours - placedHours} Saat</p>
         {assigned.length > 0 ? <details className="roster-disclosure">

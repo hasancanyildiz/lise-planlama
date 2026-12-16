@@ -78,6 +78,7 @@ class DutyRosterTotal(DutyTotal):
     published_assignments: int
     adjustment: int
     duty_exempt: bool
+    is_deputy_principal: bool = False
     places: list[DutyPlaceTotal]
 
 
@@ -149,7 +150,7 @@ def adjusted_roster_totals(db: Database, term_id: int, weeks: list[DutyWeek], in
             teacher=DutyTeacher(id=teacher.id, full_name=teacher.full_name),
             published_assignments=sum(place.published_assignments for place in places),
             adjustment=delta, assignments=max(0, sum(place.assignments for place in places) + delta),
-            duty_exempt=teacher.duty_exempt, places=places,
+            duty_exempt=teacher.duty_exempt, is_deputy_principal=teacher.is_deputy_principal, places=places,
         ))
     return totals
 
@@ -166,7 +167,7 @@ def blank_week(term: SchoolTerm, monday: date, inputs: DutyInputs) -> DutyWeek:
     dates = [(monday + timedelta(days=day - 1), rule) for day, rule in sorted(rules.items())]
     days = [
         ScheduledDay(date=current, weekday=rule.weekday, start_time=rule.start_time, end_time=rule.end_time,
-                     deputy_principal=rule.deputy_principal, posts=[
+                     deputy_principal=rule.deputy_principal, deputy_teacher_id=rule.deputy_teacher_id, posts=[
                          DutyPost(place_id=place.id, place_name=place.name, teachers=[],
                                   required_teachers=place.required_teachers)
                          for place in inputs.places
@@ -193,9 +194,9 @@ def editable_week(db: Database, term: SchoolTerm, monday: date, draft: DutySched
     result = saved.model_copy(deep=True)
     result.duty_notes = result.duty_notes or draft.duty_notes
     counts = {place.id: place.required_teachers for place in inputs.places}
-    deputies = {rule.weekday: rule.deputy_principal for rule in inputs.days}
+    deputies = {rule.weekday: (rule.deputy_principal, rule.deputy_teacher_id) for rule in inputs.days}
     for day in result.days:
-        day.deputy_principal = None if day.cancelled else deputies.get(day.weekday)
+        day.deputy_principal, day.deputy_teacher_id = (None, None) if day.cancelled else deputies.get(day.weekday, (None, None))
         for post in day.posts:
             if post.required_teachers is None:
                 post.required_teachers = ((len(post.teachers) or counts.get(post.place_id, 1)) if draft.reference_week
@@ -226,6 +227,7 @@ def week_with_current_settings(term: SchoolTerm, monday: date,
         if day.date in cancelled:
             day.cancelled = True
             day.deputy_principal = None
+            day.deputy_teacher_id = None
     return result
 
 
@@ -504,6 +506,7 @@ def week_candidates(term_id: int, monday: date, data: CandidateRequest, db: Data
                       reason="Bu hafta zaten nöbeti var." if teacher.id in assigned
                       else assignment_issue(teacher, day, post, term, inputs))
         for teacher in inputs.teachers.values()
+        if not teacher.is_deputy_principal
     ]
 
 
@@ -539,7 +542,7 @@ def suggest_assignments(
 ) -> WeekPreview:
     assigned = {teacher.id for day in week.days for post in day.posts for teacher in post.teachers}
     teachers = sorted(
-        (teacher for teacher in inputs.teachers.values() if teacher.id not in assigned and not teacher.duty_exempt),
+        (teacher for teacher in inputs.teachers.values() if teacher.id not in assigned and teacher.eligible_for_regular_duty),
         key=lambda teacher: (duty_name_key(teacher.full_name), teacher.id),
     )
     cells = [(day, post, (post.required_teachers or 0) - len(post.teachers))
@@ -634,7 +637,8 @@ def publish_week(term_id: int, monday: date, data: PublishWeek, db: Database) ->
     if not exists or row is None or data.edit_revision != week.edit_revision:
         raise HTTPException(409, "Yayımlamadan önce haftanın güncel taslağını kaydedin.")
     week = validate_week(term, week, week, inputs)
-    if not any(post.teachers for day in week.days if not day.cancelled for post in day.posts):
+    if not any(day.deputy_teacher_id is not None or any(post.teachers for post in day.posts)
+               for day in week.days if not day.cancelled):
         raise HTTPException(422, "Yayımlamak için en az bir nöbetçi öğretmen atayın.")
     rows = publications(db, term_id)
     published = published_weeks(rows)

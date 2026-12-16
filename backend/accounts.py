@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, load_only
 
 from auth_guardrails import audit_auth_action, limit_auth_attempt
 from database import PRODUCTION, get_db
-from models import AuthSession, LessonCoverage, SectionLesson, Teacher, User
+from models import DEFAULT_TEACHER_WEEKLY_LIMIT, AuthSession, LessonCoverage, SectionLesson, Teacher, User
 from security import hash_password, verify_password
 from teacher_workload import check_teacher_limit
 
@@ -52,10 +52,15 @@ class NewTeacher(TeacherAccountInput):
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None
     target_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
     max_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
+    is_deputy_principal: bool = False
 
 
 class AdminPasswordConfirmation(BaseModel):
     admin_password: SecretStr = Field(min_length=1, max_length=128)
+
+
+class UsernameUpdate(AdminPasswordConfirmation):
+    username: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=50)]
 
 
 class ResetTeacherPassword(AdminPasswordConfirmation):
@@ -83,13 +88,19 @@ class TeacherView(BaseModel):
     max_weekly_lessons: int | None
     target_weekly_lessons: int | None
     duty_exempt: bool
+    is_deputy_principal: bool
 
 
 class TeacherCredentials(TeacherView):
     temporary_password: str | None
 
 
-class TeacherUpdate(BaseModel):
+class TeacherWorkloadUpdate(BaseModel):
+    max_weekly_lessons: int | None = Field(ge=0, le=2_147_483_647)
+    target_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
+
+
+class TeacherUpdate(TeacherWorkloadUpdate):
     full_name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
     ]
@@ -97,9 +108,12 @@ class TeacherUpdate(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
     ]
     phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None
-    max_weekly_lessons: int | None = Field(ge=0, le=2_147_483_647)
-    target_weekly_lessons: int | None = Field(default=None, ge=0, le=2_147_483_647)
     duty_exempt: bool
+    is_deputy_principal: bool | None = None
+
+
+class TeacherDutyStatusUpdate(BaseModel):
+    status: Literal["included", "exempt", "deputy"]
 
 def require_app_header(
     x_lise_request: Annotated[str | None, Header()] = None,
@@ -281,6 +295,7 @@ def teacher_view(teacher: Teacher, username: str | None) -> TeacherView:
         max_weekly_lessons=teacher.max_weekly_lessons,
         target_weekly_lessons=teacher.target_weekly_lessons,
         duty_exempt=teacher.duty_exempt,
+        is_deputy_principal=teacher.is_deputy_principal,
     )
 
 
@@ -295,7 +310,7 @@ def teacher_profiles(db: Database, *, in_trash: bool = False) -> list[TeacherVie
         select(Teacher, User.username)
         .options(load_only(
             Teacher.id, Teacher.full_name, Teacher.branch, Teacher.phone,
-            Teacher.max_weekly_lessons, Teacher.target_weekly_lessons, Teacher.duty_exempt,
+            Teacher.max_weekly_lessons, Teacher.target_weekly_lessons, Teacher.duty_exempt, Teacher.is_deputy_principal,
             raiseload=True,
         ))
         .outerjoin(User, Teacher.user_id == User.id)
@@ -318,6 +333,30 @@ def add_user(db: Session, data: NewAccount, role: AccountRole) -> User:
 
 def duplicate_username(error: IntegrityError) -> bool:
     return getattr(error.orig, "sqlstate", None) == "23505"
+
+
+def update_username(db: Session, user: User, username: str, actor: User) -> None:
+    if user.username == username:
+        return
+    user.username = username
+    try:
+        db.flush()
+    except IntegrityError as error:
+        db.rollback()
+        if duplicate_username(error):
+            raise HTTPException(409, "Bu kullanıcı adı zaten kullanılıyor.") from error
+        raise
+    audit_auth_action(db, actor.id, f"{user.role}_username_updated", 1)
+
+
+@router.put("/auth/username", dependencies=app_request)
+def update_admin_username(data: UsernameUpdate, request: Request, admin: AdminUser, db: Database) -> AccountView:
+    confirm_admin_password(db, request, admin, data.admin_password)
+    db.refresh(admin, with_for_update=True)
+    update_username(db, admin, data.username, admin)
+    result = account_view(admin, db)
+    db.commit()
+    return result
 
 
 def add_teacher_user(db: Session, data: NewAccount) -> User:
@@ -407,7 +446,7 @@ def validate_target(target: int | None, limit: int | None) -> None:
 
 
 def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherView:
-    limit = data.max_weekly_lessons if data.max_weekly_lessons is not None else data.target_weekly_lessons
+    limit = data.max_weekly_lessons if data.max_weekly_lessons is not None else DEFAULT_TEACHER_WEEKLY_LIMIT
     validate_target(data.target_weekly_lessons, limit)
     user, generated = provision_teacher_user(db, data)
     teacher = Teacher(
@@ -416,6 +455,7 @@ def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherView:
         phone=data.phone or None,
         target_weekly_lessons=data.target_weekly_lessons,
         max_weekly_lessons=limit,
+        is_deputy_principal=data.is_deputy_principal,
         generated_password_token=encrypted_teacher_password(generated),
         user_id=user.id,
     )
@@ -521,26 +561,66 @@ def reset_all_teacher_passwords(
 def update_teacher(
     teacher_id: int, data: TeacherUpdate, db: Database
 ) -> TeacherView:
-    teacher = db.get(Teacher, teacher_id, with_for_update=True)
-
-    if teacher is None or teacher.deleted_at is not None:
-        raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
-
-    target = data.target_weekly_lessons if "target_weekly_lessons" in data.model_fields_set else teacher.target_weekly_lessons
-    validate_target(target, data.max_weekly_lessons)
-    check_teacher_limit(db, teacher_id, data.max_weekly_lessons)
+    teacher = lock_active_teacher(db, teacher_id)
+    apply_teacher_workload(db, teacher, data)
     teacher.full_name = data.full_name
     teacher.branch = data.branch
     teacher.phone = data.phone or None
+    teacher.duty_exempt = data.duty_exempt
+    if data.is_deputy_principal is not None:
+        teacher.is_deputy_principal = data.is_deputy_principal
+
+    return save_teacher_profile(db, teacher)
+
+
+def lock_active_teacher(db: Session, teacher_id: int) -> Teacher:
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+    if teacher is None or teacher.deleted_at is not None:
+        raise HTTPException(404, "Öğretmen bulunamadı.")
+    return teacher
+
+
+def apply_teacher_workload(db: Session, teacher: Teacher, data: TeacherWorkloadUpdate) -> None:
+    target = data.target_weekly_lessons if "target_weekly_lessons" in data.model_fields_set else teacher.target_weekly_lessons
+    validate_target(target, data.max_weekly_lessons)
+    check_teacher_limit(db, teacher.id, data.max_weekly_lessons)
     teacher.max_weekly_lessons = data.max_weekly_lessons
     teacher.target_weekly_lessons = target
-    teacher.duty_exempt = data.duty_exempt
 
-    db.commit()
-    db.refresh(teacher)
 
+def save_teacher_profile(db: Session, teacher: Teacher) -> TeacherView:
     user = db.get(User, teacher.user_id) if teacher.user_id is not None else None
-    return teacher_view(teacher, user.username if user is not None else None)
+    result = teacher_view(teacher, user.username if user is not None else None)
+    db.commit()
+    return result
+
+
+@router.put("/teachers/{teacher_id}/workload", dependencies=management_access + app_request)
+def update_teacher_workload(teacher_id: int, data: TeacherWorkloadUpdate, db: Database) -> TeacherView:
+    teacher = lock_active_teacher(db, teacher_id)
+    apply_teacher_workload(db, teacher, data)
+    return save_teacher_profile(db, teacher)
+
+
+@router.put("/teachers/{teacher_id}/duty-status", dependencies=management_access + app_request)
+def update_teacher_duty_status(teacher_id: int, data: TeacherDutyStatusUpdate, db: Database) -> TeacherView:
+    teacher = lock_active_teacher(db, teacher_id)
+    teacher.duty_exempt = data.status == "exempt"
+    teacher.is_deputy_principal = data.status == "deputy"
+    return save_teacher_profile(db, teacher)
+
+
+@router.put("/teachers/{teacher_id}/username", dependencies=app_request)
+def update_teacher_username(
+    teacher_id: int, data: UsernameUpdate, request: Request, admin: AdminUser, db: Database,
+) -> TeacherView:
+    confirm_admin_password(db, request, admin, data.admin_password)
+    teacher = lock_active_teacher(db, teacher_id)
+    user = db.get(User, teacher.user_id, with_for_update=True) if teacher.user_id is not None else None
+    if user is None or user.role != "teacher":
+        raise HTTPException(404, "Öğretmenin giriş hesabı bulunamadı.")
+    update_username(db, user, data.username, admin)
+    return save_teacher_profile(db, teacher)
 
 
 @router.get("/teachers/trash", dependencies=admin_access)

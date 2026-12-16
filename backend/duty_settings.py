@@ -22,6 +22,7 @@ class DutyDayInput(BaseModel):
     deputy_principal: Annotated[
         str, StringConstraints(strip_whitespace=True, max_length=120)
     ] | None = None
+    deputy_teacher_id: int | None = Field(default=None, gt=0)
 
 
 class DutyWeekInput(BaseModel):
@@ -59,7 +60,17 @@ def read_place(place: DutyPlace, excluded_ids: list[int]) -> DutyPlaceRead:
 def list_days(term_id: int, db: Database) -> list[DutyDayInput]:
     get_term(db, term_id)
     query = select(DutyDay).where(DutyDay.term_id == term_id).order_by(DutyDay.weekday)
-    return [DutyDayInput.model_validate(day) for day in db.scalars(query)] or default_duty_days()
+    days = list(db.scalars(query))
+    ids = {day.deputy_teacher_id for day in days if day.deputy_teacher_id is not None}
+    names = dict(db.execute(select(Teacher.id, Teacher.full_name).where(
+        Teacher.id.in_(ids), Teacher.deleted_at.is_(None), Teacher.is_deputy_principal.is_(True),
+    )).all()) if ids else {}
+    return [
+        DutyDayInput(weekday=day.weekday, start_time=day.start_time, end_time=day.end_time,
+                     deputy_teacher_id=day.deputy_teacher_id if day.deputy_teacher_id in names else None,
+                     deputy_principal=names.get(day.deputy_teacher_id, day.deputy_principal))
+        for day in days
+    ] or default_duty_days()
 
 
 @router.put("/{term_id}/duty-days", dependencies=write_access)
@@ -80,6 +91,18 @@ def save_days(term_id: int, data: DutyWeekInput, db: Database) -> list[DutyDayIn
     get_term(db, term_id, lock=True)
     query = select(DutyDay).where(DutyDay.term_id == term_id)
     existing = {day.weekday: day for day in db.scalars(query)}
+    ids = {day.deputy_teacher_id for day in requested.values() if day.deputy_teacher_id is not None}
+    deputies = set(db.scalars(select(Teacher.id).where(
+        Teacher.id.in_(ids), Teacher.deleted_at.is_(None), Teacher.is_deputy_principal.is_(True),
+    ).order_by(Teacher.id).with_for_update(read=True))) if ids else set()
+    for weekday, day in requested.items():
+        if day.deputy_teacher_id is not None and day.deputy_teacher_id not in deputies:
+            raise HTTPException(422, f"{weekdays[weekday - 1]} için müdür yardımcısı olarak işaretlenmiş bir kişi seçin.")
+        previous = existing.get(weekday)
+        if day.deputy_teacher_id is not None:
+            day.deputy_principal = None
+        elif day.deputy_principal and (previous is None or previous.deputy_principal != day.deputy_principal):
+            raise HTTPException(422, f"{weekdays[weekday - 1]} için listeden bir müdür yardımcısı seçin.")
     for weekday in existing.keys() - requested.keys():
         db.delete(existing[weekday])
     for weekday, day in requested.items():
@@ -90,8 +113,11 @@ def save_days(term_id: int, data: DutyWeekInput, db: Database) -> list[DutyDayIn
             saved.start_time = day.start_time
             saved.end_time = day.end_time
             saved.deputy_principal = day.deputy_principal
+            saved.deputy_teacher_id = day.deputy_teacher_id
+    db.flush()
+    result = list_days(term_id, db)
     db.commit()
-    return [requested[weekday] for weekday in sorted(requested)] or default_duty_days()
+    return result
 
 
 @router.get("/{term_id}/duty-places")

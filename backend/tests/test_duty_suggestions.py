@@ -1,9 +1,9 @@
 import unittest
 from datetime import date, time, timedelta
 
-from duty_drafts import DutyInputs
+from duty_drafts import DutyInputs, solve
 from duty_settings import DutyDayInput, DutyPlaceRead
-from duty_solver import DutyAssignment, DutyPost, DutyTeacher, DutyWeek, ScheduledDay, build_schedule
+from duty_solver import DutyAssignment, DutyPost, DutyTeacher, DutyWeek, ScheduledDay
 from duty_weeks import DutyPlaceTotal, DutyRosterTotal, suggest_assignments
 from models import SchoolTerm, Teacher
 
@@ -88,9 +88,11 @@ class DutySuggestionTest(unittest.TestCase):
 
     def test_solver_fills_the_exact_requirement_for_each_weekday(self):
         yard = self.inputs.places[0].model_copy(update={"weekday_requirements": {1: 2, 2: 0}})
-        days = [DutyDayInput(weekday=day, start_time=time(8, 20), end_time=time(14, 55)) for day in (1, 2, 3)]
-        teachers = self.inputs.eligible_teachers()
-        schedule = build_schedule(MONDAY, MONDAY + timedelta(days=2), days, [yard], teachers, set(), set())
+        self.inputs.days = [DutyDayInput(weekday=day, start_time=time(8, 20), end_time=time(14, 55)) for day in (1, 2, 3)]
+        self.inputs.places = [yard]
+        self.inputs.allowed_days = {1: {3}}
+        schedule = solve(MONDAY, MONDAY + timedelta(days=2), self.inputs)
         posts = [day.posts[0] for day in schedule.weeks[0].days]
         self.assertEqual([post.required_teachers for post in posts], [2, 0, 1])
         self.assertEqual([len(post.teachers) for post in posts], [2, 0, 1])
+        self.assertEqual([teacher.id for teacher in posts[2].teachers], [1])

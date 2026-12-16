@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from openpyxl import Workbook
@@ -15,10 +16,10 @@ from accounts import Database, require_management, require_app_header
 from duty_count_imports import read_duty_count_rows
 from duty_drafts import REFERENCE_PATH, DutyInputs, destination_issue, duty_name_key, load_inputs, save_draft
 from duty_publications import PublicationInfo, publication_info
-from duty_settings import DutyDayInput
+from duty_settings import DutyDayInput, list_days
 from duty_solver import DutyAssignment, DutyPost, DutySchedule, DutyTeacher, DutyTotal, DutyWeek, ScheduledDay
 from file_imports import read_upload
-from models import DutyCountAdjustment, DutyDraft, DutyPublication, SchoolTerm
+from models import DutyCountAdjustment, DutyDraft, DutyPublication, SchoolTerm, Teacher, TeacherDutyWeekday
 from school_calendar import duty_place_order, get_term, weekdays
 from spreadsheet_layout import wrapped_row_height
 from timetable_imports import safe_workbook
@@ -79,6 +80,7 @@ class DutyRosterTotal(DutyTotal):
     adjustment: int
     duty_exempt: bool
     is_deputy_principal: bool = False
+    allowed_weekdays: list[int] = Field(default_factory=list)
     places: list[DutyPlaceTotal]
 
 
@@ -87,6 +89,10 @@ class AdjustDutyTotal(BaseModel):
     expected_published: int = Field(ge=0)
     expected_adjustment: int
     place_id: int | None = Field(default=None, gt=0)
+
+
+class DutyWeekdaySelection(BaseModel):
+    weekdays: set[Annotated[int, Field(ge=1, le=7)]] = Field(max_length=7)
 
 
 def term_draft(db: Database, term_id: int) -> tuple[DutyDraft | None, DutySchedule]:
@@ -150,7 +156,8 @@ def adjusted_roster_totals(db: Database, term_id: int, weeks: list[DutyWeek], in
             teacher=DutyTeacher(id=teacher.id, full_name=teacher.full_name),
             published_assignments=sum(place.published_assignments for place in places),
             adjustment=delta, assignments=max(0, sum(place.assignments for place in places) + delta),
-            duty_exempt=teacher.duty_exempt, is_deputy_principal=teacher.is_deputy_principal, places=places,
+            duty_exempt=teacher.duty_exempt, is_deputy_principal=teacher.is_deputy_principal,
+            allowed_weekdays=sorted(inputs.allowed_days.get(teacher.id, set())), places=places,
         ))
     return totals
 
@@ -307,6 +314,28 @@ def list_week_index(term_id: int, db: Database, response: Response) -> dict:
         "totals": adjusted_roster_totals(db, term_id, list(published.values()), load_inputs(db, term_id)),
         "reference_available": REFERENCE_PATH.is_file(),
     }
+
+
+@router.put(base + "/totals/{teacher_id}/allowed-days", dependencies=write)
+def update_duty_weekdays(term_id: int, teacher_id: int, data: DutyWeekdaySelection, db: Database) -> list[int]:
+    get_term(db, term_id, lock=True)
+    teacher = db.get(Teacher, teacher_id, with_for_update=True)
+    if teacher is None or teacher.deleted_at is not None:
+        raise HTTPException(404, "Öğretmen bulunamadı.")
+    if not teacher.eligible_for_regular_duty:
+        raise HTTPException(422, "Nöbet günü yalnızca nöbete dahil öğretmenlere atanabilir.")
+    active_days = {day.weekday for day in list_days(term_id, db)}
+    if not data.weekdays <= active_days:
+        raise HTTPException(422, "Yalnızca haftalık nöbet düzeninde açık olan günleri seçin.")
+    records = {record.weekday: record for record in db.scalars(select(TeacherDutyWeekday).where(
+        TeacherDutyWeekday.term_id == term_id, TeacherDutyWeekday.teacher_id == teacher_id,
+    ))}
+    for weekday in records.keys() - data.weekdays:
+        db.delete(records[weekday])
+    db.add_all(TeacherDutyWeekday(term_id=term_id, teacher_id=teacher_id, weekday=weekday)
+               for weekday in data.weekdays - records.keys())
+    db.commit()
+    return sorted(data.weekdays)
 
 
 @router.put(base + "/totals/{teacher_id}", dependencies=write)

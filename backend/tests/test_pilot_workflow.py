@@ -156,6 +156,9 @@ class PilotWorkflowTest(unittest.TestCase):
         timetable = self.request(admin, "POST", publication_url, json=draft).json()
 
         self.set_yard_duty_requirements(admin, term_path, {1: 1, 2: 1})
+        allowed_path = f"{term_path}/duty-weeks/totals/{teachers[0]['id']}/allowed-days"
+        self.request(admin, "PUT", allowed_path, 422, json={"weekdays": [7]})
+        self.assertEqual(self.request(admin, "PUT", allowed_path, json={"weekdays": [3, 2]}).json(), [2, 3])
         week_path = f"{term_path}/duty-weeks/{MONDAY}"
         week = self.request(admin, "GET", week_path).json()["week"]
         self.assertEqual(len(week["days"]), 5)
@@ -165,6 +168,7 @@ class PilotWorkflowTest(unittest.TestCase):
         proposal = self.request(admin, "POST", f"{week_path}/suggestions", json={"week": week}).json()["week"]
         suggested = [teacher["id"] for day in proposal["days"] for post in day["posts"] for teacher in post["teachers"]]
         self.assertCountEqual(suggested, [teacher["id"] for teacher in teachers])
+        self.assertEqual(proposal["days"][1]["posts"][0]["teachers"][0]["id"], teachers[0]["id"])
         self.assertEqual(self.request(admin, "GET", week_path).json()["week"], week)
         duty_template = self.request(admin, "GET", f"{week_path}/template")
         workbook = load_workbook(BytesIO(duty_template.content))
@@ -178,6 +182,10 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(unknown["unresolved"][0]["place_name"], "Bahçe")
         self.assertEqual(unknown["unresolved"][0]["day"], MONDAY)
         workbook = load_workbook(BytesIO(duty_template.content))
+        workbook["Nöbet Çizelgesi"].cell(yard_row, monday_column, teacher_names[0])
+        wrong_day = self.request(admin, "POST", f"{week_path}/excel-preview", files=upload(workbook)).json()
+        self.assertIn("Salı, Çarşamba", wrong_day["unresolved"][0]["message"])
+        workbook = load_workbook(BytesIO(duty_template.content))
         sheet = workbook["Nöbet Çizelgesi"]
         sheet.cell(yard_row, monday_column, teacher_names[1])
         week = self.request(admin, "POST", f"{week_path}/excel-preview", files=upload(workbook)).json()["week"]
@@ -187,6 +195,10 @@ class PilotWorkflowTest(unittest.TestCase):
         monday_post["teachers"].append(tuesday_post["teachers"][0])
         self.request(admin, "PUT", week_path, 422, json={"week": week})
         monday_post["teachers"].pop()
+        monday_post["teachers"], tuesday_post["teachers"] = tuesday_post["teachers"], monday_post["teachers"]
+        invalid_day = self.request(admin, "PUT", week_path, 422, json={"week": week}).json()
+        self.assertIn("Salı, Çarşamba", invalid_day["detail"])
+        monday_post["teachers"], tuesday_post["teachers"] = tuesday_post["teachers"], monday_post["teachers"]
         saved = self.request(admin, "PUT", week_path, json={"week": week}).json()
         self.assertTrue(saved["saved"])
         self.request(admin, "PUT", week_path, 409, json={"week": week})
@@ -212,6 +224,7 @@ class PilotWorkflowTest(unittest.TestCase):
         totals_url = f"{term_path}/duty-weeks/totals/{teachers[0]['id']}"
         totals = self.request(admin, "GET", index_url).json()["totals"]
         teacher_total = next(row for row in totals if row["teacher"]["id"] == teachers[0]["id"])
+        self.assertEqual(teacher_total["allowed_weekdays"], [2, 3])
         yard = next(row for row in teacher_total["places"] if row["place_name"] == "Bahçe")
         self.assertEqual(yard["published_assignments"], 1)
         edit = {"place_id": yard["place_id"], "total": 3, "expected_published": 1, "expected_adjustment": 0}

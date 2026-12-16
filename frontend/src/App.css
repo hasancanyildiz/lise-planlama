@@ -114,6 +114,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-place-weekdays { margin-block: 1rem; }
 .duty-place-weekday-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 0.6rem; }
 .duty-totals-grid td:nth-child(2) select { min-width: 10.5rem; }
+.duty-day-editor { display: grid; gap: 0.35rem; min-width: 9.5rem; justify-items: start; text-align: start; }
 .duty-total-form { text-align: start; }
 .ui-status {
   align-self: center;

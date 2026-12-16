@@ -267,6 +267,15 @@ class DutyPlaceExclusion(Base):
     )
 
 
+class TeacherDutyWeekday(Base):
+    __tablename__ = "teacher_duty_weekdays"
+    __table_args__ = (CheckConstraint("weekday BETWEEN 1 AND 7", name="ck_teacher_duty_weekdays_weekday"),)
+
+    term_id: Mapped[int] = mapped_column(ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("teachers.id", ondelete="CASCADE"), primary_key=True, index=True)
+    weekday: Mapped[int] = mapped_column(primary_key=True)
+
+
 class DutyCountAdjustment(Base):
     __tablename__ = "duty_count_adjustments"
 

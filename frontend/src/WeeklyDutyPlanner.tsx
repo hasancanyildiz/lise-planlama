@@ -35,6 +35,7 @@ type RosterTotal = {
   adjustment: number
   duty_exempt: boolean
   is_deputy_principal: boolean
+  allowed_weekdays: number[]
   places: PlaceTotal[]
 }
 type Index = {
@@ -95,6 +96,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const [totalSearch, setTotalSearch] = useState('')
   const [totalOrder, setTotalOrder] = useState('desc')
   const [editingTotal, setEditingTotal] = useState<{ id: number; value: string; placeId: number | null } | null>(null)
+  const [editingDays, setEditingDays] = useState<{ teacherId: number; days: number[] } | null>(null)
   const [totalsPending, setTotalsPending] = useState(false)
   const [totalsError, setTotalsError] = useState('')
   const [totalsNotice, setTotalsNotice] = useState('')
@@ -192,7 +194,27 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
         row.teacher.id === updated.id ? { ...row, duty_exempt: updated.duty_exempt,
           is_deputy_principal: updated.is_deputy_principal } : row) } : current)
       setTotalsNotice(`${updated.full_name} · Nöbet durumu kaydedildi.`)
+      if (status !== 'included' && editingDays?.teacherId === updated.id) setEditingDays(null)
       await onDutyStatusSaved(updated)
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setTotalsError(errorMessage(failure))
+    } finally {
+      setTotalsPending(false)
+    }
+  }
+
+  async function saveAllowedDays(item: RosterTotal, days: number[]) {
+    if (totalsPending) return
+    setTotalsPending(true)
+    setTotalsError('')
+    setTotalsNotice('')
+    try {
+      const saved = await put<number[]>(`${base}/totals/${item.teacher.id}/allowed-days`, { weekdays: days })
+      setIndex((current) => current ? { ...current, totals: current.totals.map((row) =>
+        row.teacher.id === item.teacher.id ? { ...row, allowed_weekdays: saved } : row) } : current)
+      setEditingDays(null)
+      setTotalsNotice(`${item.teacher.full_name} · Nöbet günleri kaydedildi.`)
     } catch (failure) {
       if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
       else setTotalsError(errorMessage(failure))
@@ -683,6 +705,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
       <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
         Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
       <p className="muted">Nöbet durumu seçildiğinde kaydedilir. Bu ayar tüm dönemlerde geçerlidir.</p>
+      <p className="muted">Nöbet günleri seçili dönemde geçerlidir. Birden fazla gün seçebilirsiniz. Hiçbir gün seçilmezse öğretmen okulun tüm nöbet günlerinde değerlendirilebilir.</p>
       <DutyCountImport path={base + '/totals'} onSessionExpired={onSessionExpired} onSaved={refreshRecords} />
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
@@ -697,11 +720,12 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
       {totalsError && <p className="message error" role="alert">{totalsError}</p>}
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}
       <div className="table-scroll" role="region" aria-label="Yer Bazında Nöbet Sayıları" tabIndex={0}><table className="duty-totals-grid">
-        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th>
+        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th><th scope="col">Nöbet Günleri</th>
           {totalPlaces.map((place) => <th scope="col" key={place.place_id}>{place.place_name}</th>)}
           <th scope="col">Yayımlanan</th><th scope="col">Genel Düzeltme</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
         <tbody>{totals.map((item) => {
           const editing = editingTotal?.id === item.teacher.id ? editingTotal : null
+          const dayEditor = editingDays?.teacherId === item.teacher.id ? editingDays : null
           const place = item.places.find((row) => row.place_id === editing?.placeId)
           return <tr key={item.teacher.id}>
           <th scope="row">{item.teacher.full_name}</th>
@@ -712,6 +736,40 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
             <option value="exempt">Muaf</option>
             <option value="deputy">Müdür Yardımcısı</option>
           </select></td>
+          <td>
+            {item.duty_exempt || item.is_deputy_principal ? '—' : dayEditor
+              ? <form className="duty-total-form duty-day-editor" onSubmit={(event) => {
+                event.preventDefault()
+                void saveAllowedDays(item, dayEditor.days)
+              }}>
+                {weekdays.map((label, index) => {
+                  const day = index + 1
+                  const active = deputies.has(day)
+                  const selected = dayEditor.days.includes(day)
+                  if (!active && !selected) return null
+                  return <label className="checkbox-label" key={day}>
+                    <input type="checkbox" checked={selected} disabled={totalsPending} onChange={(event) => {
+                      const days = event.target.checked ? [...dayEditor.days, day] : dayEditor.days.filter((entry) => entry !== day)
+                      setEditingDays({ teacherId: item.teacher.id, days })
+                    }} />
+                    {label}{active ? '' : ' (Kapalı)'}
+                  </label>
+                })}
+                <div className="actions">
+                  <button className="primary" disabled={totalsPending}>Günleri Kaydet</button>
+                  <button type="button" className="secondary" disabled={totalsPending} onClick={() => setEditingDays(null)}>Vazgeç</button>
+                </div>
+              </form>
+              : <div className="duty-day-editor">
+                <span>{item.allowed_weekdays.length ? item.allowed_weekdays.map((day) => weekdays[day - 1]).join(', ') : 'Tüm Nöbet Günleri'}</span>
+                <button type="button" className="text-button" disabled={totalsPending}
+                  aria-label={item.teacher.full_name + ' nöbet günlerini düzenle'} onClick={() => {
+                    setTotalsError('')
+                    setTotalsNotice('')
+                    setEditingDays({ teacherId: item.teacher.id, days: item.allowed_weekdays })
+                  }}>Günleri Düzenle</button>
+              </div>}
+          </td>
           {totalPlaces.map(({ place_id }) => {
             const count = item.places.find((row) => row.place_id === place_id)
             return <td key={place_id} className="duty-total-number">

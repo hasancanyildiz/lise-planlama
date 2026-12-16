@@ -1,5 +1,5 @@
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 import json
 from pathlib import Path
@@ -29,7 +29,10 @@ from duty_solver import (
     fixed_for_schedule,
     unavailable_for_day,
 )
-from models import DutyDay, DutyDraft, DutyPlace, LessonSlot, SchoolTerm, Teacher, TeacherDayPreference, TeacherSlotPreference
+from models import (
+    DutyDay, DutyDraft, DutyPlace, LessonSlot, SchoolTerm, Teacher, TeacherDayPreference,
+    TeacherDutyWeekday, TeacherSlotPreference,
+)
 from school_calendar import DEFAULT_LESSON_PERIODS, get_term, term_slots, weekdays
 
 
@@ -93,6 +96,11 @@ class DutyInputs:
     blocked: set[tuple[int, int]]
     preferred_off: set[tuple[int, int]]
     slots: dict[int, list[tuple[int, time, time]]]
+    allowed_days: dict[int, set[int]] = field(default_factory=dict)
+
+    def weekday_allowed(self, teacher_id: int, weekday: int) -> bool:
+        days = self.allowed_days.get(teacher_id)
+        return days is None or weekday in days
 
     def eligible_teachers(self) -> list[DutyTeacher]:
         return [
@@ -121,6 +129,10 @@ def load_inputs(db: Database, term_id: int) -> DutyInputs:
     teachers = db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None))
                           .order_by(Teacher.id).with_for_update(read=True))
     ordered = sorted(teachers, key=lambda teacher: (teacher.full_name, teacher.id))
+    allowed_days: dict[int, set[int]] = defaultdict(set)
+    for teacher_id, weekday in db.execute(select(TeacherDutyWeekday.teacher_id, TeacherDutyWeekday.weekday)
+                                          .where(TeacherDutyWeekday.term_id == term_id)):
+        allowed_days[teacher_id].add(weekday)
     return DutyInputs(
         days=list_days(term_id, db),
         places=list_places(term_id, db),
@@ -128,6 +140,7 @@ def load_inputs(db: Database, term_id: int) -> DutyInputs:
         blocked=blocked,
         preferred_off=preferred_off,
         slots=slots,
+        allowed_days=allowed_days,
     )
 
 
@@ -188,6 +201,9 @@ def destination_issue(
         return f"{target}: bu kişi yalnızca nöbetçi müdür yardımcısı olarak atanabilir."
     if teacher.duty_exempt:
         return f"{target}: öğretmen nöbetten muaf."
+    if not inputs.weekday_allowed(teacher.id, day.weekday):
+        allowed = ", ".join(weekdays[weekday - 1] for weekday in sorted(inputs.allowed_days[teacher.id]))
+        return f"{target}: öğretmen yalnızca şu günlerde nöbet tutabilir: {allowed}."
     if not term.start_date <= day.date <= term.end_date or day_rule is None or place is None:
         return f"{target}: tarih veya nöbet yeri güncel dönem ayarlarında bulunamadı."
     if (
@@ -255,6 +271,11 @@ def save_reference_week(term_id: int, data: ReferenceWeekInput, db: Database) ->
     teachers = {name: by_name[duty_name_key(name)][0] for name in reference_names}
     if len({teacher.id for teacher in teachers.values()}) != len(teachers):
         raise HTTPException(422, "Çizelgedeki bazı isimler aynı öğretmen kaydıyla eşleşiyor.")
+    for place_name, days in reference["places"].items():
+        for weekday, names in enumerate(days, start=1):
+            for name in names:
+                if not inputs.weekday_allowed(teachers[name].id, weekday):
+                    raise HTTPException(422, f"{weekdays[weekday - 1]} · {place_name}: {name} için bu gün seçili değil.")
 
     places = {duty_name_key(place.name): place for place in inputs.places}
     new_places: dict[str, DutyPlace] = {}
@@ -416,10 +437,12 @@ def generate_duty_draft(term_id: int, db: Database) -> DutyDraftRead:
 
 
 def solve(start: date, end: date, inputs: DutyInputs, **options) -> DutySchedule:
+    restricted = {(teacher_id, day.weekday) for teacher_id, allowed in inputs.allowed_days.items()
+                  for day in inputs.days if day.weekday not in allowed}
     try:
         return build_schedule(
             start, end, inputs.days, inputs.places, inputs.eligible_teachers(),
-            inputs.blocked, inputs.preferred_off, slots=inputs.slots, **options,
+            inputs.blocked | restricted, inputs.preferred_off, slots=inputs.slots, **options,
         )
     except DutyConflict as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

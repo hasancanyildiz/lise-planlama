@@ -292,6 +292,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
       day.date === dayDate ? { ...day, posts: day.posts.map((post) => post.place_id === placeId ? edit(post) : post) } : day,
     ) } : current)
     setNotice('')
+    setIssues([])
     setSettingsPreview(null)
   }
 
@@ -443,8 +444,9 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
         .reduce((sum, post) => sum + post.required_teachers - post.teachers.length, 0)
       setWeek(result.week)
       setSettingsPreview(null)
-      setNotice(before === after ? 'Boş hücrelere atanabilecek uygun öğretmen bulunamadı.'
-        : `${before - after} nöbet önerisi eklendi. ${after ? after + ' yer boş kaldı. ' : ''}Tabloyu kontrol edip taslağı kaydedin.`)
+      setIssues(result.issues)
+      setNotice(before === after ? 'Yeni nöbet önerisi eklenmedi. Boş hücrelerin nedenlerini inceleyin.'
+        : `${before - after} nöbet önerisi eklendi. ${after ? after + ' yer boş kaldı.' : 'Tabloyu kontrol edip taslağı kaydedin.'}`)
     })
   }
 
@@ -506,6 +508,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
         <li>Tablodan öğretmen ekleyin ya da boş Excel şablonunu doldurup Excel’i Önizle düğmesine basın.
           Excel’de aynı hücreye birden fazla öğretmen yazacaksanız her ismi ayrı satıra yazın.</li>
         <li>Nöbetçi müdür yardımcısını Haftalık Nöbet Düzeni bölümünde ayarlayın. İsimler tabloya otomatik gelir.</li>
+        <li>Otomatik önerilerde önce nöbet sayısı ve yer dengesi, sonra boşlukları doldurma ve alışılan gün değerlendirilir.</li>
         <li>Her hücreye tam gereken sayıda öğretmen atayın, taslağı kaydedin ve haftayı yayımlayın.</li>
       </ol>
     </div>
@@ -604,13 +607,14 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
           <button className="primary" type="button" disabled={pending} onClick={() => {
             setWeek(settingsPreview.week)
             setApplySettings(true)
+            setIssues([])
             setSettingsPreview(null)
             setNotice('Güncel ayarlar tabloya uygulandı. Değişiklikleri saklamak için taslağı kaydedin.')
           }}>Ayarlara Göre Tabloyu Güncelle</button>
         </div>
       </section>}
       {issues.length > 0 && <details open>
-        <summary>Excel Kontrolü · {issues.length} uyarı</summary>
+        <summary>Çizelge Kontrolü · {issues.length} uyarı</summary>
         <ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
       </details>}
       {unresolved.length > 0 && <section className="timetable-issues" aria-label="Düzeltilecek nöbetçiler">

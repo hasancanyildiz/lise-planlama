@@ -72,7 +72,7 @@ class DutySuggestionTest(unittest.TestCase):
         totals = [self.total(1, {1: 1}, {1: 3}), self.total(2, {2: 1})]
         self.assertEqual(self.assignments(self.suggest(week, totals, [previous])), {2: (1, 1)})
 
-    def test_keeps_usual_day_then_rotates_and_uses_corrected_place_counts(self):
+    def test_rotates_and_uses_corrected_place_counts(self):
         self.inputs.teachers[2].duty_exempt = True
         self.inputs.teachers[3].duty_exempt = True
         week = self.week(MONDAY, [(1, [(1, 1, []), (2, 1, []), (3, 1, [])]), (2, [(2, 1, [])])])
@@ -80,6 +80,39 @@ class DutySuggestionTest(unittest.TestCase):
         earlier = self.week(MONDAY - timedelta(days=14), [(1, [(3, 1, [1])])])
         totals = [self.total(1, {1: 1, 3: 2}, {2: 3})]
         self.assertEqual(self.assignments(self.suggest(week, totals, [last, earlier])), {1: (1, 3)})
+
+    def test_avoiding_last_weeks_place_can_leave_a_cell_empty(self):
+        self.inputs.teachers[3].duty_exempt = True
+        self.inputs.places[0].excluded_teacher_ids = [2]
+        week = self.week(MONDAY, [(1, [(1, 1, []), (2, 1, [])])])
+        last = self.week(MONDAY - timedelta(days=7), [(1, [(1, 1, [1]), (2, 1, [2])])])
+        totals = [self.total(1, {1: 1}), self.total(2, {2: 1})]
+        preview = suggest_assignments(week, self.term, self.inputs, totals, [last])
+        self.assertEqual(self.assignments(preview.week), {1: (1, 2)})
+        self.assertIn("denge", preview.issues[0])
+        self.assertIn("Pazartesi · Bahçe", preview.issues[1])
+
+    def test_balance_between_places_can_leave_a_cell_empty(self):
+        self.inputs.teachers[3].duty_exempt = True
+        self.inputs.places[0].excluded_teacher_ids = [2]
+        week = self.week(MONDAY, [(1, [(1, 1, []), (2, 1, [])])])
+        totals = [self.total(1, {}, {1: 4}), self.total(2, {}, {2: 4})]
+        self.assertEqual(self.assignments(self.suggest(week, totals)), {1: (1, 2)})
+
+    def test_filling_slots_beats_usual_day_across_candidate_groups(self):
+        self.inputs.teachers[3].duty_exempt = True
+        self.inputs.allowed_days = {1: {1, 2}, 2: {1}}
+        week = self.week(MONDAY, [(1, [(1, 1, [])]), (2, [(1, 1, [])])])
+        last = self.week(MONDAY - timedelta(days=7), [(1, [(1, 1, [1])])])
+        self.assertEqual(self.assignments(self.suggest(week, published=[last])), {1: (2, 1), 2: (1, 1)})
+
+    def test_tied_usual_days_favor_the_most_recent_duty(self):
+        self.inputs.teachers[2].duty_exempt = True
+        self.inputs.teachers[3].duty_exempt = True
+        week = self.week(MONDAY, [(1, [(1, 1, [])]), (2, [(1, 1, [])])])
+        last = self.week(MONDAY - timedelta(days=7), [(2, [(1, 1, [1])])])
+        earlier = self.week(MONDAY - timedelta(days=14), [(1, [(1, 1, [1])])])
+        self.assertEqual(self.assignments(self.suggest(week, published=[earlier, last])), {1: (2, 1)})
 
     def test_leaves_all_cells_empty_when_no_candidate_is_eligible(self):
         self.inputs.blocked = {(teacher_id, 1) for teacher_id in self.inputs.teachers}

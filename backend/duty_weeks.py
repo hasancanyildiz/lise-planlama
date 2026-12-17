@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
+from ortools.graph.python.max_flow import SimpleMaxFlow
 from ortools.graph.python.min_cost_flow import SimpleMinCostFlow
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -582,52 +583,101 @@ def suggest_assignments(
     cells = [(day, post, (post.required_teachers or 0) - len(post.teachers))
              for day in week.days if not day.cancelled for post in day.posts
              if len(post.teachers) < (post.required_teachers or 0)]
-    limit = min(len(teachers), sum(capacity for _, _, capacity in cells))
-    if not limit:
+    if not cells:
         return WeekPreview(week=week)
 
+    # Build candidates one day and duty place at a time. A teacher has one node
+    # shared by all of their eligible cells, so the solution spans the whole week.
+    candidates_by_teacher: dict[int, list[int]] = defaultdict(list)
+    candidate_counts: Counter[int] = Counter()
+    for cell_index, (day, post, _) in enumerate(cells):
+        for teacher in teachers:
+            if assignment_issue(teacher, day, post, term, inputs) is None:
+                candidates_by_teacher[teacher.id].append(cell_index)
+                candidate_counts[cell_index] += 1
+    teachers = [teacher for teacher in teachers if teacher.id in candidates_by_teacher]
+    limit = min(len(teachers), sum(capacity for _, _, capacity in cells))
+
     totals_by_teacher = {item.teacher.id: item for item in totals}
-    overall_ranks = count_ranks([item.assignments for item in totals] + [0])
+    overall_counts = {teacher.id: totals_by_teacher[teacher.id].assignments if teacher.id in totals_by_teacher else 0
+                      for teacher in teachers}
+    overall_ranks = count_ranks(list(overall_counts.values()))
     usual_days, previous_places = duty_suggestion_history(week, published)
-    place_ids = {post.place_id for _, post, _ in cells}
-    # Ranks preserve count order and bound the costs even for very large manual corrections.
-    # Each weight exceeds the possible sum of every lower-priority cost across all assignments.
-    repeat_weight = limit * (len(place_ids) - 1) + 1
-    day_weight = (limit + 1) * repeat_weight
-    total_weight = (limit + 1) * day_weight
+    # Award positive scores only for actual preferences. A filler assignment
+    # should not earn a fairness point merely because some cell is available.
+    # Each weight exceeds the sum of all lower priorities for the whole week.
+    fill_weight = limit + 1
+    balance_weight = fill_weight**2
+    max_place_rank = len({post.place_id for _, post, _ in cells}) - 1
+    rotation_weight = (limit * max_place_rank + 1) * balance_weight
+    total_weight = (limit + 1) * rotation_weight
 
     flow = SimpleMinCostFlow()
     source = 0
     first_cell = len(teachers) + 1
     sink = first_cell + len(cells)
-    for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
-        flow.add_arc_with_capacity_and_unit_cost(cell_node, sink, min(limit, capacity), 0)
-
+    # The bypass allows the solver to leave slots empty when filling them would
+    # give up a higher-priority preference.
     assignment_arcs = []
-    for teacher_node, teacher in enumerate(teachers, start=1):
-        total = totals_by_teacher.get(teacher.id)
-        overall_count = total.assignments if total else 0
-        flow.add_arc_with_capacity_and_unit_cost(source, teacher_node, 1, overall_ranks[overall_count] * total_weight)
-        counts = {place.place_id: place.assignments for place in total.places} if total else {}
-        ranks = count_ranks([counts.get(place_id, 0) for place_id in place_ids])
-        for cell_node, (day, post, _) in enumerate(cells, start=first_cell):
-            if assignment_issue(teacher, day, post, term, inputs) is not None:
-                continue
-            day_cost = day_weight if usual_days.get(teacher.id, day.weekday) != day.weekday else 0
-            repeat_cost = repeat_weight if previous_places.get(teacher.id) == post.place_id else 0
-            place_cost = ranks[counts.get(post.place_id, 0)]
-            arc = flow.add_arc_with_capacity_and_unit_cost(teacher_node, cell_node, 1,
-                                                           day_cost + repeat_cost + place_cost)
-            assignment_arcs.append((arc, teacher, post))
+    suggested_count = 0
+    if limit:
+        bypass = flow.add_arc_with_capacity_and_unit_cost(source, sink, limit, 0)
+        for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
+            flow.add_arc_with_capacity_and_unit_cost(cell_node, sink, min(limit, capacity), 0)
+        for teacher_node, teacher in enumerate(teachers, start=1):
+            total = totals_by_teacher.get(teacher.id)
+            # Decreasing rank is equivalent to rewarding every cumulative
+            # low-count group that includes this teacher.
+            rank_reward = len(overall_ranks) - 1 - overall_ranks[overall_counts[teacher.id]]
+            flow.add_arc_with_capacity_and_unit_cost(source, teacher_node, 1, -rank_reward * total_weight)
+            counts = {place.place_id: place.assignments for place in total.places} if total else {}
+            indices = candidates_by_teacher[teacher.id]
+            place_ids = {cells[index][1].place_id for index in indices}
+            previous_place = previous_places.get(teacher.id)
+            rotation_possible = previous_place in place_ids and len(place_ids) > 1
+            ranks = count_ranks([counts.get(place, 0) for place in place_ids])
+            for cell_index in indices:
+                day, post, _ = cells[cell_index]
+                balance_reward = len(ranks) - 1 - ranks[counts.get(post.place_id, 0)]
+                score = (
+                    (rotation_possible and post.place_id != previous_place) * rotation_weight
+                    + balance_reward * balance_weight
+                    + fill_weight
+                    + (usual_days.get(teacher.id) == day.weekday)
+                )
+                arc = flow.add_arc_with_capacity_and_unit_cost(teacher_node, first_cell + cell_index, 1, -score)
+                assignment_arcs.append((arc, teacher_node, cell_index))
+        flow.set_node_supply(source, limit)
+        flow.set_node_supply(sink, -limit)
+        if flow.solve() != flow.OPTIMAL:
+            raise HTTPException(503, "Nöbet önerileri hesaplanamadı. Tekrar deneyin.")
+        suggested_count = limit - flow.flow(bypass)
+        for arc, teacher_node, cell_index in assignment_arcs:
+            if flow.flow(arc):
+                teacher = teachers[teacher_node - 1]
+                cells[cell_index][1].teachers.append(DutyAssignment(id=teacher.id, full_name=teacher.full_name))
 
-    flow.set_node_supply(source, limit)
-    flow.set_node_supply(sink, -limit)
-    if flow.solve_max_flow_with_min_cost() != flow.OPTIMAL:
-        raise HTTPException(503, "Nöbet önerileri hesaplanamadı. Tekrar deneyin.")
-    for arc, teacher, post in assignment_arcs:
-        if flow.flow(arc):
-            post.teachers.append(DutyAssignment(id=teacher.id, full_name=teacher.full_name))
-    return WeekPreview(week=week)
+    issues = []
+    for cell_index, (day, post, capacity) in enumerate(cells):
+        missing = (post.required_teachers or 0) - len(post.teachers)
+        if missing:
+            reason = ("Diğer uygun adaylar haftanın başka nöbetlerine yerleştirildi."
+                      if candidate_counts[cell_index] > capacity - missing
+                      else "Boş kalan yerler için başka uygun öğretmen bulunamadı.")
+            issues.append(f"{weekdays[day.weekday - 1]} · {post.place_name}: {missing} yer boş. {reason}")
+    if issues and assignment_arcs:
+        capacity_check = SimpleMaxFlow()
+        for teacher_node in range(1, first_cell):
+            capacity_check.add_arc_with_capacity(source, teacher_node, 1)
+        for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
+            capacity_check.add_arc_with_capacity(cell_node, sink, min(limit, capacity))
+        for _, teacher_node, cell_index in assignment_arcs:
+            capacity_check.add_arc_with_capacity(teacher_node, first_cell + cell_index, 1)
+        if capacity_check.solve(source, sink) == capacity_check.OPTIMAL:
+            difference = capacity_check.optimal_flow() - suggested_count
+            if difference > 0:
+                issues.insert(0, f"Nöbet ve yer dengesi öncelikleri nedeniyle {difference} ek yer doldurulmadı.")
+    return WeekPreview(week=week, issues=issues)
 
 
 @router.post(base + "/{monday}/suggestions", dependencies=write)

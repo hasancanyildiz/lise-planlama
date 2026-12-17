@@ -336,7 +336,9 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
   )
 }
 
-function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Term }) {
+type DutyEditorProps = SessionProps & { onDirtyChange: (dirty: boolean) => void }
+
+function TermDutySettings({ term, onSessionExpired, onDirtyChange }: DutyEditorProps & { term: Term }) {
   const [settings, setSettings] = useState<{ days: DutyDay[]; places: DutyPlace[]; teachers: Teacher[] } | null>(null)
   const [settingsVersion, setSettingsVersion] = useState(0)
   const [view, setView] = useState<'schedule' | 'totals' | 'settings'>('schedule')
@@ -388,13 +390,15 @@ function TermDutySettings({ term, onSessionExpired }: SessionProps & { term: Ter
           }} />
         </div>
         <WeeklyDutyPlanner term={term} dutyDays={settings.days} dutyPlaces={settings.places} settingsVersion={settingsVersion}
-          onSessionExpired={onSessionExpired} onDutyStatusSaved={updateDutyStatus} view={view} />
+          onSessionExpired={onSessionExpired} onDutyStatusSaved={updateDutyStatus} onDirtyChange={onDirtyChange} view={view} />
       </> : !error && <p role="status">Nöbet ayarları yükleniyor…</p>}
     </>
   )
 }
 
-export default function DutySettings({ onSessionExpired }: SessionProps) {
+export default function DutySettings({ onSessionExpired, onDirtyChange, canLeave }: DutyEditorProps & {
+  canLeave: () => boolean
+}) {
   const [terms, setTerms] = useState<Term[] | null>(null)
   const [termId, setTermId] = useState<number | null>(null)
   const { error, report } = useDutyError(onSessionExpired)
@@ -412,7 +416,10 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
     <main className="workspace calendar duty-workspace">
       <WorkspaceHeading title="Nöbet Ayarları">
         {!!terms?.length && <label>Dönem
-            <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>
+            <select value={termId ?? ''} onChange={(event) => {
+              const nextTermId = Number(event.target.value)
+              if (nextTermId !== termId && canLeave()) setTermId(nextTermId)
+            }}>
               {terms.map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
             </select>
           </label>}
@@ -420,7 +427,7 @@ export default function DutySettings({ onSessionExpired }: SessionProps) {
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p role="status">Dönemler yükleniyor…</p>
         : terms.length === 0 && <p className="muted">Önce Okul takvimi ekranından bir dönem oluştur.</p>}
-      {term && <TermDutySettings key={term.id} term={term} onSessionExpired={onSessionExpired} />}
+      {term && <TermDutySettings key={term.id} term={term} onSessionExpired={onSessionExpired} onDirtyChange={onDirtyChange} />}
     </main>
   )
 }

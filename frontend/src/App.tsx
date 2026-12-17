@@ -830,7 +830,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.5'
+const appVersion = '0.6'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -849,10 +849,6 @@ function pageHref(page: AdminPage) {
 function pageFromLocation(): AdminPage {
   const requested = new URLSearchParams(window.location.search).get('page')
   return managementNavigation.flatMap(({ pages }) => pages).find(([page]) => page === requested)?.[0] ?? 'home'
-}
-
-function canLeaveTeacherEditor(dirty: boolean) {
-  return !dirty || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?')
 }
 
 function Brand({ onHome, isHome }: { onHome?: (event: MouseEvent<HTMLAnchorElement>) => void; isHome: boolean }) {
@@ -878,6 +874,13 @@ function App() {
   const [setupTermId, setSetupTermId] = useState<number | null>(null)
   const teacherDirty = useRef(false)
   const setTeacherDirty = useCallback((dirty: boolean) => { teacherDirty.current = dirty }, [])
+  const dutyDirty = useRef(false)
+  const setDutyDirty = useCallback((dirty: boolean) => { dutyDirty.current = dirty }, [])
+  const canLeaveDutyEditor = useCallback(() =>
+    !dutyDirty.current || window.confirm('Kaydedilmemiş nöbet değişiklikleri var. Devam etmek istiyor musunuz?'), [])
+  const canLeavePlanningPage = useCallback(() =>
+    (!teacherDirty.current || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?'))
+    && canLeaveDutyEditor(), [canLeaveDutyEditor])
   const canManageAccounts = account?.role === 'admin'
   const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
   const adminPage = requestedPage === 'staff' && !canManageAccounts ? 'home' : requestedPage
@@ -900,7 +903,7 @@ function App() {
   }, [])
 
   async function logout() {
-    if (!canLeaveTeacherEditor(teacherDirty.current)) return
+    if (!canLeavePlanningPage()) return
     setLogoutError('')
     setLoggingOut(true)
     try {
@@ -916,7 +919,7 @@ function App() {
   useEffect(() => {
     function restorePage() {
       const next = pageFromLocation()
-      if (next !== requestedPage && !canLeaveTeacherEditor(teacherDirty.current)) {
+      if (next !== requestedPage && !canLeavePlanningPage()) {
         window.history.pushState(null, '', pageHref(requestedPage))
         return
       }
@@ -924,10 +927,10 @@ function App() {
     }
     window.addEventListener('popstate', restorePage)
     return () => window.removeEventListener('popstate', restorePage)
-  }, [requestedPage])
+  }, [requestedPage, canLeavePlanningPage])
 
   function openPlanningPage(page: AdminPage, termId?: number) {
-    if (page !== adminPage && !canLeaveTeacherEditor(teacherDirty.current)) return
+    if (page !== adminPage && !canLeavePlanningPage()) return
     if (termId !== undefined) setSetupTermId(termId)
     if (page !== pageFromLocation()) window.history.pushState(null, '', pageHref(page))
     setRequestedPage(page)
@@ -1008,7 +1011,7 @@ function App() {
                 ? <Sections onSessionExpired={handleExpired} preferredTermId={setupTermId}
                     onOpenCalendar={() => openPlanningPage('calendar')} onOpenTeachers={(termId) => openPlanningPage('teachers', termId)} />
                 : adminPage === 'duty'
-                  ? <DutySettings onSessionExpired={handleExpired} />
+                  ? <DutySettings onSessionExpired={handleExpired} onDirtyChange={setDutyDirty} canLeave={canLeaveDutyEditor} />
                   : adminPage === 'timetable'
                     ? <TimetablePreparation onSessionExpired={handleExpired} preferredTermId={setupTermId} onOpenSource={openPlanningPage} />
                     : adminPage === 'vacant-lessons'

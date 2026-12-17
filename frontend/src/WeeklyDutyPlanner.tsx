@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api, downloadFile, errorMessage, HttpError, post, put, remove, uploadFile } from './api'
 import type { Teacher } from './api'
 import { formatSchoolDate, weekdays } from './calendarData'
@@ -68,13 +68,14 @@ function initialWeek(term: Term) {
   return mondayOf(today < term.start_date ? term.start_date : today > term.end_date ? term.end_date : today)
 }
 
-export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settingsVersion, onSessionExpired, onDutyStatusSaved, view }: {
+export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settingsVersion, onSessionExpired, onDutyStatusSaved, onDirtyChange, view }: {
   term: Term
   dutyDays: { weekday: number; deputy_principal: string | null; deputy_teacher_id: number | null }[]
   dutyPlaces: { id: number; required_teachers: number; weekday_requirements: Record<number, number> }[]
   settingsVersion: number
   onSessionExpired: () => void
   onDutyStatusSaved: (teacher: Teacher) => Promise<void>
+  onDirtyChange: (dirty: boolean) => void
   view: 'schedule' | 'totals' | 'settings'
 }) {
   const [monday, setMonday] = useState(() => initialWeek(term))
@@ -140,6 +141,11 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   }, [path, handleError, refreshRecords, loadVersion])
 
   const changed = Boolean(week && (applySettings || unresolved.length || JSON.stringify(week) !== JSON.stringify(details?.week)))
+  useLayoutEffect(() => {
+    onDirtyChange(changed)
+    return () => onDirtyChange(false)
+  }, [changed, onDirtyChange])
+
   useEffect(() => {
     if (lastSettingsVersion.current === settingsVersion || pending) return
     lastSettingsVersion.current = settingsVersion

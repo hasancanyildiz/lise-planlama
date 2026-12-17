@@ -283,6 +283,34 @@ class PilotWorkflowTest(unittest.TestCase):
         self.request(admin, "PUT", f"{coverage_url}/restore", json={"ids": [coverage["id"]]})
         self.assertEqual(self.request(admin, "GET", coverage_url).json()[0]["status"], "assigned")
 
+        teacher_day_url = f"{coverage_url}/teacher-day"
+        teacher_day = {"lesson_date": MONDAY, "timetable_version": timetable["version"], "teacher_id": teachers[0]["id"]}
+        preview_params = {"lesson_date": MONDAY, "teacher_id": teachers[0]["id"]}
+        day_preview = self.request(admin, "GET", f"{coverage_url}/options", params=preview_params).json()
+        self.assertEqual([item["section_name"] for item in day_preview["lessons"]], ["9-A", "11-A"])
+        self.assertEqual([item["status"] for item in day_preview["lessons"]], ["assigned", None])
+        self.request(admin, "POST", teacher_day_url, 409, json={**teacher_day, "timetable_version": timetable["version"] + 1})
+        self.assertEqual(self.request(admin, "POST", teacher_day_url, json=teacher_day).json(), {"created": 1})
+        self.assertEqual(self.request(admin, "POST", teacher_day_url, json=teacher_day).json(), {"created": 0})
+        day_preview = self.request(admin, "GET", f"{coverage_url}/options", params=preview_params).json()
+        first_lesson, next_lesson = day_preview["lessons"]
+        self.assertEqual((first_lesson["status"], first_lesson["assigned_teacher_name"]), ("assigned", teacher_names[1]))
+        self.assertEqual(next_lesson["status"], "pending")
+        next_record_url = f"{coverage_url}/{next_lesson['coverage_id']}"
+        next_candidates = self.request(admin, "GET", f"{next_record_url}/duty-candidates").json()
+        self.assertEqual([item["teacher_id"] for item in next_candidates["candidates"]], [teachers[1]["id"]])
+        self.request(admin, "PUT", f"{next_record_url}/assignment", json={
+            "teacher_id": teachers[1]["id"], "selection": "duty",
+        })
+        self.request(admin, "POST", teacher_day_url, 409, json={**teacher_day, "teacher_id": teachers[1]["id"]})
+        other_lesson = next(item for item in options["lessons"] if item["section_name"] == "10-A")
+        other = self.request(admin, "POST", coverage_url, 201, json={
+            **absence, "section_id": other_lesson["section_id"], "slot_id": other_lesson["slot_id"],
+        }).json()
+        other_candidates = self.request(admin, "GET", f"{coverage_url}/{other['id']}/duty-candidates").json()
+        self.assertEqual(other_candidates["candidates"], [])
+        self.assertEqual(other_candidates["manual_candidates"], [])
+
         self.assert_exports(admin, term_path, timetable["version"], duty["version"], teachers[0]["id"],
                             sections["9-A"]["id"], teacher_names[1])
         teacher = self.client()

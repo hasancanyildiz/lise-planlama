@@ -353,7 +353,8 @@ class LessonCoverage(Base):
             ondelete="CASCADE",
         ),
         Index(
-            "uq_lesson_coverages_section_period", "term_id", "lesson_date", "section_id", "period_number",
+            "uq_lesson_coverages_section_period_teacher", "term_id", "lesson_date", "section_id",
+            "period_number", "original_teacher_id",
             unique=True, postgresql_where=text("deleted_at IS NULL"),
         ),
         CheckConstraint("end_time > start_time", name="ck_lesson_coverages_time_order"),
@@ -371,6 +372,7 @@ class LessonCoverage(Base):
     lesson_name: Mapped[str] = mapped_column(String(100))
     original_teacher_id: Mapped[int] = mapped_column()
     original_teacher_name: Mapped[str] = mapped_column(String(120))
+    whole_day_absence: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     period_number: Mapped[int] = mapped_column()
     start_time: Mapped[time] = mapped_column()
     end_time: Mapped[time] = mapped_column()

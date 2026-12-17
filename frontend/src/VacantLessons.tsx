@@ -2,6 +2,7 @@ import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
+import type { Teacher } from './api'
 import { formatSchoolDate } from './calendarData'
 import type { Term } from './calendarData'
 
@@ -69,11 +70,12 @@ function useRequestError(onSessionExpired: () => void) {
 }
 
 function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
-  headingId = 'coverage-duty-candidates-heading', reassign = false }: Props & {
+  headingId = 'coverage-duty-candidates-heading', reassign = false, dutyOnly = false }: Props & {
   path: string
   pending: boolean
   headingId?: string
   reassign?: boolean
+  dutyOnly?: boolean
   onAssign: (teacherId: number, selection: AssignmentSelection) => Promise<void>
 }) {
   const [result, setResult] = useState<DutyCandidates | null>(null)
@@ -81,7 +83,7 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
   const [teacherId, setTeacherId] = useState<number | null>(null)
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const loading = result === null && !error
-  const manual = result?.candidates.length === 0
+  const manual = !dutyOnly && result?.candidates.length === 0
   const candidates = (manual ? result.manual_candidates : result?.candidates) ?? []
 
   useEffect(() => {
@@ -152,80 +154,78 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
     const today = dateInIstanbul()
     return today >= term.start_date && today <= term.end_date ? today : term.start_date
   })
+  const [teachers, setTeachers] = useState<Teacher[] | null>(null)
+  const [teacherId, setTeacherId] = useState<number | null>(null)
   const [options, setOptions] = useState<Options | null>(null)
-  const [sectionId, setSectionId] = useState<number | null>(null)
-  const [slotId, setSlotId] = useState<number | null>(null)
+  const [activeCoverage, setActiveCoverage] = useState<number | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const path = '/api/terms/' + term.id + '/lesson-coverages'
-  const sections = new Map([...new Map(options?.lessons.map((lesson) => [lesson.section_id, lesson.section_name]))]
-    .sort((first, second) => first[1].localeCompare(second[1], 'tr', { numeric: true })))
-  const section = sectionId ?? sections.keys().next().value
-  const lessons = options?.lessons.filter((lesson) => lesson.section_id === section) ?? []
-  const selected = lessons.find((lesson) => lesson.slot_id === slotId)
-  const pendingCoverageId = selected?.status === 'pending' ? selected.coverage_id : null
-  const loading = Boolean(date && options === null && !error)
+  const loading = Boolean(date && teacherId !== null && options === null && !error)
+  const selected = options?.lessons.find((lesson) => lesson.coverage_id === activeCoverage)
 
   useEffect(() => {
-    if (!date) return
     const controller = new AbortController()
-    void api<Options>(path + '/options?' + new URLSearchParams({ lesson_date: date }), { signal: controller.signal })
-      .then(setOptions)
+    void api<Teacher[]>('/api/teachers', { signal: controller.signal })
+      .then((items) => setTeachers(items.sort((a, b) => a.full_name.localeCompare(b.full_name, 'tr'))))
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
-  }, [path, date, refresh, changes, reportError])
+  }, [reportError])
 
-  function clearSelection() {
+  useEffect(() => {
+    if (!date || teacherId === null) return
+    const controller = new AbortController()
+    const query = new URLSearchParams({ lesson_date: date, teacher_id: String(teacherId) })
+    void api<Options>(path + '/options?' + query, { signal: controller.signal })
+      .then((items) => { if (!controller.signal.aborted) setOptions(items) })
+      .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
+    return () => controller.abort()
+  }, [path, date, teacherId, refresh, changes, reportError])
+
+  function clearPreview() {
     setOptions(null)
-    setSectionId(null)
-    setSlotId(null)
+    setActiveCoverage(null)
     setError('')
     setNotice('')
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!selected || selected.status || !options) return
+    if (!options?.lessons.length || teacherId === null || pending) return
     setPending(true)
     setError('')
     setNotice('')
     try {
-      const result = await post<{ id: number; status: CoverageStatus }>(path, {
-        lesson_date: date, timetable_version: options.timetable_version,
-        section_id: selected.section_id, slot_id: selected.slot_id,
+      const result = await post<{ created: number }>(path + '/teacher-day', {
+        lesson_date: date, timetable_version: options.timetable_version, teacher_id: teacherId,
       })
-      setOptions({
-        ...options,
-        lessons: options.lessons.map((item) => item.section_id === selected.section_id && item.slot_id === selected.slot_id
-          ? { ...item, coverage_id: result.id, status: result.status } : item),
-      })
-      setNotice('Boş ders kaydedildi. ' + statusLabel[result.status] + '.')
+      setNotice(result.created > 0
+        ? result.created + ' boş ders kaydedildi. Tablodan nöbetçi seçebilirsiniz.'
+        : 'Yeni kayıt açılmadı. Derslerin mevcut durumları tabloda gösteriliyor.')
       onChanged()
     } catch (failure) {
-      if (failure instanceof HttpError && failure.status === 409) {
-        clearSelection()
-        setRefresh((value) => value + 1)
-      }
+      if (failure instanceof HttpError && failure.status === 409) setRefresh((value) => value + 1)
       reportError(failure)
     } finally {
       setPending(false)
     }
   }
 
-  async function assign(coverageId: number, teacherId: number, selection: AssignmentSelection) {
+  async function assign(coverageId: number, teacher: number, selection: AssignmentSelection) {
     setPending(true)
     setNotice('')
     try {
       const result = await put<{ status: CoverageStatus; assigned_teacher_name: string | null }>(
-        path + '/' + coverageId + '/assignment', { teacher_id: teacherId, selection },
+        path + '/' + coverageId + '/assignment', { teacher_id: teacher, selection },
       )
       setOptions((current) => current && ({
         ...current,
         lessons: current.lessons.map((item) => item.coverage_id === coverageId
           ? { ...item, status: result.status, assigned_teacher_name: result.assigned_teacher_name } : item),
       }))
+      setActiveCoverage(null)
       setNotice('Öğretmen görevlendirildi.')
       onChanged()
     } finally {
@@ -235,65 +235,65 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   return (
     <section className="card section-lessons" aria-labelledby="report-lesson-heading">
-      <h2 id="report-lesson-heading">Boş Ders Bildir</h2>
-      <form onSubmit={submit}>
+      <h2 id="report-lesson-heading">Öğretmene Göre Boş Ders Bildir</h2>
+      <form onSubmit={(event) => void submit(event)}>
         <div className="vacant-lesson-fields">
-          <label>Ders tarihi
-            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending}
-              onChange={(event) => { clearSelection(); setDate(event.target.value) }} />
-          </label>
-          <label>Şube
-            <select value={section ?? ''} disabled={pending || !sections.size}
-              onChange={(event) => { setSectionId(Number(event.target.value)); setSlotId(null); setNotice(''); setError('') }}>
-              {sections.size === 0 && <option value="">Şube seç</option>}
-              {[...sections].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </label>
-          <label>Ders saati
-            <select value={slotId ?? ''} disabled={pending || !lessons.length} required
+          <label>İzinli Öğretmen
+            <select value={teacherId ?? ''} required disabled={pending || !teachers?.length}
               onChange={(event) => {
-                setSlotId(event.target.value ? Number(event.target.value) : null)
-                setNotice('')
-                setError('')
+                clearPreview()
+                setTeacherId(event.target.value ? Number(event.target.value) : null)
               }}>
-              <option value="">Ders saati seç</option>
-              {lessons.map((lesson) => (
-                <option key={lesson.slot_id} value={lesson.slot_id}>
-                  {lesson.period_number}. ders · {lesson.start_time.slice(0, 5)}–{lesson.end_time.slice(0, 5)}
-                  {lesson.status ? ' (' + statusLabel[lesson.status] + ')' : ''}
-                </option>
-              ))}
+              <option value="">{teachers === null ? 'Öğretmenler yükleniyor…' : 'Öğretmen seç'}</option>
+              {teachers?.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.full_name}</option>)}
             </select>
           </label>
+          <label>Ders Tarihi
+            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending}
+              onChange={(event) => { clearPreview(); setDate(event.target.value) }} />
+          </label>
         </div>
-        {loading && <p role="status">Yayımlanmış dersler yükleniyor…</p>}
+        {loading && <p role="status">Öğretmenin yayımlanmış dersleri yükleniyor…</p>}
         {error && <p className="message error" role="alert">{error}</p>}
-        {options && options.lessons.length === 0 && <p className="muted">Bu tarihte yayımlanmış ders bulunamadı.</p>}
-        {selected && (
-          <dl className="vacant-lesson-details">
-            <div><dt>Ders</dt><dd>{selected.lesson_name}</dd></div>
-            <div><dt>Programdaki öğretmen</dt><dd>{selected.original_teacher_name}</dd></div>
-            {selected.status && <div><dt>Kayıt durumu</dt><dd>{statusLabel[selected.status]}</dd></div>}
-            {selected.assigned_teacher_name && <div><dt>Atanan öğretmen</dt><dd>{selected.assigned_teacher_name}</dd></div>}
-          </dl>
-        )}
         {notice && <p className="message success" role="status">{notice}</p>}
-        <div className="actions">
-          <button className="primary" disabled={pending || !selected || Boolean(selected.status)}>
-            {pending ? 'Kaydediliyor…' : 'Boş ders kaydet'}
-          </button>
-          <button className="secondary" type="button" disabled={!date || loading || pending} onClick={() => {
-            clearSelection()
-            setRefresh((value) => value + 1)
-          }}>Dersleri yenile</button>
-        </div>
+        {options && !options.lessons.length && <p className="muted">Bu öğretmenin seçili tarihte yayımlanmış dersi yok.</p>}
+        {!!options?.lessons.length && <>
+          <div className="table-scroll">
+            <table aria-label="İzinli öğretmenin günlük dersleri">
+              <thead><tr>
+                <th scope="col">Ders Saati</th><th scope="col">Şube</th><th scope="col">Ders</th>
+                <th scope="col">Durum</th><th scope="col">İşlem</th>
+              </tr></thead>
+              <tbody>{options.lessons.map((lesson) => (
+                <tr key={lesson.section_id + ':' + lesson.slot_id}>
+                  <th scope="row">
+                    {lesson.period_number}. ders · {lesson.start_time.slice(0, 5)}–{lesson.end_time.slice(0, 5)}
+                  </th>
+                  <td>{lesson.section_name}</td><td>{lesson.lesson_name}</td>
+                  <td>{lesson.assigned_teacher_name ?? (lesson.status ? statusLabel[lesson.status] : 'Henüz bildirilmedi')}</td>
+                  <td>{lesson.status === 'pending' && <button className="secondary" type="button" disabled={pending}
+                    aria-expanded={activeCoverage === lesson.coverage_id} onClick={() =>
+                      setActiveCoverage(activeCoverage === lesson.coverage_id ? null : lesson.coverage_id)}>
+                    {activeCoverage === lesson.coverage_id ? 'Nöbetçileri Kapat' : 'Uygun Nöbetçileri Göster'}
+                  </button>}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <div className="actions">
+            <button className="primary" disabled={pending}>
+              {pending ? 'İşlem Sürüyor…' : 'Günün Boş Derslerini Bildir'}
+            </button>
+          </div>
+        </>}
       </form>
-      {pendingCoverageId !== null && (
-        <CoverageDutyCandidates key={pendingCoverageId}
-          path={path + '/' + pendingCoverageId + '/duty-candidates'} pending={pending}
-          onAssign={(teacherId, selection) => assign(pendingCoverageId, teacherId, selection)}
+      {selected && activeCoverage !== null && selected.status === 'pending' && <>
+        <p className="muted">{selected.period_number}. ders · {selected.section_name} · {selected.lesson_name}</p>
+        <CoverageDutyCandidates key={activeCoverage} dutyOnly
+          path={path + '/' + activeCoverage + '/duty-candidates'} pending={pending}
+          onAssign={(teacher, selection) => assign(activeCoverage, teacher, selection)}
           onSessionExpired={onSessionExpired} />
-      )}
+      </>}
     </section>
   )
 }

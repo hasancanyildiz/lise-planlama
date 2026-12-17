@@ -58,6 +58,16 @@ class CoverageCreate(BaseModel):
     slot_id: Identifier
 
 
+class TeacherDayCoverageCreate(BaseModel):
+    lesson_date: date
+    timetable_version: Identifier
+    teacher_id: Identifier
+
+
+class TeacherDayCoverageResult(BaseModel):
+    created: int
+
+
 class CoverageRead(PublishedLesson):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -114,17 +124,20 @@ def publication_for_date(db: Database, term: SchoolTerm, lesson_date: date) -> T
     return publication
 
 
-def published_lessons(publication: TimetablePublication, lesson_date: date) -> list[LessonOption]:
+def published_lessons(
+    publication: TimetablePublication, lesson_date: date, teacher_id: int | None = None
+) -> list[LessonOption]:
     schedule = TimetableSchedule.model_validate(publication.schedule)
     slots = {slot.id: slot for slot in schedule.slots if slot.weekday == lesson_date.isoweekday()}
     lessons = []
     for item in schedule.placements:
         slot = slots.get(item.slot_id)
-        if slot is not None:
+        if slot is not None and (teacher_id is None or teacher_id in item.teacher_ids):
             lessons.append(LessonOption(
                 slot_id=slot.id, section_id=item.section_id, section_name=item.section_name,
                 lesson_id=item.lesson_id, lesson_name=item.lesson_name,
-                original_teacher_id=item.teacher_id, original_teacher_name=item.teacher_label,
+                original_teacher_id=item.teacher_id if teacher_id is None else teacher_id,
+                original_teacher_name=item.teacher_label if teacher_id is None else item.teacher_entries.get(teacher_id, item.teacher_label),
                 co_teacher_id=item.co_teacher_id,
                 third_teacher_id=item.third_teacher_id,
                 period_number=slot.period_number, start_time=slot.start_time, end_time=slot.end_time,
@@ -136,6 +149,28 @@ def coverages_on_date(term_id: int, lesson_date: date):
     return select(LessonCoverage).where(
         LessonCoverage.term_id == term_id, LessonCoverage.lesson_date == lesson_date,
         LessonCoverage.deleted_at.is_(None),
+    )
+
+
+def coverage_slot(item: LessonOption | LessonCoverage) -> tuple[int, int, int]:
+    return item.section_id, item.period_number, item.original_teacher_id
+
+
+def assigned_coverages_on_date(lesson_date: date):
+    return select(LessonCoverage).where(
+        LessonCoverage.lesson_date == lesson_date,
+        LessonCoverage.status == "assigned",
+        LessonCoverage.deleted_at.is_(None),
+    )
+
+
+def new_coverage(
+    publication: TimetablePublication, lesson_date: date, lesson: LessonOption, *, whole_day_absence: bool = False
+) -> LessonCoverage:
+    return LessonCoverage(
+        term_id=publication.term_id, timetable_version=publication.version, lesson_date=lesson_date,
+        reported_at=datetime.now(UTC), status="pending", whole_day_absence=whole_day_absence,
+        **lesson.model_dump(include=set(PublishedLesson.model_fields)),
     )
 
 
@@ -164,25 +199,62 @@ def list_coverages(term_id: int, db: Database, response: Response, deleted: bool
 
 
 @router.get("/{term_id}/lesson-coverages/options")
-def list_lesson_options(term_id: int, lesson_date: date, db: Database, response: Response) -> LessonOptions:
+def list_lesson_options(
+    term_id: int, lesson_date: date, db: Database, response: Response, teacher_id: Identifier | None = None
+) -> LessonOptions:
     response.headers["Cache-Control"] = "no-store"
     publication = publication_for_date(db, get_term(db, term_id), lesson_date)
     reported = {
-        (row.section_id, row.period_number): row
+        coverage_slot(row): row
         for row in db.scalars(coverages_on_date(term_id, lesson_date))
     }
     teacher_ids = {row.assigned_teacher_id for row in reported.values() if row.assigned_teacher_id is not None}
     assigned_names = dict(db.execute(
         select(Teacher.id, Teacher.full_name).where(Teacher.id.in_(teacher_ids))
     ).all()) if teacher_ids else {}
-    lessons = published_lessons(publication, lesson_date)
+    lessons = published_lessons(publication, lesson_date, teacher_id)
+    if teacher_id is not None:
+        lessons.sort(key=lambda lesson: (lesson.start_time, lesson.section_name))
     for lesson in lessons:
-        record = reported.get((lesson.section_id, lesson.period_number))
+        record = reported.get(coverage_slot(lesson))
         if record is not None:
             lesson.coverage_id = record.id
             lesson.status = record.status
             lesson.assigned_teacher_name = assigned_names.get(record.assigned_teacher_id)
     return LessonOptions(timetable_version=publication.version, lessons=lessons)
+
+
+@router.post("/{term_id}/lesson-coverages/teacher-day", dependencies=[Depends(require_app_header)])
+def report_teacher_day(term_id: int, data: TeacherDayCoverageCreate, db: Database) -> TeacherDayCoverageResult:
+    term = get_term(db, term_id, lock=True)
+    publication = publication_for_date(db, term, data.lesson_date)
+    if publication.version != data.timetable_version:
+        raise HTTPException(409, "Ders programı yeniden yayımlanmış. Dersleri yenileyip tekrar seçin.")
+    teacher = db.get(Teacher, data.teacher_id, with_for_update=True)
+    if teacher is None or teacher.deleted_at is not None:
+        raise HTTPException(404, "Öğretmen bulunamadı.")
+    lessons = published_lessons(publication, data.lesson_date, teacher.id)
+    if not lessons:
+        raise HTTPException(422, "Öğretmenin seçili tarihte yayımlanmış dersi yok.")
+    existing_assignment = db.scalar(assigned_coverages_on_date(data.lesson_date).where(
+        LessonCoverage.assigned_teacher_id == teacher.id,
+    ).limit(1))
+    if existing_assignment is not None:
+        raise HTTPException(409, "Öğretmenin bu tarihte boş ders görevlendirmesi var. Önce o görevlendirmeyi değiştirin veya iptal edin.")
+    reported = {coverage_slot(row): row for row in db.scalars(coverages_on_date(term_id, data.lesson_date).where(
+        LessonCoverage.original_teacher_id == teacher.id,
+    ))}
+    created = 0
+    for lesson in lessons:
+        row = reported.get(coverage_slot(lesson))
+        if row is None:
+            db.add(new_coverage(publication, data.lesson_date, lesson, whole_day_absence=True))
+            created += 1
+        elif row.status != "cancelled" and not row.whole_day_absence:
+            row.whole_day_absence = True
+            row.revision += 1
+    db.commit()
+    return TeacherDayCoverageResult(created=created)
 
 
 @router.post("/{term_id}/lesson-coverages", status_code=201, dependencies=[Depends(require_app_header)])
@@ -201,15 +273,12 @@ def create_lesson_coverage(term_id: int, data: CoverageCreate, db: Database) -> 
     existing = db.scalar(coverages_on_date(term_id, data.lesson_date).where(
         LessonCoverage.section_id == lesson.section_id,
         LessonCoverage.period_number == lesson.period_number,
+        LessonCoverage.original_teacher_id == lesson.original_teacher_id,
     ))
     duplicate = "Bu şube ve ders saati için boş ders kaydı zaten var."
     if existing is not None:
         raise HTTPException(409, duplicate)
-    row = LessonCoverage(
-        term_id=term_id, timetable_version=publication.version, lesson_date=data.lesson_date,
-        reported_at=datetime.now(UTC), status="pending",
-        **lesson.model_dump(exclude={"slot_id", "status", "coverage_id", "assigned_teacher_name", "co_teacher_id", "third_teacher_id"}),
-    )
+    row = new_coverage(publication, data.lesson_date, lesson)
     db.add(row)
     try:
         db.flush()
@@ -217,7 +286,7 @@ def create_lesson_coverage(term_id: int, data: CoverageCreate, db: Database) -> 
         db.commit()
     except IntegrityError as error:
         db.rollback()
-        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) == "uq_lesson_coverages_section_period":
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) == "uq_lesson_coverages_section_period_teacher":
             raise HTTPException(409, duplicate) from error
         raise
     return result
@@ -235,7 +304,7 @@ def recorded_lesson_matches(coverage: LessonCoverage, lessons: list[LessonOption
         item.section_id == coverage.section_id
         and item.period_number == coverage.period_number
         and item.lesson_id == coverage.lesson_id
-        and item.original_teacher_id == coverage.original_teacher_id
+        and coverage.original_teacher_id in (item.original_teacher_id, item.co_teacher_id, item.third_teacher_id)
         and (item.start_time, item.end_time) == (coverage.start_time, coverage.end_time)
         for item in lessons
     )
@@ -250,11 +319,10 @@ def available_for_coverage(
         if item.start_time < coverage.end_time and item.end_time > coverage.start_time
         for teacher_id in (item.original_teacher_id, item.co_teacher_id, item.third_teacher_id) if teacher_id is not None
     }
-    other_coverages = select(LessonCoverage.assigned_teacher_id).where(
-        LessonCoverage.lesson_date == coverage.lesson_date,
+    other_coverages = assigned_coverages_on_date(coverage.lesson_date).with_only_columns(
+        LessonCoverage.assigned_teacher_id,
+    ).where(
         LessonCoverage.id != coverage.id,
-        LessonCoverage.status == "assigned",
-        LessonCoverage.deleted_at.is_(None),
         LessonCoverage.assigned_teacher_id.in_(teacher_ids),
         LessonCoverage.start_time < coverage.end_time,
         LessonCoverage.end_time > coverage.start_time,
@@ -262,7 +330,14 @@ def available_for_coverage(
     registered = set(db.scalars(select(Teacher.id).where(
         Teacher.id.in_(teacher_ids), Teacher.deleted_at.is_(None), Teacher.is_deputy_principal.is_(False),
     )))
-    remaining = registered - occupied - set(db.scalars(other_coverages)) - {coverage.original_teacher_id}
+    absent = select(LessonCoverage.original_teacher_id).where(
+        LessonCoverage.lesson_date == coverage.lesson_date,
+        LessonCoverage.original_teacher_id.in_(teacher_ids),
+        LessonCoverage.whole_day_absence.is_(True),
+        LessonCoverage.status != "cancelled",
+        LessonCoverage.deleted_at.is_(None),
+    )
+    remaining = registered - occupied - set(db.scalars(other_coverages)) - set(db.scalars(absent)) - {coverage.original_teacher_id}
     if not remaining:
         return remaining
     weekday = coverage.lesson_date.isoweekday()
@@ -487,6 +562,7 @@ def restore_coverages(term_id: int, data: CoverageRestore, db: Database) -> int:
     if len(rows) != len(data.ids):
         raise HTTPException(409, "Çöp kutusu değişmiş. Listeyi yenileyip tekrar deneyin.")
     teacher_ids = {row.assigned_teacher_id for row in rows if row.status == "assigned" and row.assigned_teacher_id is not None}
+    teacher_ids.update(row.original_teacher_id for row in rows if row.whole_day_absence and row.status != "cancelled")
     if teacher_ids:
         db.scalars(select(Teacher.id).where(Teacher.id.in_(teacher_ids))
                    .order_by(Teacher.id).with_for_update()).all()
@@ -495,6 +571,7 @@ def restore_coverages(term_id: int, data: CoverageRestore, db: Database) -> int:
         label = f"{row.section_name} · {row.lesson_date:%d.%m.%Y} · {row.period_number}. ders"
         duplicate = db.scalar(coverages_on_date(term_id, row.lesson_date).where(
             LessonCoverage.section_id == row.section_id, LessonCoverage.period_number == row.period_number,
+            LessonCoverage.original_teacher_id == row.original_teacher_id,
         ))
         if duplicate is not None:
             raise HTTPException(409, f"{label}: Bu saat için yeni bir kayıt var.")
@@ -502,6 +579,10 @@ def restore_coverages(term_id: int, data: CoverageRestore, db: Database) -> int:
             lessons = published_lessons(publication, row.lesson_date) if publication else []
             if not term.start_date <= row.lesson_date <= term.end_date or not recorded_lesson_matches(row, lessons):
                 raise HTTPException(409, f"{label}: Ders artık geçerli olmadığı için kayıt geri alınamadı.")
+            if row.whole_day_absence and db.scalar(assigned_coverages_on_date(row.lesson_date).where(
+                LessonCoverage.assigned_teacher_id == row.original_teacher_id,
+            ).limit(1)) is not None:
+                raise HTTPException(409, f"{label}: İzinli öğretmene o gün boş ders atanmış. Önce görevlendirmeyi değiştirin.")
             if row.status == "assigned" and (
                 row.assigned_teacher_id is None or not available_for_coverage(db, row, lessons, {row.assigned_teacher_id})
             ):

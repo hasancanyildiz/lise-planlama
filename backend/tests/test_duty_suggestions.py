@@ -114,6 +114,35 @@ class DutySuggestionTest(unittest.TestCase):
         earlier = self.week(MONDAY - timedelta(days=14), [(1, [(1, 1, [1])])])
         self.assertEqual(self.assignments(self.suggest(week, published=[earlier, last])), {1: (2, 1)})
 
+    def test_same_place_balance_prefers_teacher_with_fewer_corrected_assignments_there(self):
+        self.inputs.teachers[3].duty_exempt = True
+        week = self.week(MONDAY, [(1, [(1, 1, [])])])
+        previous = self.week(MONDAY - timedelta(days=7), [(1, [(1, 1, [1])]), (2, [(1, 1, [2])])])
+        totals = [self.total(1, {1: 1}, {1: 5}), self.total(2, {1: 1, 2: 5})]
+
+        self.assertEqual(self.assignments(self.suggest(week, totals, [previous])), {2: (1, 1)})
+
+    def test_same_place_balance_still_solves_across_days_and_keeps_locked_assignment(self):
+        self.inputs.allowed_days = {1: {1, 2}, 2: {1}}
+        week = self.week(MONDAY, [(1, [(1, 1, []), (2, 1, [3])]), (2, [(1, 1, [])])])
+        totals = [self.total(1, {2: 3}), self.total(2, {1: 3})]
+        result = self.suggest(week, totals)
+
+        self.assertEqual(self.assignments(result), {1: (2, 1), 2: (1, 1), 3: (1, 2)})
+        self.assertTrue(result.days[0].posts[1].teachers[0].locked)
+
+    def test_total_and_rotation_stay_ahead_of_same_place_balance(self):
+        self.inputs.teachers[3].duty_exempt = True
+        week = self.week(MONDAY, [(1, [(1, 1, []), (2, 1, [])])])
+        previous = self.week(MONDAY - timedelta(days=7), [(1, [(2, 1, [1]), (1, 1, [2])])])
+        totals = [self.total(1, {1: 3}), self.total(2, {2: 3})]
+        self.assertEqual(self.assignments(self.suggest(week, totals, [previous])),
+                         {1: (1, 1), 2: (1, 2)})
+
+        week = self.week(MONDAY, [(1, [(1, 1, [])])])
+        totals = [self.total(1, {1: 3}), self.total(2, {2: 4})]
+        self.assertEqual(self.assignments(self.suggest(week, totals)), {1: (1, 1)})
+
     def test_leaves_all_cells_empty_when_no_candidate_is_eligible(self):
         self.inputs.blocked = {(teacher_id, 1) for teacher_id in self.inputs.teachers}
         week = self.week(MONDAY, [(1, [(1, 1, [])])])

@@ -571,6 +571,23 @@ def count_ranks(counts: list[int]) -> dict[int, int]:
     return {count: rank for rank, count in enumerate(sorted(set(counts)))}
 
 
+def place_rewards_by_teacher(
+    candidate_places: dict[int, set[int]], place_counts: dict[int, dict[int, int]],
+) -> dict[tuple[int, int], int]:
+    teachers_by_place: dict[int, list[int]] = defaultdict(list)
+    for teacher_id, places in candidate_places.items():
+        for place_id in places:
+            teachers_by_place[place_id].append(teacher_id)
+
+    rewards = {}
+    for place_id, teacher_ids in teachers_by_place.items():
+        counts = {teacher_id: place_counts[teacher_id].get(place_id, 0) for teacher_id in teacher_ids}
+        ranks = count_ranks(list(counts.values()))
+        for teacher_id, count in counts.items():
+            rewards[teacher_id, place_id] = len(ranks) - 1 - ranks[count]
+    return rewards
+
+
 def suggest_assignments(
     week: DutyWeek, term: SchoolTerm, inputs: DutyInputs, totals: list[DutyRosterTotal],
     published: list[DutyWeek],
@@ -603,13 +620,22 @@ def suggest_assignments(
                       for teacher in teachers}
     overall_ranks = count_ranks(list(overall_counts.values()))
     usual_days, previous_places = duty_suggestion_history(week, published)
+    place_counts = {teacher.id: {
+        place.place_id: place.assignments for place in totals_by_teacher[teacher.id].places
+    } if teacher.id in totals_by_teacher else {} for teacher in teachers}
+    candidate_places = {
+        teacher.id: {cells[index][1].place_id for index in candidates_by_teacher[teacher.id]}
+        for teacher in teachers
+    }
+    peer_rewards = place_rewards_by_teacher(candidate_places, place_counts)
     # Award positive scores only for actual preferences. A filler assignment
     # should not earn a fairness point merely because some cell is available.
     # Each weight exceeds the sum of all lower priorities for the whole week.
     fill_weight = limit + 1
     balance_weight = fill_weight**2
     max_place_rank = len({post.place_id for _, post, _ in cells}) - 1
-    rotation_weight = (limit * max_place_rank + 1) * balance_weight
+    peer_weight = (limit * max_place_rank + 1) * balance_weight
+    rotation_weight = (limit * max(peer_rewards.values(), default=0) + 1) * peer_weight
     total_weight = (limit + 1) * rotation_weight
 
     flow = SimpleMinCostFlow()
@@ -625,14 +651,13 @@ def suggest_assignments(
         for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
             flow.add_arc_with_capacity_and_unit_cost(cell_node, sink, min(limit, capacity), 0)
         for teacher_node, teacher in enumerate(teachers, start=1):
-            total = totals_by_teacher.get(teacher.id)
             # Decreasing rank is equivalent to rewarding every cumulative
             # low-count group that includes this teacher.
             rank_reward = len(overall_ranks) - 1 - overall_ranks[overall_counts[teacher.id]]
             flow.add_arc_with_capacity_and_unit_cost(source, teacher_node, 1, -rank_reward * total_weight)
-            counts = {place.place_id: place.assignments for place in total.places} if total else {}
+            counts = place_counts[teacher.id]
             indices = candidates_by_teacher[teacher.id]
-            place_ids = {cells[index][1].place_id for index in indices}
+            place_ids = candidate_places[teacher.id]
             previous_place = previous_places.get(teacher.id)
             rotation_possible = previous_place in place_ids and len(place_ids) > 1
             ranks = count_ranks([counts.get(place, 0) for place in place_ids])
@@ -641,6 +666,7 @@ def suggest_assignments(
                 balance_reward = len(ranks) - 1 - ranks[counts.get(post.place_id, 0)]
                 score = (
                     (rotation_possible and post.place_id != previous_place) * rotation_weight
+                    + peer_rewards.get((teacher.id, post.place_id), 0) * peer_weight
                     + balance_reward * balance_weight
                     + fill_weight
                     + (usual_days.get(teacher.id) == day.weekday)

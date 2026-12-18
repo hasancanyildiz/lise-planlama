@@ -141,7 +141,9 @@ def integer_value(
     return result
 
 
-def row_values(sheet, headers: list[str], sheet_name: str, issues: list[str]) -> list[RowState]:
+def row_values(
+    sheet, headers: list[str], sheet_name: str, issues: list[str], *, value_count: int | None = None
+) -> list[RowState]:
     if sheet.max_row > MAX_IMPORT_ROWS + 1:
         issues.append(f"{sheet_name}: En fazla {MAX_IMPORT_ROWS} veri satırı kabul edilir.")
         return []
@@ -155,6 +157,7 @@ def row_values(sheet, headers: list[str], sheet_name: str, issues: list[str]) ->
         issues.append(f"{sheet_name}: Başlıklar şablondaki ad ve sırayla aynı olmalıdır.")
         return []
 
+    headers = headers[:value_count]
     result = []
     for row_number, cells in enumerate(
         sheet.iter_rows(min_row=2, max_col=len(headers)), start=2
@@ -181,19 +184,19 @@ def display_value(value: object) -> str:
 
 
 def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
-    """Read the lesson summaries of the school's printed class report."""
+    """Read the first three columns of blank templates and printed class reports."""
     rows = []
     found = set()
     summaries = set()
     section_pattern = re.compile(r"Sınıf Kodu\s*:?\s*((?:9|10|11|12)\s*[/\-]\s*[A-ZÇĞİÖŞÜ]+)", re.IGNORECASE)
     for sheet in workbook.worksheets:
-        if sheet.max_column is not None and sheet.max_column < 5:
+        if sheet.max_column is not None and sheet.max_column < 3:
             continue
         reported_rows = sheet.max_row or 0
         section = None
         in_summary = False
-        for number, cells in enumerate(sheet.iter_rows(max_row=5001, max_col=5), start=1):
-            first, lesson, hours, _room, teacher = [cell.value for cell in cells]
+        for number, cells in enumerate(sheet.iter_rows(max_row=5001, max_col=3), start=1):
+            first, lesson, hours = [cell.value for cell in cells]
             if number == 5001:
                 if any(cell.value is not None for cell in cells) or reported_rows > 5000:
                     issues.append(f"{sheet.title}: Okul raporu en fazla 5000 satır olabilir.")
@@ -212,18 +215,18 @@ def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
                 continue
             if section is None:
                 continue
-            if (lesson, hours, teacher) == ("Ders", "HDS", "Öğretmen Adı"):
+            if (lesson, hours) == ("Ders", "HDS"):
                 in_summary = True
                 continue
             if not in_summary or not re.fullmatch(r"\d+(?:\.0)?", str(first)):
                 continue
             if all(value is None or (isinstance(value, str) and not value.strip())
-                   for value in (lesson, hours, teacher)):
+                   for value in (lesson, hours)):
                 continue
             state = RowState("Dersler", number, {
                 "Şube": section, "Ders": school_lesson_name(lesson) if isinstance(lesson, str) else lesson,
                 "Haftalık Saat": hours, "Excel Ders Kodu": lesson,
-                "Excel'deki Öğretmenler": teacher, "Kaynak Sayfa": sheet.title,
+                "Kaynak Sayfa": sheet.title,
             })
             if any(cell.data_type == "f" for cell in cells):
                 state.error("Satır", "Formül hücreleri desteklenmez.")
@@ -240,7 +243,7 @@ def school_report_rows(workbook, issues: list[str]) -> list[RowState]:
     return rows
 
 
-def database_fingerprint(db: Database, term_id: int) -> str:
+def database_fingerprint(db: Database, term_id: int, sections_only: bool) -> str:
     teachers = db.execute(
         select(
             Teacher.id, Teacher.full_name, Teacher.branch, Teacher.phone,
@@ -263,6 +266,7 @@ def database_fingerprint(db: Database, term_id: int) -> str:
         .order_by(SectionLesson.id)
     ).all()
     payload = {
+        "sections_only": sections_only,
         "teachers": [list(row) for row in teachers],
         "sections": [list(row) for row in sections],
         "lessons": [list(row) for row in lessons],
@@ -276,11 +280,13 @@ def preview_workbook(
     filename: str,
     term_id: int,
     db: Database,
+    *,
+    sections_only: bool = False,
 ) -> ImportPreview:
     if db.get(SchoolTerm, term_id) is None:
         raise HTTPException(status_code=404, detail="Dönem bulunamadı.")
     file_digest = sha256(contents).hexdigest()
-    data_digest = database_fingerprint(db, term_id)
+    data_digest = database_fingerprint(db, term_id, sections_only)
     issues: list[str] = []
     try:
         with ZipFile(BytesIO(contents)) as archive:
@@ -314,7 +320,10 @@ def preview_workbook(
                 issues.append("Şablonda bulunmayan sayfalar: " + ", ".join(sorted(unknown)) + ".")
         else:
             for name, headers in REQUIRED_SHEETS.items():
-                states.extend(row_values(workbook[name], headers, name, issues))
+                if sections_only and name == "Ogretmenler":
+                    continue
+                value_count = len(headers) - 2 if sections_only and name == "Dersler" else None
+                states.extend(row_values(workbook[name], headers, name, issues, value_count=value_count))
     finally:
         workbook.close()
 
@@ -510,7 +519,8 @@ def preview_workbook(
         ref = ("existing", teacher.id)
         teacher_limit.setdefault(ref, teacher.max_weekly_lessons)
         teacher_row_for_ref.setdefault(ref, None)
-        teacher_name_for_ref.setdefault(ref, f"{teacher.full_name} ({teacher.branch})")
+        label = "Mevcut atamadaki öğretmen" if sections_only else f"{teacher.full_name} ({teacher.branch})"
+        teacher_name_for_ref.setdefault(ref, label)
 
     def imported_teacher_ref(target) -> tuple[str, int | tuple[str, str]] | None:
         if target is None:
@@ -568,12 +578,16 @@ def preview_workbook(
         limit = teacher_limit.get(ref)
         if limit is None:
             message = f"{teacher_name_for_ref[ref]} için haftalık ders üst sınırı tanımlı değil; atamalı içe aktarma için bu sınır gereklidir."
-            relevant_rows = import_rows_by_teacher.get(ref, [])
-            if relevant_rows:
-                for row in relevant_rows:
-                    row.error("Öğretmen", message)
-            elif teacher_row_for_ref.get(ref) is not None:
-                teacher_row_for_ref[ref].error("Haftalık Ders Üst Sınırı", message)
+        elif total_hours > limit:
+            message = f"{teacher_name_for_ref[ref]} için dönem toplamı {total_hours} saat, üst sınır {limit} saat."
+        else:
+            continue
+        relevant_rows = import_rows_by_teacher.get(ref, [])
+        if relevant_rows:
+            for row in relevant_rows:
+                row.error("Öğretmen", message)
+        elif teacher_row_for_ref.get(ref) is not None:
+            teacher_row_for_ref[ref].error("Haftalık Ders Üst Sınırı", message)
 
     other_term_loads = db.execute(term_loads().where(Section.term_id != term_id)).all()
     highest_other_term_load: dict[int, int] = defaultdict(int)
@@ -591,15 +605,6 @@ def preview_workbook(
                     "Haftalık Ders Üst Sınırı",
                     f"Başka bir dönemde öğretmenin yükü {other_load} saat; sınır en az bu değer olmalıdır.",
                 )
-            continue
-        if total_hours > limit:
-            message = f"{teacher_name_for_ref[ref]} için dönem toplamı {total_hours} saat, üst sınır {limit} saat."
-            relevant_rows = import_rows_by_teacher.get(ref, [])
-            if relevant_rows:
-                for row in relevant_rows:
-                    row.error("Öğretmen", message)
-            elif teacher_row_for_ref.get(ref) is not None:
-                teacher_row_for_ref[ref].error("Haftalık Ders Üst Sınırı", message)
 
     return build_response(filename, term_id, states, issues, file_digest, data_digest)
 
@@ -649,16 +654,17 @@ def import_preview(
     db: Database,
     term_id: int = Form(..., gt=0),
     file: UploadFile = File(...),
+    sections_only: bool = Form(False),
 ) -> ImportPreview:
     filename, contents = read_upload(file)
-    return preview_workbook(contents, filename, term_id, db)
+    return preview_workbook(contents, filename, term_id, db, sections_only=sections_only)
 
 
 def clean_value(row: ImportRow, field: str) -> str:
     return " ".join(row.values.get(field, "").split())
 
 
-def apply_import(preview: ImportPreview, db: Database) -> None:
+def apply_import(preview: ImportPreview, db: Database, *, sections_only: bool = False) -> None:
     term_id = preview.term_id
     teachers = list(db.scalars(select(Teacher).where(Teacher.deleted_at.is_(None)).order_by(Teacher.id).with_for_update()))
     teacher_by_key: dict[tuple[str, str], Teacher] = {
@@ -779,9 +785,10 @@ def apply_import(preview: ImportPreview, db: Database) -> None:
     for teacher_id, _assigned_term_id, assigned_hours in loads:
         teacher = teacher_by_id[teacher_id]
         if teacher.max_weekly_lessons is None or assigned_hours > teacher.max_weekly_lessons:
+            label = "Mevcut atamadaki öğretmen" if sections_only else teacher.full_name
             raise HTTPException(
                 status_code=409,
-                detail=f"{teacher.full_name} öğretmeninin ders yükü sınırını aşıyor; hiçbir kayıt uygulanmadı.",
+                detail=f"{label} için ders yükü sınırı aşılıyor; hiçbir kayıt uygulanmadı.",
             )
 
 
@@ -823,6 +830,7 @@ def confirm_import(
     file_sha256: str = Form(...),
     data_fingerprint: str = Form(...),
     file: UploadFile = File(...),
+    sections_only: bool = Form(False),
 ) -> ImportConfirmResponse:
     if not approved:
         raise HTTPException(status_code=400, detail="İçe aktarma için yönetici onayı gerekir.")
@@ -831,7 +839,7 @@ def confirm_import(
     filename, contents = read_upload(file)
     try:
         lock_import_data(db, term_id)
-        preview = preview_workbook(contents, filename, term_id, db)
+        preview = preview_workbook(contents, filename, term_id, db, sections_only=sections_only)
         if preview.file_sha256 != file_sha256 or preview.data_fingerprint != data_fingerprint:
             db.rollback()
             return ImportConfirmResponse(
@@ -846,7 +854,7 @@ def confirm_import(
                 message="Güncel dosya doğrulamasında hata bulundu. Hiçbir kayıt uygulanmadı.",
                 preview=preview,
             )
-        apply_import(preview, db)
+        apply_import(preview, db, sections_only=sections_only)
         db.commit()
         return ImportConfirmResponse(
             status="imported",

@@ -387,6 +387,65 @@ class PilotWorkflowTest(unittest.TestCase):
         regenerated = self.request(client, "POST", draft_path).json()
         self.assertGreater(regenerated["revision"], generated["revision"])
 
+    def test_section_import_ignores_teacher_information_in_old_workbooks(self):
+        admin = self.admin()
+        term = self.request(admin, "POST", "/api/terms", 201, json={
+            "name": "Şube Aktarım Testi", "start_date": MONDAY, "end_date": "2026-12-25",
+        }).json()
+        sections = self.request(admin, "GET", f"/api/terms/{term['id']}/sections").json()
+        section = next(item for item in sections if item["name"] == "9-A")
+        lesson_url = f"/api/sections/{section['id']}/lessons"
+        params = {"term_id": term["id"], "sections_only": "true"}
+
+        def import_workbook(workbook, ignored_name=None):
+            files = upload(workbook)
+            preview = self.request(admin, "POST", "/api/files/import-preview", data=params, files=files)
+            if ignored_name is not None:
+                self.assertNotIn(ignored_name, preview.text)
+            result = preview.json()
+            self.assertTrue(result["can_confirm"], result)
+            confirmed = self.request(admin, "POST", "/api/files/import-confirm", files=files, data={
+                **params, "approved": "true", "file_sha256": result["file_sha256"],
+                "data_fingerprint": result["data_fingerprint"],
+            }).json()
+            self.assertEqual(confirmed["status"], "imported")
+
+        template = self.request(admin, "GET", "/api/files/import-template")
+        workbook = load_workbook(BytesIO(template.content))
+        sheet = workbook.active
+        self.assertEqual(sheet.max_column, 3)
+        self.assertEqual([cell.value for cell in sheet[5]], ["Sıra", "Ders", "HDS"])
+        sheet["B1"], sheet["B6"], sheet["C6"] = "9-A", "Matematik", 4
+        import_workbook(workbook)
+        lesson = self.request(admin, "GET", lesson_url).json()[0]
+        self.assertIsNone(lesson["teacher_id"])
+        teacher = self.request(admin, "POST", "/api/teachers", 201, json={
+            "full_name": "Ataması Korunan Öğretmen", "username": "pilot-section-math", "branch": "Matematik",
+            "password": PASSWORD, "max_weekly_lessons": 6,
+        }).json()
+        self.request(admin, "PUT", f"{lesson_url}/{lesson['id']}/teacher", json={"teacher_id": teacher["id"]})
+
+        old_report = Workbook()
+        old_report.active.append(["Sınıf Kodu: 9-A"])
+        old_report.active.append(["Sıra", "Ders", "HDS", "Derslik", "Öğretmen Adı"])
+        old_report.active.append([1, "Matematik", 5, "9-A", "Eski Rapordaki Öğretmen"])
+        import_workbook(old_report, "Eski Rapordaki Öğretmen")
+
+        old_data = Workbook()
+        old_data.active.title = "Ogretmenler"
+        old_data.active.append(["Ad Soyad", "Branş", "Telefon", "Haftalık Ders Üst Sınırı", "Nöbet Muaf"])
+        old_data.active.append(["Dosyadaki Başka Öğretmen", "Matematik", None, 30, False])
+        old_data.create_sheet("Subeler").append(["Şube"])
+        old_lessons = old_data.create_sheet("Dersler")
+        old_lessons.append(["Şube", "Ders", "Haftalık Saat", "Günlük Üst Sınır", "Art Arda Blok Üst Sınırı",
+                            "Öğretmen Ad Soyad", "Öğretmen Branş"])
+        old_lessons.append(["9-A", "Matematik", 6, 2, 1, "Dosyadaki Başka Öğretmen", "Matematik"])
+        import_workbook(old_data, "Dosyadaki Başka Öğretmen")
+        updated = self.request(admin, "GET", lesson_url).json()[0]
+        self.assertEqual((updated["weekly_hours"], updated["teacher_id"]), (6, teacher["id"]))
+        self.assertFalse(any(item["full_name"] == "Dosyadaki Başka Öğretmen"
+                             for item in self.request(admin, "GET", "/api/teachers").json()))
+
     def assert_exports(self, client, term_path, timetable_version, duty_version, teacher_id, section_id, duty_teacher):
         grades = [f"{grade}. Sınıflar" for grade in (9, 10, 11, 12)]
         exports = f"{term_path}/exports"

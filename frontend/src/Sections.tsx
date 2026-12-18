@@ -22,18 +22,8 @@ type Lesson = {
   weekly_hours: number
   daily_limit: number
   max_block_size: number
-  teacher_id: number | null
-  co_teacher_id: number | null
-  third_teacher_id: number | null
 }
 
-type TeacherWorkload = {
-  teacher_id: number
-  full_name: string
-  branch: string
-  assigned_hours: number
-  max_weekly_lessons: number | null
-}
 type CopyLesson = Pick<Lesson, 'name' | 'weekly_hours' | 'daily_limit' | 'max_block_size'>
 type LessonCount = { section_id: number; lesson_count: number }
 
@@ -57,15 +47,11 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
   const [copyPreview, setCopyPreview] = useState<CopyLesson[] | null>(null)
   const [copyError, setCopyError] = useState('')
   const [copying, setCopying] = useState(false)
-  const [workloads, setWorkloads] = useState<TeacherWorkload[] | null>(null)
-  const [workloadError, setWorkloadError] = useState('')
-  const [workloadVersion, setWorkloadVersion] = useState(0)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const sectionPath = '/api/sections/' + section.id
   const lessonsPath = sectionPath + '/lessons'
-  const workloadsPath = '/api/terms/' + section.term_id + '/teacher-workloads'
 
   useEffect(() => {
     const controller = new AbortController()
@@ -76,16 +62,6 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
       })
     return () => controller.abort()
   }, [lessonsPath, onSessionExpired])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void api<TeacherWorkload[]>(workloadsPath, { signal: controller.signal })
-      .then((items) => { setWorkloads(items); setWorkloadError('') })
-      .catch((failure: unknown) => {
-        if (!controller.signal.aborted) report(failure, setWorkloadError, onSessionExpired)
-      })
-    return () => controller.abort()
-  }, [workloadsPath, workloadVersion, onSessionExpired])
 
   useEffect(() => {
     if (!copySourceId) return
@@ -130,9 +106,6 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
       setLessons((previous) => [...(previous ?? []).filter((item) => item.id !== saved.id), saved]
         .sort((a, b) => a.name.localeCompare(b.name, 'tr')))
       form.reset()
-      if (edited && [edited.teacher_id, edited.co_teacher_id, edited.third_teacher_id].some((id) => id !== null)) {
-        setWorkloadVersion((version) => version + 1)
-      }
       setEdited(null)
       setShowLessonForm(false)
       onLessonsChanged()
@@ -148,9 +121,6 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
       if (edited?.id === lesson.id) {
         setEdited(null)
         setShowLessonForm(false)
-      }
-      if ([lesson.teacher_id, lesson.co_teacher_id, lesson.third_teacher_id].some((id) => id !== null)) {
-        setWorkloadVersion((version) => version + 1)
       }
       onLessonsChanged()
       setNotice('Ders kaldırıldı.')
@@ -203,7 +173,6 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
       <p className="muted">Öğretmen atamalarını Öğretmenler → Program ve uygunluk bölümünden yapabilirsin.</p>
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
-      {workloadError && <p className="message error" role="alert">{workloadError}</p>}
       {lessons === null ? (!error && <p role="status">Dersler yükleniyor…</p>) : (
         <>
           {showLessonForm && <form key={edited?.id ?? 'new'} className="lesson-form section-lesson-form" onSubmit={saveLesson}>
@@ -229,14 +198,10 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
           {lessons.length === 0 ? <p className="muted">Bu şubeye henüz ders eklenmedi.</p> : (
             <div className="table-scroll">
               <table>
-                <thead><tr><th>Ders</th><th>Haftalık Saat</th><th>Öğretmen</th><th>İşlemler</th></tr></thead>
+                <thead><tr><th>Ders</th><th>Haftalık Saat</th><th>İşlemler</th></tr></thead>
                 <tbody>{lessons.map((lesson) => (
                   <tr key={lesson.id}>
                     <td>{lesson.name}</td><td>{lesson.weekly_hours}</td>
-                    <td>{[lesson.teacher_id, lesson.co_teacher_id, lesson.third_teacher_id]
-                      .filter((id) => id != null)
-                      .map((id) => workloads?.find((teacher) => teacher.teacher_id === id)?.full_name ?? '—')
-                      .join(', ') || 'Atanmadı'}</td>
                     <td><div className="actions">
                       <button className="secondary" type="button" disabled={pending}
                         aria-label={lesson.name + ' dersini düzenle'} onClick={() => {

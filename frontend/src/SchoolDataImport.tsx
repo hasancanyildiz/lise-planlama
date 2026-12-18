@@ -102,6 +102,7 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
     setFileError('')
     const data = new FormData()
     data.set('term_id', String(termId))
+    data.set('sections_only', 'true')
     data.set('file', file)
     try {
       setPreview(await uploadFile<ImportPreview>('/api/files/import-preview', data))
@@ -119,6 +120,7 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
     setFileMessage('')
     const data = new FormData()
     data.set('term_id', String(preview.term_id))
+    data.set('sections_only', 'true')
     data.set('approved', 'true')
     data.set('file_sha256', preview.file_sha256)
     data.set('data_fingerprint', preview.data_fingerprint)
@@ -165,7 +167,8 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
         <li>Birden fazla şubeyi tek dosyada yüklemek için her şubeye bir Excel sayfası kopyalayın ve <strong>B1</strong> hücresini değiştirin.
           Şubeler aynı sayfada alt altaysa her şube için <strong>Sınıf Kodu</strong> satırını ve ders tablosunun başlıklarını tekrarlayın.</li>
       </ul>
-      <p className="muted">Sınıf programı raporundan şube, ders ve haftalık ders saati aktarılır. Rapordaki öğretmen adları önizlemede gösterilir. Atamaları Öğretmenler ekranından yapabilirsiniz.</p>
+      <p className="muted">Eski sınıf programı raporlarını da yükleyebilirsiniz. Aktarımda şube, ders ve haftalık ders saati kullanılır.
+        Öğretmen atamalarını Öğretmenler ekranından yapabilirsiniz.</p>
       <form onSubmit={(event) => void inspectFile(event)}>
         {file ? (
           <div>
@@ -227,7 +230,7 @@ export default function SchoolDataImport({ termId, onImported, onSessionExpired 
               <tbody>{visibleRows.map((row) => (
                 <tr key={row.sheet + '-' + (row.values['Kaynak Sayfa'] ?? '') + '-' + row.row}>
                   <td>{row.values['Kaynak Sayfa'] ?? row.sheet} · {row.row}</td>
-                  <td>{[row.values['Şube'], row.values['Ders'] || row.values['Ad Soyad']].filter(Boolean).join(' · ') || '—'}</td>
+                  <td>{[row.values['Şube'], row.values['Ders']].filter(Boolean).join(' · ') || '—'}</td>
                   <td>{row.action}</td>
                   <td>
                     {row.errors.length > 0 && <ul className="file-preview-issues">

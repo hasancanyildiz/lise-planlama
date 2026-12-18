@@ -394,3 +394,4 @@ class DailyCoverageReport(Base):
     name: Mapped[str] = mapped_column(String(100))
     saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     rows: Mapped[list[list[str]]] = mapped_column(JSONB)
+    assigned_teacher_counts: Mapped[dict[str, int]] = mapped_column(JSONB, default=dict, server_default="{}")

@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import UTC, date, datetime, time
 from typing import Annotated, Literal
 
@@ -12,7 +13,7 @@ from coverage_whatsapp import coverage_whatsapp_url, whatsapp_number
 from duty_publications import latest_duty_publication
 from duty_solver import DutySchedule
 from models import (
-    LessonCoverage, LessonSlot, SchoolTerm, Teacher,
+    DailyCoverageReport, LessonCoverage, LessonSlot, SchoolTerm, Teacher,
     TeacherDayPreference, TeacherSlotPreference, TimetablePublication,
 )
 from school_calendar import get_term
@@ -397,7 +398,10 @@ def assignment_counts(db: Database, term_id: int, teacher_ids: set[int] | None =
 def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> list[CoverageTeacherTotal]:
     response.headers["Cache-Control"] = "no-store"
     get_term(db, term_id)
-    counts = assignment_counts(db, term_id)
+    counts: Counter[str] = Counter()
+    for daily_counts in db.scalars(select(DailyCoverageReport.assigned_teacher_counts)
+                                   .where(DailyCoverageReport.term_id == term_id)):
+        counts.update(daily_counts)
     publication = latest_duty_publication(db, term_id)
     assigned_duty = set()
     if publication is not None:
@@ -408,7 +412,7 @@ def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> l
         }
     return [
         CoverageTeacherTotal(
-            teacher_id=teacher.id, full_name=teacher.full_name, assignments=counts.get(teacher.id, 0),
+            teacher_id=teacher.id, full_name=teacher.full_name, assignments=counts[str(teacher.id)],
             duty_status="deputy" if teacher.is_deputy_principal else "exempt" if teacher.duty_exempt else (
                 "on_roster" if teacher.id in assigned_duty else "no_published_duty"
             ),

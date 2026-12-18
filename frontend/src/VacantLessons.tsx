@@ -574,7 +574,8 @@ function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermPro
 
   return <details className="card section-lessons duty-panel">
     <summary>Öğretmenlerin Boş Ders Toplamları</summary>
-    <p className="muted">Seçili dönemdeki etkin boş ders görevlendirmeleri sayılır. Nöbet durumu yayımlanmış çizelgeye göre gösterilir.</p>
+    <p className="muted">Toplamlar, seçili dönemin kayıtlı günlük raporlarındaki atamalardan hesaplanır.
+      Yeni atamalar rapor kaydedilince sayılır. Nöbet durumu yayımlanmış çizelgeye göre gösterilir.</p>
     {error && <p className="message error" role="alert">{error}</p>}
     {!totals && !error && <p role="status">Öğretmen listesi yükleniyor…</p>}
     {totals?.length === 0 && <p className="muted">Henüz öğretmen kaydı yok.</p>}
@@ -609,14 +610,18 @@ const reportTime = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
 })
 
-function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }) {
+function DailyCoverageReports({ term, onSessionExpired, onReportsChanged }: Props & {
+  term: Term
+  onReportsChanged: () => void
+}) {
   const [date, setDate] = useState(() => {
     const today = dateInIstanbul()
     return today >= term.start_date && today <= term.end_date ? today : term.start_date
   })
   const [reports, setReports] = useState<DailyReport[] | null>(null)
   const [name, setName] = useState<string | null>(null)
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<'save' | 'delete' | null>(null)
+  const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const path = '/api/terms/' + term.id + '/coverage-reports'
@@ -629,12 +634,12 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
       .then((items) => { if (!controller.signal.aborted) setReports(items) })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
-  }, [path, reportError])
+  }, [path, reload, reportError])
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!date || pending || !reports) return
-    setPending(true)
+    setPending('save')
     setError('')
     setNotice('')
     try {
@@ -643,10 +648,11 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
         .sort((first, second) => second.lesson_date.localeCompare(first.lesson_date)))
       setName(null)
       setNotice('Günlük rapor kaydedildi. Excel veya Word olarak indirebilirsiniz.')
+      onReportsChanged()
     } catch (failure) {
       reportError(failure)
     } finally {
-      setPending(false)
+      setPending(null)
     }
   }
 
@@ -659,6 +665,30 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
     }
   }
 
+  async function deleteReport(report: DailyReport) {
+    if (pending || !window.confirm(
+      `"${report.name}" adlı ${formatSchoolDate(report.lesson_date)} raporu silinsin mi? Bu rapordaki atamalar toplamdan düşecek. Görevlendirme kayıtları korunacak.`,
+    )) return
+    setPending('delete')
+    setError('')
+    setNotice('')
+    try {
+      await remove(path + '/' + report.lesson_date + '?' + new URLSearchParams({ saved_at: report.saved_at }))
+      setReports((current) => current?.filter((item) => item.lesson_date !== report.lesson_date) ?? [])
+      if (date === report.lesson_date) setName(null)
+      setNotice('Günlük rapor silindi.')
+      onReportsChanged()
+    } catch (failure) {
+      if (failure instanceof HttpError && (failure.status === 404 || failure.status === 409)) {
+        setReload((value) => value + 1)
+        onReportsChanged()
+      }
+      reportError(failure)
+    } finally {
+      setPending(null)
+    }
+  }
+
   return (
     <section className="card section-lessons" aria-labelledby="coverage-reports-heading">
       <h2 id="coverage-reports-heading">Günlük Boş Ders Raporları</h2>
@@ -667,17 +697,17 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
       <form onSubmit={(event) => void save(event)}>
         <div className="vacant-lesson-fields">
           <label>Rapor Tarihi
-            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending}
+            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending !== null}
               onChange={(event) => { setDate(event.target.value); setName(null); setNotice(''); setError('') }} />
           </label>
           <label>Dosya Adı (İsteğe Bağlı)
-            <input type="text" value={reportName} maxLength={100} placeholder={date || 'Rapor tarihi'} disabled={pending}
+            <input type="text" value={reportName} maxLength={100} placeholder={date || 'Rapor tarihi'} disabled={pending !== null}
               onChange={(event) => setName(event.target.value)} />
           </label>
         </div>
         <div className="actions">
-          <button className="primary" disabled={pending || !reports || !date}>
-            {pending ? 'Kaydediliyor…' : existing ? 'Günlük Raporu Güncelle' : 'Günlük Raporu Kaydet'}
+          <button className="primary" disabled={pending !== null || !reports || !date}>
+            {pending === 'save' ? 'Kaydediliyor…' : existing ? 'Günlük Raporu Güncelle' : 'Günlük Raporu Kaydet'}
           </button>
         </div>
       </form>
@@ -689,13 +719,16 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
         aria-label="Kayıtlı günlük boş ders raporları" tabIndex={0}>
         <table aria-label="Günlük boş ders raporları">
           <thead><tr><th scope="col">Tarih</th><th scope="col">Dosya Adı</th><th scope="col">Ders Sayısı</th>
-            <th scope="col">Son Kayıt</th><th scope="col">İndir</th></tr></thead>
+            <th scope="col">Son Kayıt</th><th scope="col">İşlemler</th></tr></thead>
           <tbody>{reports.map((report) => <tr key={report.lesson_date}>
             <th scope="row">{formatSchoolDate(report.lesson_date)}</th>
             <td>{report.name}</td><td>{report.lesson_count}</td><td>{reportTime.format(new Date(report.saved_at))}</td>
             <td><div className="actions">
               <button type="button" className="secondary" onClick={() => void download(report, 'xlsx')}>Excel</button>
               <button type="button" className="secondary" onClick={() => void download(report, 'docx')}>Word</button>
+              <button type="button" className="secondary roster-danger" disabled={pending !== null}
+                aria-label={formatSchoolDate(report.lesson_date) + ' günlük raporunu sil'}
+                onClick={() => void deleteReport(report)}>Sil</button>
             </div></td>
           </tr>)}</tbody>
         </table>
@@ -706,13 +739,15 @@ function DailyCoverageReports({ term, onSessionExpired }: Props & { term: Term }
 
 function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
   const [changes, setChanges] = useState(0)
+  const [reportChanges, setReportChanges] = useState(0)
   const onChanged = () => setChanges((value) => value + 1)
   return (
     <>
       <ReportLesson term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
       <CoverageList term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
-      <DailyCoverageReports term={term} onSessionExpired={onSessionExpired} />
-      <TeacherCoverageTotals term={term} changes={changes} onSessionExpired={onSessionExpired} />
+      <DailyCoverageReports term={term} onSessionExpired={onSessionExpired}
+        onReportsChanged={() => setReportChanges((value) => value + 1)} />
+      <TeacherCoverageTotals term={term} changes={reportChanges} onSessionExpired={onSessionExpired} />
     </>
   )
 }

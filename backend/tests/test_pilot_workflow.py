@@ -300,9 +300,9 @@ class PilotWorkflowTest(unittest.TestCase):
         next_record_url = f"{coverage_url}/{next_lesson['coverage_id']}"
         next_candidates = self.request(admin, "GET", f"{next_record_url}/duty-candidates").json()
         self.assertEqual([item["teacher_id"] for item in next_candidates["candidates"]], [teachers[1]["id"]])
-        self.request(admin, "PUT", f"{next_record_url}/assignment", json={
+        next_assignment = self.request(admin, "PUT", f"{next_record_url}/assignment", json={
             "teacher_id": teachers[1]["id"], "selection": "duty",
-        })
+        }).json()
         self.request(admin, "POST", teacher_day_url, 409, json={**teacher_day, "teacher_id": teachers[1]["id"]})
         other_lesson = next(item for item in options["lessons"] if item["section_name"] == "10-A")
         other = self.request(admin, "POST", coverage_url, 201, json={
@@ -316,25 +316,41 @@ class PilotWorkflowTest(unittest.TestCase):
         day_report_url = f"{reports_url}/{MONDAY}"
         xlsx_url = f"{day_report_url}/download?format=xlsx"
         docx_url = f"{day_report_url}/download?format=docx"
+
+        def saved_total():
+            totals = self.request(admin, "GET", f"{coverage_url}/teacher-totals").json()
+            return next(item["assignments"] for item in totals if item["teacher_id"] == teachers[1]["id"])
+
+        self.assertEqual(saved_total(), 0)
         self.request(admin, "GET", xlsx_url, 404)
         self.request(admin, "PUT", f"{reports_url}/2026-12-15", 422, json={})
         default_report = self.request(admin, "PUT", day_report_url, json={}).json()
         self.assertEqual((default_report["name"], default_report["lesson_count"]), (MONDAY, 3))
+        self.assertEqual(saved_total(), 2)
         excel = self.request(admin, "GET", xlsx_url)
         self.assertIn(f'filename="{MONDAY}.xlsx"', excel.headers["content-disposition"])
         sheet = load_workbook(BytesIO(excel.content)).active
         self.assertEqual([sheet[f"C{row}"].value for row in range(5, 8)], ["9-A", "10-A", "11-A"])
         self.assertEqual([sheet[f"G{row}"].value for row in range(5, 8)], ["Atandı", "Atama bekliyor", "Atandı"])
         self.request(admin, "PUT", f"{coverage_url}/{other['id']}/cancel", json={"revision": other["revision"]})
+        self.request(admin, "PUT", f"{next_record_url}/cancel", json={"revision": next_assignment["revision"]})
+        self.assertEqual(saved_total(), 2)
         saved_word = Document(BytesIO(self.request(admin, "GET", docx_url).content))
         self.assertEqual(len(saved_word.tables[0].rows), 4)
         self.assertEqual(saved_word.tables[0].cell(1, 5).text, teacher_names[1])
         renamed = self.request(admin, "PUT", day_report_url, json={"name": "Pazartesi – Görev Çizelgesi"}).json()
-        self.assertEqual(renamed["lesson_count"], 2)
+        self.assertEqual(renamed["lesson_count"], 1)
+        self.assertEqual(saved_total(), 1)
         self.assertEqual(self.request(admin, "GET", reports_url).json(), [renamed])
         named_docx = self.request(admin, "GET", docx_url)
         self.assertIn("Pazartesi – Görev Çizelgesi.docx", unquote(named_docx.headers["content-disposition"]))
-        self.assertEqual(len(Document(BytesIO(named_docx.content)).tables[0].rows), 3)
+        self.assertEqual(len(Document(BytesIO(named_docx.content)).tables[0].rows), 2)
+        self.request(admin, "DELETE", day_report_url, 409, params={"saved_at": default_report["saved_at"]})
+        self.request(admin, "DELETE", day_report_url, 204, params={"saved_at": renamed["saved_at"]})
+        self.assertEqual(saved_total(), 0)
+        self.assertEqual(self.request(admin, "GET", reports_url).json(), [])
+        self.assertEqual(len(self.request(admin, "GET", coverage_url).json()), 3)
+        self.request(admin, "GET", docx_url, 404)
 
         self.assert_exports(admin, term_path, timetable["version"], duty["version"], teachers[0]["id"],
                             sections["9-A"]["id"], teacher_names[1])

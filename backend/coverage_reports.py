@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from datetime import UTC, date, datetime
 from io import BytesIO
 from typing import Literal
@@ -65,15 +66,17 @@ def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Databas
              .outerjoin(Teacher, Teacher.id == LessonCoverage.assigned_teacher_id)
              .where(LessonCoverage.status.in_(("pending", "assigned")))
              .order_by(LessonCoverage.start_time, LessonCoverage.section_name, LessonCoverage.id))
-    rows = [
-        [
+    rows = []
+    counts: Counter[str] = Counter()
+    for record, teacher_name in db.execute(query):
+        rows.append([
             f"{record.period_number}. ders",
             f"{local_time(record.start_time)}–{local_time(record.end_time)}",
             record.section_name, record.lesson_name, record.original_teacher_name,
             teacher_name or "—", "Atandı" if record.status == "assigned" else "Atama bekliyor",
-        ]
-        for record, teacher_name in db.execute(query)
-    ]
+        ])
+        if record.status == "assigned" and record.assigned_teacher_id is not None:
+            counts[str(record.assigned_teacher_id)] += 1
     if not rows:
         raise HTTPException(422, "Bu tarihte rapora alınacak boş ders kaydı yok.")
 
@@ -82,9 +85,23 @@ def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Databas
         raise HTTPException(422, "Dosya adı tek satır olmalı.")
     saved_at = datetime.now(UTC)
     name = name or lesson_date.isoformat()
-    db.merge(DailyCoverageReport(term_id=term_id, lesson_date=lesson_date, name=name, saved_at=saved_at, rows=rows))
+    db.merge(DailyCoverageReport(term_id=term_id, lesson_date=lesson_date, name=name, saved_at=saved_at,
+                                 rows=rows, assigned_teacher_counts=dict(counts)))
     db.commit()
     return ReportSummary(lesson_date=lesson_date, name=name, saved_at=saved_at, lesson_count=len(rows))
+
+
+@router.delete("/{lesson_date}", status_code=204, dependencies=[Depends(require_app_header)])
+def delete_report(term_id: int, lesson_date: date, saved_at: datetime, db: Database) -> Response:
+    get_term(db, term_id, lock=True)
+    report = db.get(DailyCoverageReport, (term_id, lesson_date))
+    if report is None:
+        raise HTTPException(404, "Bu tarihte kayıtlı boş ders raporu yok.")
+    if report.saved_at != saved_at:
+        raise HTTPException(409, "Rapor değişmiş. Güncel kaydı kontrol edip tekrar deneyin.")
+    db.delete(report)
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/{lesson_date}/download")

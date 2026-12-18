@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime, time
 from io import BytesIO
 from typing import Literal
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from docx import Document
@@ -117,13 +118,19 @@ def duty_grid(week: DutyWeek) -> tuple[list[str], list[list[str]]]:
 
 def setup_excel_sheet(sheet, title: str, term_name: str, version: int, published_at: datetime,
                       headers: list[str], widths: list[int]) -> None:
+    setup_excel_table(sheet, title, f"{term_name} · Yayımlanan sürüm {version} · {local_stamp(published_at)}",
+                      headers, widths)
+
+
+def setup_excel_table(sheet, title: str, subtitle: str, headers: list[str], widths: list[int]) -> None:
     sheet.sheet_view.showGridLines = False
     sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
     sheet.cell(1, 1, title)
+    sheet.cell(1, 1).data_type = "s"
     sheet.cell(1, 1).font = Font(name="Aptos Display", size=16, bold=True, color=GREEN)
     sheet.row_dimensions[1].height = 28
     sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headers))
-    sheet.cell(2, 1, f"{term_name} · Yayımlanan sürüm {version} · {local_stamp(published_at)}")
+    sheet.cell(2, 1, subtitle)
     sheet.cell(2, 1).data_type = "s"
     sheet.cell(2, 1).font = Font(name="Aptos", size=10, color="52615A")
     for column, (header, width) in enumerate(zip(headers, widths), start=1):
@@ -373,6 +380,10 @@ def docx_table(document, headers: list[str], rows: list[list[str]], widths: list
 
 
 def new_word_document(title: str, term_name: str, version: int, published_at: datetime) -> Document:
+    return new_word_report(title, f"{term_name} · Yayımlanan sürüm {version} · {local_stamp(published_at)}")
+
+
+def new_word_report(title: str, subtitle: str) -> Document:
     document = Document()
     section = document.sections[0]
     section.orientation = WD_ORIENT.LANDSCAPE
@@ -394,7 +405,7 @@ def new_word_document(title: str, term_name: str, version: int, published_at: da
     heading.add_run(title)
     detail = document.add_paragraph()
     detail.paragraph_format.space_after = Pt(10)
-    detail.add_run(f"{term_name} · Yayımlanan sürüm {version} · {local_stamp(published_at)}")
+    detail.add_run(subtitle)
     for run in detail.runs:
         run.font.name = "Aptos"
         run.font.size = Pt(9)
@@ -460,8 +471,10 @@ def timetable_docx(term_name: str, version: int, published_at: datetime,
 
 def downloadable(content: bytes, file_format: str, filename: str) -> Response:
     media_type = XLSX_TYPE if file_format == "xlsx" else DOCX_TYPE
+    disposition = (f'attachment; filename="{filename}"' if filename.isascii()
+                   else f"attachment; filename*=UTF-8''{quote(filename, safe='')}")
     return Response(content=content, media_type=media_type, headers={
-        "Content-Disposition": f'attachment; filename="{filename}"',
+        "Content-Disposition": disposition,
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     })

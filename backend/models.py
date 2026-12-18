@@ -384,3 +384,13 @@ class LessonCoverage(Base):
         index=True,
     )
     revision: Mapped[int] = mapped_column(default=1, server_default="1")
+
+
+class DailyCoverageReport(Base):
+    __tablename__ = "daily_coverage_reports"
+
+    term_id: Mapped[int] = mapped_column(ForeignKey("school_terms.id", ondelete="CASCADE"), primary_key=True)
+    lesson_date: Mapped[date] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    rows: Mapped[list[list[str]]] = mapped_column(JSONB)

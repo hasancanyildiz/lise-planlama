@@ -18,6 +18,7 @@ from error_monitoring import configure_error_monitoring
 from file_templates import router as file_templates_router
 from file_imports import router as file_imports_router
 from lesson_coverages import router as lesson_coverages_router
+from coverage_reports import router as coverage_reports_router
 from school_calendar import router as school_calendar_router
 from schedule_exports import router as schedule_exports_router
 from sections import router as sections_router
@@ -49,6 +50,7 @@ app.include_router(duty_drafts_router)
 app.include_router(duty_publications_router)
 app.include_router(duty_weeks_router)
 app.include_router(lesson_coverages_router)
+app.include_router(coverage_reports_router)
 app.include_router(school_calendar_router)
 app.include_router(schedule_exports_router)
 app.include_router(sections_router)

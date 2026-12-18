@@ -4,6 +4,7 @@ import sys
 import unittest
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import unquote
 from uuid import uuid4
 
 from docx import Document
@@ -311,6 +312,30 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(other_candidates["candidates"], [])
         self.assertEqual(other_candidates["manual_candidates"], [])
 
+        reports_url = f"{term_path}/coverage-reports"
+        day_report_url = f"{reports_url}/{MONDAY}"
+        xlsx_url = f"{day_report_url}/download?format=xlsx"
+        docx_url = f"{day_report_url}/download?format=docx"
+        self.request(admin, "GET", xlsx_url, 404)
+        self.request(admin, "PUT", f"{reports_url}/2026-12-15", 422, json={})
+        default_report = self.request(admin, "PUT", day_report_url, json={}).json()
+        self.assertEqual((default_report["name"], default_report["lesson_count"]), (MONDAY, 3))
+        excel = self.request(admin, "GET", xlsx_url)
+        self.assertIn(f'filename="{MONDAY}.xlsx"', excel.headers["content-disposition"])
+        sheet = load_workbook(BytesIO(excel.content)).active
+        self.assertEqual([sheet[f"C{row}"].value for row in range(5, 8)], ["9-A", "10-A", "11-A"])
+        self.assertEqual([sheet[f"G{row}"].value for row in range(5, 8)], ["Atandı", "Atama bekliyor", "Atandı"])
+        self.request(admin, "PUT", f"{coverage_url}/{other['id']}/cancel", json={"revision": other["revision"]})
+        saved_word = Document(BytesIO(self.request(admin, "GET", docx_url).content))
+        self.assertEqual(len(saved_word.tables[0].rows), 4)
+        self.assertEqual(saved_word.tables[0].cell(1, 5).text, teacher_names[1])
+        renamed = self.request(admin, "PUT", day_report_url, json={"name": "Pazartesi – Görev Çizelgesi"}).json()
+        self.assertEqual(renamed["lesson_count"], 2)
+        self.assertEqual(self.request(admin, "GET", reports_url).json(), [renamed])
+        named_docx = self.request(admin, "GET", docx_url)
+        self.assertIn("Pazartesi – Görev Çizelgesi.docx", unquote(named_docx.headers["content-disposition"]))
+        self.assertEqual(len(Document(BytesIO(named_docx.content)).tables[0].rows), 3)
+
         self.assert_exports(admin, term_path, timetable["version"], duty["version"], teachers[0]["id"],
                             sections["9-A"]["id"], teacher_names[1])
         teacher = self.client()
@@ -322,6 +347,7 @@ class PilotWorkflowTest(unittest.TestCase):
         duty_personal = self.request(teacher, "GET", "/api/me/duty-schedules").json()
         self.assertEqual([item["date"] for item in duty_personal[0]["assignments"]], ["2026-12-15"])
         self.request(teacher, "GET", f"{term_path}/exports/versions", 403)
+        self.request(teacher, "GET", reports_url, 403)
         self.assert_automatic_timetable(admin, term_path, term["id"], teachers, draft["revision"])
 
     def assert_automatic_timetable(self, client, term_path, term_id, teachers, revision):

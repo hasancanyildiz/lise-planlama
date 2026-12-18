@@ -28,7 +28,7 @@ const steps = [
   {
     page: 'vacant-lessons',
     title: 'Boş Dersler',
-    description: 'İzinli öğretmeni ve tarihi seç. Yayımlanmış derslerini kontrol edip Günün Boş Derslerini Bildir düğmesine bas. Her ders için Uygun Nöbetçileri Göster ile o saatte boş bir nöbetçi seç. Atamadan sonra Görevlendirme Listesi’nde hazır WhatsApp mesajını açıp gönderebilir, boş ders toplamlarından dağılımı takip edebilirsin.',
+    description: 'İzinli öğretmeni ve tarihi seç. Yayımlanmış derslerini kontrol edip Günün Boş Derslerini Bildir düğmesine bas. Her ders için Uygun Nöbetçileri Göster ile o saatte boş bir nöbetçi seç. Görevlendirme Listesi’nden hazır WhatsApp mesajını açabilir, Günlük Boş Ders Raporları bölümünden bir tarihi kaydedip Excel veya Word olarak indirebilirsin.',
   },
   {
     page: 'files',

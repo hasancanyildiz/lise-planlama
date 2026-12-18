@@ -61,7 +61,7 @@ export function uploadFile<T>(path: string, body: FormData): Promise<T> {
   })
 }
 
-export async function downloadFile(path: string, filename: string, options?: RequestInit): Promise<void> {
+export async function downloadFile(path: string, filename?: string, options?: RequestInit): Promise<void> {
   const response = await fetch(path, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
@@ -74,7 +74,10 @@ export async function downloadFile(path: string, filename: string, options?: Req
   const url = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
   link.href = url
-  link.download = filename
+  const disposition = response.headers.get('Content-Disposition')
+  const encodedName = disposition?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+  const plainName = disposition?.match(/filename="([^"]+)"/i)?.[1]
+  link.download = filename ?? (encodedName ? decodeURIComponent(encodedName) : plainName ?? 'dosya')
   document.body.append(link)
   link.click()
   link.remove()

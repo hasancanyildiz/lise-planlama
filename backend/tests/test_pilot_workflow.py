@@ -322,10 +322,13 @@ class PilotWorkflowTest(unittest.TestCase):
             return next(item["assignments"] for item in totals if item["teacher_id"] == teachers[1]["id"])
 
         self.assertEqual(saved_total(), 0)
+        self.assertEqual(self.request(admin, "GET", day_report_url).json(),
+                         {"report": None, "has_lessons": True, "needs_update": False})
         self.request(admin, "GET", xlsx_url, 404)
         self.request(admin, "PUT", f"{reports_url}/2026-12-15", 422, json={})
         default_report = self.request(admin, "PUT", day_report_url, json={}).json()
         self.assertEqual((default_report["name"], default_report["lesson_count"]), (MONDAY, 3))
+        self.assertFalse(self.request(admin, "GET", day_report_url).json()["needs_update"])
         self.assertEqual(saved_total(), 2)
         excel = self.request(admin, "GET", xlsx_url)
         self.assertIn(f'filename="{MONDAY}.xlsx"', excel.headers["content-disposition"])
@@ -334,11 +337,13 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual([sheet[f"G{row}"].value for row in range(5, 8)], ["Atandı", "Atama bekliyor", "Atandı"])
         self.request(admin, "PUT", f"{coverage_url}/{other['id']}/cancel", json={"revision": other["revision"]})
         self.request(admin, "PUT", f"{next_record_url}/cancel", json={"revision": next_assignment["revision"]})
+        self.assertTrue(self.request(admin, "GET", day_report_url).json()["needs_update"])
         self.assertEqual(saved_total(), 2)
         saved_word = Document(BytesIO(self.request(admin, "GET", docx_url).content))
         self.assertEqual(len(saved_word.tables[0].rows), 4)
         self.assertEqual(saved_word.tables[0].cell(1, 5).text, teacher_names[1])
         renamed = self.request(admin, "PUT", day_report_url, json={"name": "Pazartesi – Görev Çizelgesi"}).json()
+        self.assertFalse(self.request(admin, "GET", day_report_url).json()["needs_update"])
         self.assertEqual(renamed["lesson_count"], 1)
         self.assertEqual(saved_total(), 1)
         self.assertEqual(self.request(admin, "GET", reports_url).json(), [renamed])
@@ -351,6 +356,28 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(self.request(admin, "GET", reports_url).json(), [])
         self.assertEqual(len(self.request(admin, "GET", coverage_url).json()), 3)
         self.request(admin, "GET", docx_url, 404)
+
+        next_monday = "2026-12-21"
+        next_day_coverage = self.request(admin, "POST", coverage_url, 201, json={
+            **absence, "lesson_date": next_monday,
+        }).json()
+        day_params = {"lesson_date": MONDAY}
+        next_day_params = {"lesson_date": next_monday}
+        self.assertEqual([row["id"] for row in self.request(admin, "GET", coverage_url, params=next_day_params).json()],
+                         [next_day_coverage["id"]])
+        self.request(admin, "PUT", day_report_url, json={})
+        self.assertEqual(saved_total(), 1)
+        removed = self.request(admin, "DELETE", coverage_url, params=day_params).json()
+        self.assertEqual(len(removed), 3)
+        self.assertEqual(self.request(admin, "GET", coverage_url, params=next_day_params).json(), [next_day_coverage])
+        self.assertTrue(self.request(admin, "GET", day_report_url).json()["needs_update"])
+        self.assertEqual(self.request(admin, "PUT", day_report_url, json={}).json()["lesson_count"], 0)
+        self.assertEqual(saved_total(), 0)
+        self.request(admin, "DELETE", coverage_url, params=next_day_params)
+        self.assertCountEqual(self.request(admin, "DELETE", f"{coverage_url}/trash", params=day_params).json(), removed)
+        self.assertEqual([row["id"] for row in self.request(
+            admin, "GET", coverage_url, params={**next_day_params, "deleted": "true"},
+        ).json()], [next_day_coverage["id"]])
 
         self.assert_exports(admin, term_path, timetable["version"], duty["version"], teachers[0]["id"],
                             sections["9-A"]["id"], teacher_names[1])

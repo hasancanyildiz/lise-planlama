@@ -183,7 +183,9 @@ def coverage_view(row: LessonCoverage, teacher: Teacher | None = None) -> Covera
 
 
 @router.get("/{term_id}/lesson-coverages")
-def list_coverages(term_id: int, db: Database, response: Response, deleted: bool = False) -> list[CoverageRead]:
+def list_coverages(
+    term_id: int, db: Database, response: Response, deleted: bool = False, lesson_date: date | None = None,
+) -> list[CoverageRead]:
     response.headers["Cache-Control"] = "no-store"
     get_term(db, term_id)
     query = (
@@ -196,6 +198,8 @@ def list_coverages(term_id: int, db: Database, response: Response, deleted: bool
             LessonCoverage.section_name, LessonCoverage.id,
         )
     )
+    if lesson_date is not None:
+        query = query.where(LessonCoverage.lesson_date == lesson_date)
     return [coverage_view(row, teacher) for row, teacher in db.execute(query)]
 
 
@@ -520,11 +524,14 @@ def cancel_coverage(
 
 
 @router.delete("/{term_id}/lesson-coverages", dependencies=[Depends(require_app_header)])
-def delete_all_coverages(term_id: int, db: Database) -> list[int]:
+def delete_all_coverages(term_id: int, db: Database, lesson_date: date | None = None) -> list[int]:
     get_term(db, term_id, lock=True)
-    rows = list(db.scalars(select(LessonCoverage).where(
+    query = select(LessonCoverage).where(
         LessonCoverage.term_id == term_id, LessonCoverage.deleted_at.is_(None),
-    )))
+    )
+    if lesson_date is not None:
+        query = query.where(LessonCoverage.lesson_date == lesson_date)
+    rows = list(db.scalars(query))
     now = datetime.now(UTC)
     for row in rows:
         row.deleted_at = now
@@ -535,11 +542,14 @@ def delete_all_coverages(term_id: int, db: Database) -> list[int]:
 
 
 @router.delete("/{term_id}/lesson-coverages/trash", dependencies=[Depends(require_app_header)])
-def empty_coverage_trash(term_id: int, db: Database) -> list[int]:
+def empty_coverage_trash(term_id: int, db: Database, lesson_date: date | None = None) -> list[int]:
     get_term(db, term_id, lock=True)
-    removed = list(db.scalars(delete(LessonCoverage).where(
+    query = delete(LessonCoverage).where(
         LessonCoverage.term_id == term_id, LessonCoverage.deleted_at.is_not(None),
-    ).returning(LessonCoverage.id)))
+    )
+    if lesson_date is not None:
+        query = query.where(LessonCoverage.lesson_date == lesson_date)
+    removed = list(db.scalars(query.returning(LessonCoverage.id)))
     db.commit()
     return removed
 

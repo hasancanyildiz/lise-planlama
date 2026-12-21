@@ -37,6 +37,12 @@ class ReportSummary(BaseModel):
     lesson_count: int
 
 
+class ReportDay(BaseModel):
+    report: ReportSummary | None
+    has_lessons: bool
+    needs_update: bool
+
+
 def report_filename(name: str, lesson_date: date, file_format: str) -> str:
     stem = FILE_NAME_CHARACTERS.sub("-", name).strip(" .")
     stem = re.sub(r"\.(xlsx|docx)$", "", stem, flags=re.IGNORECASE).rstrip(" .")
@@ -56,11 +62,7 @@ def list_reports(term_id: int, db: Database, response: Response) -> list[ReportS
             for day, name, saved_at, count in rows]
 
 
-@router.put("/{lesson_date}", dependencies=[Depends(require_app_header)])
-def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Database) -> ReportSummary:
-    term = get_term(db, term_id, lock=True)
-    if not term.start_date <= lesson_date <= term.end_date:
-        raise HTTPException(422, "Rapor tarihi seçili dönemin tarihleri arasında olmalı.")
+def report_data(term_id: int, lesson_date: date, db: Database) -> tuple[list[list[str]], dict[str, int]]:
     query = (coverages_on_date(term_id, lesson_date)
              .add_columns(Teacher.full_name)
              .outerjoin(Teacher, Teacher.id == LessonCoverage.assigned_teacher_id)
@@ -77,7 +79,28 @@ def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Databas
         ])
         if record.status == "assigned" and record.assigned_teacher_id is not None:
             counts[str(record.assigned_teacher_id)] += 1
-    if not rows:
+    return rows, dict(counts)
+
+
+@router.get("/{lesson_date}")
+def report_day(term_id: int, lesson_date: date, db: Database, response: Response) -> ReportDay:
+    response.headers["Cache-Control"] = "no-store"
+    get_term(db, term_id)
+    saved = db.get(DailyCoverageReport, (term_id, lesson_date))
+    rows, counts = report_data(term_id, lesson_date, db)
+    summary = (ReportSummary(lesson_date=lesson_date, name=saved.name, saved_at=saved.saved_at,
+                             lesson_count=len(saved.rows)) if saved is not None else None)
+    return ReportDay(report=summary, has_lessons=bool(rows),
+                     needs_update=saved is not None and (saved.rows != rows or saved.assigned_teacher_counts != counts))
+
+
+@router.put("/{lesson_date}", dependencies=[Depends(require_app_header)])
+def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Database) -> ReportSummary:
+    term = get_term(db, term_id, lock=True)
+    if not term.start_date <= lesson_date <= term.end_date:
+        raise HTTPException(422, "Rapor tarihi seçili dönemin tarihleri arasında olmalı.")
+    rows, counts = report_data(term_id, lesson_date, db)
+    if not rows and db.get(DailyCoverageReport, (term_id, lesson_date)) is None:
         raise HTTPException(422, "Bu tarihte rapora alınacak boş ders kaydı yok.")
 
     name = data.name.strip()
@@ -86,7 +109,7 @@ def save_report(term_id: int, lesson_date: date, data: ReportCreate, db: Databas
     saved_at = datetime.now(UTC)
     name = name or lesson_date.isoformat()
     db.merge(DailyCoverageReport(term_id=term_id, lesson_date=lesson_date, name=name, saved_at=saved_at,
-                                 rows=rows, assigned_teacher_counts=dict(counts)))
+                                 rows=rows, assigned_teacher_counts=counts))
     db.commit()
     return ReportSummary(lesson_date=lesson_date, name=name, saved_at=saved_at, lesson_count=len(rows))
 

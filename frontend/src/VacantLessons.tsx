@@ -25,6 +25,7 @@ type LessonOption = {
 type Options = { timetable_version: number; lessons: LessonOption[] }
 type Props = { onSessionExpired: () => void }
 type TermProps = Props & { term: Term; changes: number; onChanged: () => void }
+type DayProps = TermProps & { date: string }
 type CoverageRecord = {
   id: number
   revision: number
@@ -60,6 +61,12 @@ function dateInIstanbul(): string {
   return parts.year + '-' + parts.month + '-' + parts.day
 }
 
+function dateAfter(date: string, days: number): string {
+  const value = new Date(date + 'T00:00:00Z')
+  value.setUTCDate(value.getUTCDate() + days)
+  return value.toISOString().slice(0, 10)
+}
+
 function useRequestError(onSessionExpired: () => void) {
   const [error, setError] = useState('')
   const reportError = useCallback((failure: unknown) => {
@@ -70,12 +77,11 @@ function useRequestError(onSessionExpired: () => void) {
 }
 
 function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
-  headingId = 'coverage-duty-candidates-heading', reassign = false, dutyOnly = false }: Props & {
+  headingId = 'coverage-duty-candidates-heading', reassign = false }: Props & {
   path: string
   pending: boolean
   headingId?: string
   reassign?: boolean
-  dutyOnly?: boolean
   onAssign: (teacherId: number, selection: AssignmentSelection) => Promise<void>
 }) {
   const [result, setResult] = useState<DutyCandidates | null>(null)
@@ -83,7 +89,7 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
   const [teacherId, setTeacherId] = useState<number | null>(null)
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const loading = result === null && !error
-  const manual = !dutyOnly && result?.candidates.length === 0
+  const manual = result?.candidates.length === 0
   const candidates = (manual ? result.manual_candidates : result?.candidates) ?? []
 
   useEffect(() => {
@@ -149,22 +155,16 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
   )
 }
 
-function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps) {
-  const [date, setDate] = useState(() => {
-    const today = dateInIstanbul()
-    return today >= term.start_date && today <= term.end_date ? today : term.start_date
-  })
+function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayProps) {
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
   const [teacherId, setTeacherId] = useState<number | null>(null)
   const [options, setOptions] = useState<Options | null>(null)
-  const [activeCoverage, setActiveCoverage] = useState<number | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const path = '/api/terms/' + term.id + '/lesson-coverages'
   const loading = Boolean(date && teacherId !== null && options === null && !error)
-  const selected = options?.lessons.find((lesson) => lesson.coverage_id === activeCoverage)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -186,7 +186,6 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   function clearPreview() {
     setOptions(null)
-    setActiveCoverage(null)
     setError('')
     setNotice('')
   }
@@ -201,9 +200,11 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
       const result = await post<{ created: number }>(path + '/teacher-day', {
         lesson_date: date, timetable_version: options.timetable_version, teacher_id: teacherId,
       })
+      setTeacherId(null)
+      setOptions(null)
       setNotice(result.created > 0
-        ? result.created + ' boş ders kaydedildi. Tablodan nöbetçi seçebilirsiniz.'
-        : 'Yeni kayıt açılmadı. Derslerin mevcut durumları tabloda gösteriliyor.')
+        ? result.created + ' ders günlük listeye eklendi.'
+        : 'Bu öğretmenin dersleri günlük listede zaten kayıtlı.')
       onChanged()
     } catch (failure) {
       if (failure instanceof HttpError && failure.status === 409) setRefresh((value) => value + 1)
@@ -213,29 +214,9 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
     }
   }
 
-  async function assign(coverageId: number, teacher: number, selection: AssignmentSelection) {
-    setPending(true)
-    setNotice('')
-    try {
-      const result = await put<{ status: CoverageStatus; assigned_teacher_name: string | null }>(
-        path + '/' + coverageId + '/assignment', { teacher_id: teacher, selection },
-      )
-      setOptions((current) => current && ({
-        ...current,
-        lessons: current.lessons.map((item) => item.coverage_id === coverageId
-          ? { ...item, status: result.status, assigned_teacher_name: result.assigned_teacher_name } : item),
-      }))
-      setActiveCoverage(null)
-      setNotice('Öğretmen görevlendirildi.')
-      onChanged()
-    } finally {
-      setPending(false)
-    }
-  }
-
   return (
     <section className="card section-lessons" aria-labelledby="report-lesson-heading">
-      <h2 id="report-lesson-heading">Öğretmene Göre Boş Ders Bildir</h2>
+      <h2 id="report-lesson-heading">İzinli Öğretmen Ekle</h2>
       <form onSubmit={(event) => void submit(event)}>
         <div className="vacant-lesson-fields">
           <label>İzinli Öğretmen
@@ -248,10 +229,6 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
               {teachers?.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.full_name}</option>)}
             </select>
           </label>
-          <label>Ders Tarihi
-            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending}
-              onChange={(event) => { clearPreview(); setDate(event.target.value) }} />
-          </label>
         </div>
         {loading && <p role="status">Öğretmenin yayımlanmış dersleri yükleniyor…</p>}
         {error && <p className="message error" role="alert">{error}</p>}
@@ -262,7 +239,7 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
             <table aria-label="İzinli öğretmenin günlük dersleri">
               <thead><tr>
                 <th scope="col">Ders Saati</th><th scope="col">Şube</th><th scope="col">Ders</th>
-                <th scope="col">Durum</th><th scope="col">İşlem</th>
+                <th scope="col">Durum</th>
               </tr></thead>
               <tbody>{options.lessons.map((lesson) => (
                 <tr key={lesson.section_id + ':' + lesson.slot_id}>
@@ -271,29 +248,17 @@ function ReportLesson({ term, changes, onChanged, onSessionExpired }: TermProps)
                   </th>
                   <td>{lesson.section_name}</td><td>{lesson.lesson_name}</td>
                   <td>{lesson.assigned_teacher_name ?? (lesson.status ? statusLabel[lesson.status] : 'Henüz bildirilmedi')}</td>
-                  <td>{lesson.status === 'pending' && <button className="secondary" type="button" disabled={pending}
-                    aria-expanded={activeCoverage === lesson.coverage_id} onClick={() =>
-                      setActiveCoverage(activeCoverage === lesson.coverage_id ? null : lesson.coverage_id)}>
-                    {activeCoverage === lesson.coverage_id ? 'Nöbetçileri Kapat' : 'Uygun Nöbetçileri Göster'}
-                  </button>}</td>
                 </tr>
               ))}</tbody>
             </table>
           </div>
           <div className="actions">
             <button className="primary" disabled={pending}>
-              {pending ? 'İşlem Sürüyor…' : 'Günün Boş Derslerini Bildir'}
+              {pending ? 'İşlem Sürüyor…' : 'Öğretmeni Güne Ekle'}
             </button>
           </div>
         </>}
       </form>
-      {selected && activeCoverage !== null && selected.status === 'pending' && <>
-        <p className="muted">{selected.period_number}. ders · {selected.section_name} · {selected.lesson_name}</p>
-        <CoverageDutyCandidates key={activeCoverage} dutyOnly
-          path={path + '/' + activeCoverage + '/duty-candidates'} pending={pending}
-          onAssign={(teacher, selection) => assign(activeCoverage, teacher, selection)}
-          onSessionExpired={onSessionExpired} />
-      </>}
     </section>
   )
 }
@@ -329,7 +294,7 @@ function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessio
   )
 }
 
-function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps) {
+function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayProps) {
   const [rows, setRows] = useState<CoverageRecord[] | null>(null)
   const [deleted, setDeleted] = useState<CoverageRecord[]>([])
   const [undoIds, setUndoIds] = useState<number[]>([])
@@ -339,12 +304,13 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const path = '/api/terms/' + term.id + '/lesson-coverages'
+  const dayQuery = '?' + new URLSearchParams({ lesson_date: date })
   const visible = rows?.filter((row) => !filter || row.status === filter)
 
   useEffect(() => {
     const controller = new AbortController()
     const options = { signal: controller.signal }
-    void Promise.all([api<CoverageRecord[]>(path, options), api<CoverageRecord[]>(path + '?deleted=true', options)])
+    void Promise.all([api<CoverageRecord[]>(path + dayQuery, options), api<CoverageRecord[]>(path + dayQuery + '&deleted=true', options)])
       .then(([active, removed]) => {
         if (controller.signal.aborted) return
         setRows(active)
@@ -352,7 +318,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
       })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
-  }, [path, changes, reportError])
+  }, [path, dayQuery, changes, reportError])
 
   function saved(record: CoverageRecord, message: string) {
     setRows((current) => current?.map((row) => row.id === record.id ? record : row) ?? null)
@@ -405,7 +371,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
   function deleteRecord(row?: CoverageRecord) {
     const prompt = row
       ? row.section_name + ' · ' + row.lesson_name + ' kaydı çöp kutusuna taşınsın mı?'
-      : 'Seçili dönemdeki tüm boş ders kayıtları çöp kutusuna taşınsın mı?'
+      : formatSchoolDate(date) + ' gününün tüm boş ders kayıtları çöp kutusuna taşınsın mı?'
     if (!window.confirm(prompt)) return
     void changeTrash(async () => {
       let ids: number[]
@@ -413,7 +379,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
         await remove(path + '/' + row.id + '?revision=' + row.revision)
         ids = [row.id]
       } else {
-        ids = await api<number[]>(path, { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
+        ids = await api<number[]>(path + dayQuery, { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
       }
       const idSet = new Set(ids)
       setRows((current) => current?.filter((item) => !idSet.has(item.id)) ?? null)
@@ -434,9 +400,9 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
   }
 
   function emptyTrash() {
-    if (!window.confirm('Bu dönemin çöp kutusundaki tüm kayıtlar kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return
+    if (!window.confirm('Seçili günün çöp kutusundaki kayıtlar kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return
     void changeTrash(async () => {
-      const removed = await api<number[]>(path + '/trash', { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
+      const removed = await api<number[]>(path + '/trash' + dayQuery, { method: 'DELETE', headers: { 'X-Lise-Request': '1' } })
       const ids = new Set(removed)
       setDeleted((current) => current.filter((row) => !ids.has(row.id)))
       setUndoIds((current) => current.filter((id) => !ids.has(id)))
@@ -446,7 +412,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
 
   return (
     <section className="card section-lessons" aria-labelledby="coverage-list-heading">
-      <h2 id="coverage-list-heading">Görevlendirme Listesi</h2>
+      <h2 id="coverage-list-heading">Günün Görevlendirmeleri</h2>
       <div className="actions coverage-list-tools">
         <label>Kayıt durumu
           <select value={filter} onChange={(event) => setFilter(event.target.value as CoverageStatus | '')}>
@@ -461,7 +427,7 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
           onChanged()
         }}>Listeyi yenile</button>
         <button className="secondary roster-danger" type="button" disabled={pending || !rows?.length}
-          onClick={() => deleteRecord()}>Tümünü Sil</button>
+          onClick={() => deleteRecord()}>Günün Kayıtlarını Sil</button>
         {undoIds.length > 0 && <button className="secondary" type="button" disabled={pending}
           onClick={() => restoreRecords(undoIds)}>Son Silmeyi Geri Al</button>}
       </div>
@@ -472,14 +438,15 @@ function CoverageList({ term, changes, onChanged, onSessionExpired }: TermProps)
       {visible && visible.length > 0 && (
         <div className="table-scroll coverage-list-scroll" role="region" aria-label="Görevlendirme tablosu" tabIndex={0}>
           <table aria-label="Boş ders görevlendirmeleri">
-            <thead><tr><th scope="col">Tarih ve saat</th><th scope="col">Şube ve ders</th><th scope="col">Son atanan</th>
+            <thead><tr><th scope="col">Ders Saati</th><th scope="col">Şube Ve Ders</th><th scope="col">İzinli Öğretmen</th>
+              <th scope="col">Görevlendirilen Öğretmen</th>
               <th scope="col">Durum</th><th scope="col">İşlem</th></tr></thead>
             <tbody>
               {visible.map((row) => (
                 <tr key={row.id}>
-                  <th scope="row">{formatSchoolDate(row.lesson_date)}<br />
-                    {row.period_number}. ders · {row.start_time.slice(0, 5)}–{row.end_time.slice(0, 5)}</th>
-                  <td>{row.section_name} · {row.lesson_name}<br /><small className="muted">{row.original_teacher_name}</small></td>
+                  <th scope="row">{row.period_number}. ders · {row.start_time.slice(0, 5)}–{row.end_time.slice(0, 5)}</th>
+                  <td>{row.section_name} · {row.lesson_name}</td>
+                  <td>{row.original_teacher_name}</td>
                   <td>{row.assigned_teacher_name ?? '—'}</td>
                   <td><span className={'ui-status ' + (row.status === 'pending' ? 'ui-status-warning'
                     : row.status === 'assigned' ? 'ui-status-success' : '')}>{statusLabel[row.status]}</span></td>
@@ -605,49 +572,45 @@ function TeacherCoverageTotals({ term, changes, onSessionExpired }: Omit<TermPro
 }
 
 type DailyReport = { lesson_date: string; name: string; saved_at: string; lesson_count: number }
+type ReportDay = { report: DailyReport | null; has_lessons: boolean; needs_update: boolean }
 
 const reportTime = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
 })
 
-function DailyCoverageReports({ term, onSessionExpired, onReportsChanged }: Props & {
-  term: Term
+function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsChanged }: Omit<DayProps, 'onChanged'> & {
   onReportsChanged: () => void
 }) {
-  const [date, setDate] = useState(() => {
-    const today = dateInIstanbul()
-    return today >= term.start_date && today <= term.end_date ? today : term.start_date
-  })
-  const [reports, setReports] = useState<DailyReport[] | null>(null)
+  const [day, setDay] = useState<ReportDay | null>(null)
   const [name, setName] = useState<string | null>(null)
   const [pending, setPending] = useState<'save' | 'delete' | null>(null)
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
-  const path = '/api/terms/' + term.id + '/coverage-reports'
-  const existing = reports?.find((report) => report.lesson_date === date)
-  const reportName = name ?? existing?.name ?? ''
+  const path = '/api/terms/' + term.id + '/coverage-reports/' + date
+  const saved = day?.report
+  const reportName = name ?? saved?.name ?? ''
 
   useEffect(() => {
     const controller = new AbortController()
-    void api<DailyReport[]>(path, { signal: controller.signal })
-      .then((items) => { if (!controller.signal.aborted) setReports(items) })
+    void api<ReportDay>(path, { signal: controller.signal })
+      .then((result) => { if (!controller.signal.aborted) setDay(result) })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
-  }, [path, reload, reportError])
+  }, [path, changes, reload, reportError])
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!date || pending || !reports) return
+    if (pending || (!day?.has_lessons && !saved)) return
     setPending('save')
     setError('')
     setNotice('')
     try {
-      const report = await put<DailyReport>(path + '/' + date, { name: reportName })
-      setReports((current) => [report, ...(current ?? []).filter((item) => item.lesson_date !== date)]
-        .sort((first, second) => second.lesson_date.localeCompare(first.lesson_date)))
+      const report = await put<DailyReport>(path, { name: reportName })
+      setDay({ report, has_lessons: report.lesson_count > 0, needs_update: false })
       setName(null)
-      setNotice('Günlük rapor kaydedildi. Excel veya Word olarak indirebilirsiniz.')
+      setNotice(saved ? 'Gün güncellendi.' : 'Gün kaydedildi.')
+      setReload((value) => value + 1)
       onReportsChanged()
     } catch (failure) {
       reportError(failure)
@@ -656,10 +619,10 @@ function DailyCoverageReports({ term, onSessionExpired, onReportsChanged }: Prop
     }
   }
 
-  async function download(report: DailyReport, format: 'xlsx' | 'docx') {
+  async function download(format: 'xlsx' | 'docx') {
     setError('')
     try {
-      await downloadFile(path + '/' + report.lesson_date + '/download?format=' + format)
+      await downloadFile(path + '/download?format=' + format)
     } catch (failure) {
       reportError(failure)
     }
@@ -667,16 +630,17 @@ function DailyCoverageReports({ term, onSessionExpired, onReportsChanged }: Prop
 
   async function deleteReport(report: DailyReport) {
     if (pending || !window.confirm(
-      `"${report.name}" adlı ${formatSchoolDate(report.lesson_date)} raporu silinsin mi? Bu rapordaki atamalar toplamdan düşecek. Görevlendirme kayıtları korunacak.`,
+      `"${report.name}" adlı ${formatSchoolDate(date)} raporu silinsin mi? Bu rapordaki atamalar toplamdan düşecek. Görevlendirme kayıtları korunacak.`,
     )) return
     setPending('delete')
     setError('')
     setNotice('')
     try {
-      await remove(path + '/' + report.lesson_date + '?' + new URLSearchParams({ saved_at: report.saved_at }))
-      setReports((current) => current?.filter((item) => item.lesson_date !== report.lesson_date) ?? [])
-      if (date === report.lesson_date) setName(null)
+      await remove(path + '?' + new URLSearchParams({ saved_at: report.saved_at }))
+      setDay((current) => current && { ...current, report: null, needs_update: false })
+      setName(null)
       setNotice('Günlük rapor silindi.')
+      setReload((value) => value + 1)
       onReportsChanged()
     } catch (failure) {
       if (failure instanceof HttpError && (failure.status === 404 || failure.status === 409)) {
@@ -691,62 +655,72 @@ function DailyCoverageReports({ term, onSessionExpired, onReportsChanged }: Prop
 
   return (
     <section className="card section-lessons" aria-labelledby="coverage-reports-heading">
-      <h2 id="coverage-reports-heading">Günlük Boş Ders Raporları</h2>
-      <p className="muted">Tarihi seçip o günün boş derslerini kaydedin. Dosya adı boşsa tarih kullanılır.
-        Aynı güne tekrar kaydedildiğinde rapor güncellenir.</p>
+      <h2 id="coverage-reports-heading">Günlük Boş Ders Raporu</h2>
+      <p className="muted">Kaydedilen rapor Excel ve Word çıktılarında ve öğretmen toplamlarında kullanılır.</p>
+      {!day && !error && <p role="status">Günlük rapor yükleniyor…</p>}
+      {day && !day.has_lessons && !saved && <p className="muted">Raporu kaydetmek için önce güne boş ders ekleyin.</p>}
+      {day?.needs_update && <p className="message" role="status">Rapor güncelleme bekliyor. Excel ve Word son kaydedilen raporu indirir.</p>}
+      {saved && <p className="muted">Son kayıt {reportTime.format(new Date(saved.saved_at))} · {saved.lesson_count} ders</p>}
       <form onSubmit={(event) => void save(event)}>
         <div className="vacant-lesson-fields">
-          <label>Rapor Tarihi
-            <input type="date" value={date} min={term.start_date} max={term.end_date} required disabled={pending !== null}
-              onChange={(event) => { setDate(event.target.value); setName(null); setNotice(''); setError('') }} />
-          </label>
           <label>Dosya Adı (İsteğe Bağlı)
-            <input type="text" value={reportName} maxLength={100} placeholder={date || 'Rapor tarihi'} disabled={pending !== null}
+            <input type="text" value={reportName} maxLength={100} placeholder={date} disabled={pending !== null}
               onChange={(event) => setName(event.target.value)} />
           </label>
         </div>
         <div className="actions">
-          <button className="primary" disabled={pending !== null || !reports || !date}>
-            {pending === 'save' ? 'Kaydediliyor…' : existing ? 'Günlük Raporu Güncelle' : 'Günlük Raporu Kaydet'}
+          <button className="primary" disabled={pending !== null || (!day?.has_lessons && !saved)}>
+            {pending === 'save' ? 'Kaydediliyor…' : saved ? 'Günü Güncelle' : 'Günü Kaydet'}
           </button>
+          {saved && <>
+            <button type="button" className="secondary" disabled={pending !== null}
+              onClick={() => void download('xlsx')}>Excel</button>
+            <button type="button" className="secondary" disabled={pending !== null}
+              onClick={() => void download('docx')}>Word</button>
+            <button type="button" className="secondary roster-danger" disabled={pending !== null}
+              onClick={() => void deleteReport(saved)}>Raporu Sil</button>
+          </>}
         </div>
       </form>
       {error && <p role="alert" className="message error">{error}</p>}
       {notice && <p role="status" className="message success">{notice}</p>}
-      {!reports && !error && <p role="status">Günlük raporlar yükleniyor…</p>}
-      {reports?.length === 0 && <p className="muted">Henüz günlük rapor kaydedilmedi.</p>}
-      {!!reports?.length && <div className="table-scroll coverage-list-scroll" role="region"
-        aria-label="Kayıtlı günlük boş ders raporları" tabIndex={0}>
-        <table aria-label="Günlük boş ders raporları">
-          <thead><tr><th scope="col">Tarih</th><th scope="col">Dosya Adı</th><th scope="col">Ders Sayısı</th>
-            <th scope="col">Son Kayıt</th><th scope="col">İşlemler</th></tr></thead>
-          <tbody>{reports.map((report) => <tr key={report.lesson_date}>
-            <th scope="row">{formatSchoolDate(report.lesson_date)}</th>
-            <td>{report.name}</td><td>{report.lesson_count}</td><td>{reportTime.format(new Date(report.saved_at))}</td>
-            <td><div className="actions">
-              <button type="button" className="secondary" onClick={() => void download(report, 'xlsx')}>Excel</button>
-              <button type="button" className="secondary" onClick={() => void download(report, 'docx')}>Word</button>
-              <button type="button" className="secondary roster-danger" disabled={pending !== null}
-                aria-label={formatSchoolDate(report.lesson_date) + ' günlük raporunu sil'}
-                onClick={() => void deleteReport(report)}>Sil</button>
-            </div></td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
     </section>
   )
 }
 
 function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
+  const [date, setDate] = useState(() => {
+    const today = dateInIstanbul()
+    return today >= term.start_date && today <= term.end_date ? today : term.start_date
+  })
   const [changes, setChanges] = useState(0)
   const [reportChanges, setReportChanges] = useState(0)
   const onChanged = () => setChanges((value) => value + 1)
+
+  function selectDate(next: string) {
+    if (next >= term.start_date && next <= term.end_date) setDate(next)
+  }
+
   return (
     <>
-      <ReportLesson term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
-      <CoverageList term={term} changes={changes} onChanged={onChanged} onSessionExpired={onSessionExpired} />
-      <DailyCoverageReports term={term} onSessionExpired={onSessionExpired}
-        onReportsChanged={() => setReportChanges((value) => value + 1)} />
+      <section className="card section-lessons" aria-label="Boş Ders Günü">
+        <div className="actions coverage-list-tools">
+          <button type="button" className="secondary" disabled={date <= term.start_date}
+            onClick={() => selectDate(dateAfter(date, -1))}>Önceki Gün</button>
+          <label>Gün
+            <input type="date" value={date} min={term.start_date} max={term.end_date} required
+              onChange={(event) => selectDate(event.target.value)} />
+          </label>
+          <button type="button" className="secondary" disabled={date >= term.end_date}
+            onClick={() => selectDate(dateAfter(date, 1))}>Sonraki Gün</button>
+        </div>
+      </section>
+      <ReportLesson key={'report-' + date} term={term} date={date} changes={changes}
+        onChanged={onChanged} onSessionExpired={onSessionExpired} />
+      <CoverageList key={'list-' + date} term={term} date={date} changes={changes}
+        onChanged={onChanged} onSessionExpired={onSessionExpired} />
+      <DailyCoverageReport key={'save-' + date} term={term} date={date} changes={changes}
+        onSessionExpired={onSessionExpired} onReportsChanged={() => setReportChanges((value) => value + 1)} />
       <TeacherCoverageTotals term={term} changes={reportChanges} onSessionExpired={onSessionExpired} />
     </>
   )

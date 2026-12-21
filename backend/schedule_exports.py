@@ -14,15 +14,18 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from accounts import Database, require_management
+from accounts import Database, require_app_header, require_management
+from duty_drafts import load_inputs
 from duty_publications import latest_duty_publication
 from duty_solver import DutySchedule, DutyWeek
+from duty_weeks import DutyPlaceTotal, DutyRosterTotal, adjusted_roster_totals
 from models import DutyPublication, LessonCoverage, Section, Teacher, TimetablePublication
 from school_calendar import get_term, weekdays
 from spreadsheet_layout import wrapped_row_height
@@ -478,6 +481,90 @@ def downloadable(content: bytes, file_format: str, filename: str) -> Response:
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",
     })
+
+
+class DutyTotalsExport(BaseModel):
+    teacher_ids: list[int] = Field(min_length=1)
+
+
+def duty_total_identity(item: DutyRosterTotal) -> list[str]:
+    if item.is_deputy_principal:
+        return [item.teacher.full_name, "Müdür Yardımcısı", "—"]
+    if item.duty_exempt:
+        return [item.teacher.full_name, "Muaf", "—"]
+    days = ", ".join(weekdays[day - 1] for day in item.allowed_weekdays)
+    return [item.teacher.full_name, "Dahil", days or "Tüm Nöbet Günleri"]
+
+
+def duty_totals_headers(places: list[DutyPlaceTotal]) -> list[str]:
+    return ["Öğretmen", "Nöbet Durumu", "Nöbet Günleri", *(place.place_name for place in places),
+            "Yayımlanan", "Genel Düzeltme", "Toplam"]
+
+
+def duty_totals_excel(subtitle: str, places: list[DutyPlaceTotal], totals: list[DutyRosterTotal]) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Nöbet Sayıları"
+    headers = duty_totals_headers(places)
+    widths = [28, 21, 27, *([16] * len(places)), 14, 17, 11]
+    setup_excel_table(sheet, "Öğretmen Nöbet Sayıları", subtitle, headers, widths)
+    rows: list[list[object]] = []
+    for item in totals:
+        rows.append([*duty_total_identity(item), *(place.assignments for place in item.places),
+                     item.published_assignments, item.adjustment, item.assignments])
+    finish_excel_sheet(sheet, rows, len(headers))
+    for number, (row, item) in enumerate(zip(rows, totals, strict=True), start=5):
+        sheet.row_dimensions[number].height = wrapped_row_height(row, widths)
+        for column, place in enumerate(item.places, start=4):
+            if place.adjustment:
+                sheet.cell(number, column).comment = Comment(
+                    f"Yayımlanan {place.published_assignments} · Düzeltme {place.adjustment:+d}", "Lise Planlama",
+                )
+    sheet.print_title_rows = "1:4"
+    sheet.page_setup.orientation = "landscape"
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def duty_totals_docx(subtitle: str, places: list[DutyPlaceTotal], totals: list[DutyRosterTotal]) -> bytes:
+    document = new_word_report("Öğretmen Nöbet Sayıları", subtitle)
+    # Keep duty-place columns legible even when a school has many posts.
+    for start in range(0, max(len(places), 1), 5):
+        if start:
+            document.add_page_break()
+        group = places[start:start + 5]
+        rows = []
+        for item in totals:
+            counts = [
+                f"{place.assignments}\n{place.published_assignments} yayında" if place.adjustment else str(place.assignments)
+                for place in item.places[start:start + 5]
+            ]
+            rows.append([*duty_total_identity(item), *counts, str(item.published_assignments),
+                         f"{item.adjustment:+d}" if item.adjustment else "—", str(item.assignments)])
+        widths = [1.86, 1.07, 1.35, *([0.7] * len(group)), 0.7, 0.84, 0.57]
+        docx_table(document, duty_totals_headers(group), rows, widths, header_fill=GREEN)
+    output = BytesIO()
+    document.save(output)
+    return output.getvalue()
+
+
+@router.post("/{term_id}/exports/duty-totals", dependencies=[Depends(require_app_header)])
+def export_duty_totals(
+    term_id: int, data: DutyTotalsExport, db: Database, format: Literal["xlsx", "docx"],
+) -> Response:
+    term = get_term(db, term_id)
+    publication = latest_duty_publication(db, term_id)
+    weeks = DutySchedule.model_validate(publication.schedule).weeks if publication else []
+    totals = adjusted_roster_totals(db, term_id, weeks, load_inputs(db, term_id))
+    by_teacher = {item.teacher.id: item for item in totals}
+    selected = [by_teacher[teacher_id] for teacher_id in dict.fromkeys(data.teacher_ids) if teacher_id in by_teacher]
+    if not selected:
+        raise HTTPException(404, "İndirilecek öğretmen kaydı bulunamadı. Nöbet Sayıları ekranını yenileyin.")
+    subtitle = f"{term.name} · {len(weeks)} yayımlanmış hafta"
+    builder = duty_totals_excel if format == "xlsx" else duty_totals_docx
+    return downloadable(builder(subtitle, selected[0].places, selected), format,
+                        f"ogretmen-nobet-sayilari-{term.id}.{format}")
 
 
 @router.get("/{term_id}/exports/versions", response_model=ExportVersions)

@@ -189,6 +189,26 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const weekStatus = details?.published ? 'Yayında' : details?.saved ? 'Taslak Kaydedildi' : 'Taslak Yok'
   const unpublishedChanges = details?.published && details.saved && (!details.published_matches || deputiesChanged)
 
+  async function downloadDutyTotals(format: 'xlsx' | 'docx') {
+    if (totalsPending || !totals.length) return
+    setTotalsPending(true)
+    setTotalsError('')
+    setTotalsNotice('')
+    try {
+      await downloadFile(`/api/terms/${term.id}/exports/duty-totals?format=${format}`, undefined, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Lise-Request': '1' },
+        body: JSON.stringify({ teacher_ids: totals.map((item) => item.teacher.id) }),
+      })
+      setTotalsNotice('Nöbet sayıları indirildi.')
+    } catch (failure) {
+      if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
+      else setTotalsError(errorMessage(failure))
+    } finally {
+      setTotalsPending(false)
+    }
+  }
+
   async function saveDutyStatus(item: RosterTotal, status: DutyStatus) {
     if (totalsPending) return
     setTotalsPending(true)
@@ -726,6 +746,10 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
             <option value="name">Alfabetik</option>
           </select>
         </label>
+        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+          onClick={() => void downloadDutyTotals('xlsx')}>Excel’e İndir</button>
+        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+          onClick={() => void downloadDutyTotals('docx')}>Word’e İndir</button>
       </div>
       {totalsError && <p className="message error" role="alert">{totalsError}</p>}
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}

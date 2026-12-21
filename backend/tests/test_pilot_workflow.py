@@ -235,6 +235,23 @@ class PilotWorkflowTest(unittest.TestCase):
         teacher_total = next(row for row in refreshed if row["teacher"]["id"] == teachers[0]["id"])
         self.assertEqual(teacher_total["places"][0]["assignments"], 3)
         self.assertEqual(teacher_total["published_assignments"], 1)
+        export_path = f"{term_path}/exports/duty-totals"
+        export_teachers = {"teacher_ids": [teachers[1]["id"], teachers[0]["id"]]}
+        xlsx_totals = self.request(admin, "POST", export_path, params={"format": "xlsx"}, json=export_teachers)
+        workbook_totals = load_workbook(BytesIO(xlsx_totals.content))
+        totals_sheet = workbook_totals.active
+        self.assertEqual([totals_sheet[f"A{row}"].value for row in (5, 6)], list(reversed(teacher_names)))
+        self.assertEqual([totals_sheet[f"{column}6"].value for column in "BCD"], ["Dahil", "Salı, Çarşamba", 3])
+        self.assertIn("Yayımlanan 1", totals_sheet["D6"].comment.text)
+        self.assertEqual(totals_sheet.cell(6, totals_sheet.max_column).value, 3)
+        workbook_totals.close()
+        docx_totals = self.request(admin, "POST", export_path, params={"format": "docx"},
+                                   json={"teacher_ids": [teachers[0]["id"]]})
+        totals_table = Document(BytesIO(docx_totals.content)).tables[0]
+        self.assertEqual(len(totals_table.rows), 2)
+        self.assertEqual(totals_table.cell(0, 3).text, "Bahçe")
+        self.assertEqual(totals_table.cell(1, 3).text, "3\n1 yayında")
+        self.assertEqual(totals_table.cell(1, len(totals_table.columns) - 1).text, "3")
         reset = {**edit, "total": None, "expected_adjustment": 2}
         self.assertEqual(self.request(admin, "PUT", totals_url, json=reset).json()["assignments"], 1)
 

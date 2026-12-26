@@ -46,11 +46,12 @@ function Login({ onLogin, notice }: { onLogin: (account: Account) => void; notic
   return (
     <main className="login-layout">
       <div className="login-intro">
+        <BrandMark />
         <h1>Lise Planlama</h1>
         <p>Öğretmen hesapları, ders ve nöbet programları için okulunuzun çalışma alanı.</p>
       </div>
-      <section className="card login-card" aria-labelledby="login-heading">
-        <h2 id="login-heading">Hesabınıza Giriş Yapın</h2>
+      <section className="login-card" aria-labelledby="login-heading">
+        <h2 id="login-heading">Giriş Yap</h2>
         {notice && <p className="message success" role="status">{notice}</p>}
         <form onSubmit={submit}>
           <label>
@@ -851,14 +852,18 @@ function pageFromLocation(): AdminPage {
   return managementNavigation.flatMap(({ pages }) => pages).find(([page]) => page === requested)?.[0] ?? 'home'
 }
 
+function BrandMark() {
+  return <span className="brand-mark" aria-hidden="true">
+    <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
+  </span>
+}
+
 function Brand({ onHome, isHome }: { onHome?: (event: MouseEvent<HTMLAnchorElement>) => void; isHome: boolean }) {
   if (!onHome) return <span className="brand">Lise Planlama</span>
   return (
     <a href={pageHref('home')} className="brand brand-home" aria-label="Lise Planlama Ana Ekran"
       aria-current={isHome ? 'page' : undefined} onClick={onHome}>
-      <span className="brand-mark" aria-hidden="true">
-        <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
-      </span>
+      <BrandMark />
       Lise Planlama
     </a>
   )
@@ -872,6 +877,8 @@ function App() {
   const [loggingOut, setLoggingOut] = useState(false)
   const [requestedPage, setRequestedPage] = useState(pageFromLocation)
   const [setupTermId, setSetupTermId] = useState<number | null>(null)
+  const [navigationOpen, setNavigationOpen] = useState(false)
+  const navigationToggle = useRef<HTMLButtonElement>(null)
   const teacherDirty = useRef(false)
   const setTeacherDirty = useCallback((dirty: boolean) => { teacherDirty.current = dirty }, [])
   const dutyDirty = useRef(false)
@@ -885,6 +892,7 @@ function App() {
   const canPlan = (canManageAccounts || account?.role === 'staff') && !account?.password_change_required
   const adminPage = requestedPage === 'staff' && !canManageAccounts ? 'home' : requestedPage
   const handleExpired = useCallback(() => {
+    setNavigationOpen(false)
     setAccount(null)
   }, [])
 
@@ -924,6 +932,7 @@ function App() {
         return
       }
       setRequestedPage(next)
+      setNavigationOpen(false)
     }
     window.addEventListener('popstate', restorePage)
     return () => window.removeEventListener('popstate', restorePage)
@@ -934,6 +943,8 @@ function App() {
     if (termId !== undefined) setSetupTermId(termId)
     if (page !== pageFromLocation()) window.history.pushState(null, '', pageHref(page))
     setRequestedPage(page)
+    if (navigationOpen) navigationToggle.current?.focus()
+    setNavigationOpen(false)
   }
 
   function followPageLink(event: MouseEvent<HTMLAnchorElement>, page: AdminPage) {
@@ -970,10 +981,21 @@ function App() {
         </>
       ) : (
         <>
-          <header className={canPlan ? `management-sidebar${isHome ? ' management-sidebar-home' : ''}` : 'topbar'}>
-            <Brand onHome={canPlan ? (event) => followPageLink(event, 'home') : undefined} isHome={isHome} />
+          <header className={canPlan ? `management-sidebar${isHome ? ' management-sidebar-home' : ''}` : 'topbar'}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !navigationOpen) return
+              setNavigationOpen(false)
+              navigationToggle.current?.focus()
+            }}>
+            {canPlan ? <div className="management-sidebar-heading">
+              <Brand onHome={(event) => followPageLink(event, 'home')} isHome={isHome} />
+              <button ref={navigationToggle} className="secondary management-nav-toggle" type="button"
+                aria-expanded={navigationOpen} aria-controls="management-navigation"
+                onClick={() => setNavigationOpen((open) => !open)}>Menü</button>
+            </div> : <Brand isHome={false} />}
             {canPlan && (
-              <nav className="management-nav" aria-label="Yönetim Menüleri">
+              <nav id="management-navigation" className="management-nav" aria-label="Yönetim Menüleri"
+                data-expanded={navigationOpen}>
                 {navigation.map(({ label, pages }) => <div className="management-nav-group" key={label}>
                   <span>{label}</span>
                   {pages.map(([page, title]) =>
@@ -991,11 +1013,11 @@ function App() {
               ? <main className="workspace management-home">
                   <WorkspaceHeading title="Ana Ekran">{accountPanel}</WorkspaceHeading>
                   <div className="management-home-grid">
-                    {navigation.map(({ label, pages }) => <section className="card management-home-group" key={label} aria-label={label}>
+                    {navigation.map(({ label, pages }) => <section className="management-home-group" key={label} aria-label={label}>
                       <h2>{label}</h2>
                       <ul>{pages.map(([page, title]) => <li key={page}>
                         <a href={pageHref(page)} onClick={(event) => followPageLink(event, page)}>
-                          {title}<span aria-hidden="true">›</span>
+                          {title}<span className="management-home-arrow" aria-hidden="true" />
                         </a>
                       </li>)}</ul>
                     </section>)}

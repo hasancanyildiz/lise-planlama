@@ -470,6 +470,75 @@ td .secondary { white-space: nowrap; }
 .calendar-targets input { width: auto; margin: 0; }
 .calendar-delete { padding-top: 0.85rem; border-top: 1px solid var(--line); }
 .calendar-delete .secondary { color: #9a322a; }
+
+.ledger-workspace > .workspace-heading {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+.ledger-workspace > .workspace-heading h1 {
+  font-size: clamp(1.65rem, 3vw, 2rem);
+  letter-spacing: -0.025em;
+}
+.ledger-workspace > .workspace-heading p { max-width: 56ch; }
+.ledger-workspace .card {
+  padding: clamp(0.875rem, 2vw, 1.25rem);
+  border-radius: 0.5rem;
+  box-shadow: none;
+}
+.ledger-workspace .card h2 { font-size: 1.15rem; }
+.ledger-workspace select {
+  border-color: var(--control-line);
+  border-radius: var(--radius-control);
+  min-height: 2.65rem;
+}
+.ledger-workspace .ledger-toolbar {
+  padding: 0.75rem;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.ledger-workspace .ledger-toolbar label { flex: 1 1 14rem; }
+.management-shell .ledger-table { border-radius: var(--radius-control); }
+.ledger-table table { min-width: 26rem; }
+.ledger-table tbody th {
+  color: var(--ink);
+  font-weight: 650;
+  font-size: inherit;
+}
+.ledger-table :is(th, td) { padding: 0.55rem 0.65rem; }
+.ledger-table .ledger-number { font-variant-numeric: tabular-nums; }
+.ledger-table .actions { gap: 0.35rem; }
+.ledger-table .secondary { min-height: 2.5rem; }
+.ledger-table .ledger-active-status { color: var(--accent-strong); font-weight: 650; }
+.ledger-workspace :is(.roster-disclosure, .calendar-copy) > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.ledger-calendar .calendar-day {
+  border-radius: var(--radius-control);
+  padding: 0.75rem;
+}
+.ledger-calendar .calendar-day legend { color: var(--muted); }
+.ledger-calendar .calendar-slot {
+  grid-template-columns: minmax(4rem, 0.5fr) repeat(2, minmax(0, 1fr)) auto;
+  padding-bottom: 0.65rem;
+  margin-bottom: 0.65rem;
+  border-bottom: 1px solid var(--line);
+}
+.ledger-calendar .calendar-slot label { min-width: 0; }
+.ledger-calendar .calendar-slot input { min-width: 0; }
+.ledger-calendar .calendar-slot input[type="time"] { font-variant-numeric: tabular-nums; }
+.ledger-sections .section-grade-group + .section-grade-group {
+  padding-top: 0.65rem;
+  border-top: 1px solid var(--line);
+}
+.ledger-sections .section-grade-group button[aria-pressed="true"] { box-shadow: none; }
+.ledger-sections .section-sidebar .section-selection-actions { border-top: 1px solid var(--line); padding-top: 0.6rem; }
+@media (max-width: 48rem) {
+  .ledger-calendar .calendar-slot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ledger-workspace .ledger-toolbar label { flex-basis: 100%; }
+}
+
 .availability-table-scroll { max-width: 100%; }
 .availability-table { min-width: 70rem; table-layout: fixed; }
 .availability-table th:first-child, .availability-table td:first-child { width: 11rem; }

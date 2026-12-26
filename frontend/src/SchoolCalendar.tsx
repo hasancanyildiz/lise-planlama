@@ -170,7 +170,7 @@ function WeeklySchedule({ termId, busy, onBusy, onDirty, onError, onOpenSections
       {slots === null ? <p className="muted">{failed ? 'Ders saatleri yüklenemedi.' : 'Yükleniyor…'}</p> : (
         <form onSubmit={save} className="calendar-week">
           {preview && <p className="muted">Hazır saatleri kontrol edin. Onayınızı verdiğinizde döneme kaydedilir.</p>}
-          <div className="actions calendar-day-toolbar">
+          <div className="actions calendar-day-toolbar ledger-toolbar">
           <label className="calendar-day-picker">Gün Seç
             <select value={weekday} onChange={(event) => selectDay(Number(event.target.value))} disabled={busy}>
               {days.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}
@@ -324,7 +324,7 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
   }
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace ledger-calendar">
       <WorkspaceHeading title="Okul Takvimi"
         description={term ? `${formatSchoolDate(term.start_date)} – ${formatSchoolDate(term.end_date)}` : undefined}>
         {term && <>
@@ -333,7 +333,7 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
               {terms?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </label>
-          <button type="button" className="secondary" disabled={busy || showNew} onClick={() => {
+          <button type="button" className="primary" disabled={busy || showNew} onClick={() => {
             if (!discardConfirmed(hoursDirty || formDirty)) return
             setHoursDirty(false)
             setFormDirty(false)

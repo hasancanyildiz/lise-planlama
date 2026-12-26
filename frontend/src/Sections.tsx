@@ -196,12 +196,12 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
             </div>
           </form>}
           {lessons.length === 0 ? <p className="muted">Bu şubeye henüz ders eklenmedi.</p> : (
-            <div className="table-scroll">
+            <div className="table-scroll ledger-table" role="region" aria-label={section.name + ' ders listesi'} tabIndex={0}>
               <table>
-                <thead><tr><th>Ders</th><th>Haftalık Saat</th><th>İşlemler</th></tr></thead>
+                <thead><tr><th scope="col">Ders</th><th scope="col">Haftalık Saat</th><th scope="col">İşlemler</th></tr></thead>
                 <tbody>{lessons.map((lesson) => (
                   <tr key={lesson.id}>
-                    <td>{lesson.name}</td><td>{lesson.weekly_hours}</td>
+                    <th scope="row">{lesson.name}</th><td className="ledger-number">{lesson.weekly_hours}</td>
                     <td><div className="actions">
                       <button className="secondary" type="button" disabled={pending}
                         aria-label={lesson.name + ' dersini düzenle'} onClick={() => {
@@ -645,7 +645,7 @@ export default function Sections({ onSessionExpired, preferredTermId, onOpenCale
   }, [onSessionExpired, preferredTermId])
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace ledger-sections">
       <WorkspaceHeading title="Şubeler Ve Dersler">
         {!!terms?.length && <label>Dönem
           <select value={termId ?? ''} onChange={(event) => setTermId(Number(event.target.value))}>

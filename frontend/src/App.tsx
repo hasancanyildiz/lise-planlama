@@ -610,7 +610,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   }
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace">
       <WorkspaceHeading title="Öğretmenler">
         {canManageAccounts && <>
           <button type="button" className="secondary" aria-expanded={showImport} aria-controls={showImport ? 'teacher-account-import' : undefined}
@@ -627,7 +627,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
       <div className="admin-grid">
         <section className="card roster" aria-labelledby="roster-heading">
           <h2 id="roster-heading">Öğretmen Listesi</h2>
-          {!!teachers?.length && <div className="actions roster-tools">
+          {!!teachers?.length && <div className="actions roster-tools ledger-toolbar">
             <label>Öğretmen Ara<input type="search" value={search} placeholder="Ad soyad, branş veya kullanıcı adı"
               onChange={(event) => { setSearch(event.target.value); setShowAllTeachers(false) }} /></label>
             {matching.length > 10 && (
@@ -661,7 +661,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
             : teachers.length === 0 ? <p className="muted empty">Henüz öğretmen kaydı yok.</p>
             : matching.length === 0 ? <p className="muted empty" role="status">Aramayla eşleşen öğretmen bulunamadı.</p>
             : (
-              <div className="table-scroll" role="region" aria-label="Öğretmen listesi" tabIndex={0}>
+              <div className="table-scroll ledger-table" role="region" aria-label="Öğretmen listesi" tabIndex={0}>
                 <table id="teacher-roster-table">
                     <thead>
                       <tr>
@@ -672,7 +672,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                   <tbody>
                     {(showAllTeachers ? matching : matching.slice(0, 10)).map((teacher) => (
                       <tr key={teacher.id}>
-                        <td>{teacher.full_name}</td>
+                        <th scope="row">{teacher.full_name}</th>
                         <td>{teacher.branch}</td>
                         <td>
                           {teacher.username ?? (canManageAccounts ? (
@@ -684,8 +684,8 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                             </button>
                           ) : '—')}
                         </td>
-                        <td>{teacher.target_weekly_lessons ?? '—'}</td>
-                        <td>{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
+                        <td className="ledger-number">{teacher.target_weekly_lessons ?? '—'}</td>
+                        <td className="ledger-number">{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
                         <td>{teacher.is_deputy_principal ? 'Müdür Yardımcısı' : teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
                         <td>
                           <div className="actions roster-row-actions">

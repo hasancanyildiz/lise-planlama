@@ -109,7 +109,7 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
         : action.account.disabled_at ? 'Yeniden Etkinleştir' : 'Geçici Parola Oluştur'
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace">
       <WorkspaceHeading title="İdari Personel"
         description="Personel okul takvimini, ders ve nöbet programlarını ve boş dersleri kendi hesabından yönetebilir.">
         <button type="button" className="primary" disabled={pending} aria-expanded={showForm && action.kind === 'create'}
@@ -129,14 +129,15 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
         </section>
       )}
       <div className={showForm ? 'staff-workspace staff-workspace-with-form' : 'staff-workspace'}>
-      <section className="card section-lessons">
-        <h2>Personel Hesapları</h2>
+      <section className="card section-lessons" aria-labelledby="staff-accounts-heading">
+        <h2 id="staff-accounts-heading">Personel Hesapları</h2>
         {loading ? <p role="status">Yükleniyor…</p> : accounts.length === 0 ? <p>Henüz idari personel hesabı yok.</p> : (
-          <div className="table-scroll"><table>
-            <thead><tr><th scope="col">Ad soyad</th><th scope="col">Kullanıcı adı</th><th scope="col">Durum</th><th scope="col">İşlem</th></tr></thead>
+          <div className="table-scroll ledger-table" role="region" aria-labelledby="staff-accounts-heading" tabIndex={0}><table>
+            <thead><tr><th scope="col">Ad Soyad</th><th scope="col">Kullanıcı Adı</th><th scope="col">Durum</th><th scope="col">İşlemler</th></tr></thead>
             <tbody>{accounts.map((account) => (
               <tr key={account.id}>
-                <td>{account.display_name}</td><td>{account.username}</td><td>{account.disabled_at ? 'Erişim kapalı' : 'Etkin'}</td>
+                <th scope="row">{account.display_name}</th><td>{account.username}</td>
+                <td className={account.disabled_at ? 'muted' : 'ledger-active-status'}>{account.disabled_at ? 'Erişim kapalı' : 'Etkin'}</td>
                 <td><div className="actions">
                   <button className="secondary" type="button" disabled={pending}
                     onClick={() => choose({ kind: 'username', account })}>Kullanıcı Adını Değiştir</button>
@@ -145,7 +146,7 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
                   </button>
                   {!account.disabled_at && <button className="secondary" type="button" disabled={pending}
                     onClick={() => choose({ kind: 'disable', account })}>Erişimi kapat</button>}
-                  <button className="secondary" type="button" disabled={pending}
+                  <button className="secondary roster-danger" type="button" disabled={pending}
                     aria-label={account.display_name + ' hesabını sil'}
                     onClick={() => choose({ kind: 'delete', account })}>Sil</button>
                 </div></td>
@@ -154,8 +155,8 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
           </table></div>
         )}
       </section>
-      {showForm && <section className="card section-lessons">
-        <h2>{title}</h2>
+      {showForm && <section className="card section-lessons" aria-labelledby="staff-form-heading">
+        <h2 id="staff-form-heading">{title}</h2>
         <form className="stack" key={'account' in action ? action.kind + action.account.id : action.kind}
           onSubmit={(event) => void update(event)}>
           {action.kind === 'create' ? <>
@@ -172,7 +173,7 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
             <input type="checkbox" name="confirmed" required />
             <span>Bu hesabın kalıcı olarak silinmesini onaylıyorum.</span>
           </label>}
-          <div className="actions">
+          <div className="actions roster-footer">
             <button className="primary" type="submit" disabled={pending}>{pending ? 'İşleniyor…' : title}</button>
             <button className="secondary" type="button" disabled={pending} onClick={() => {
               setShowForm(false)

@@ -53,7 +53,7 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
   const initial = orderedSteps.filter((step) => setupSteps.includes(step))
   const daily = orderedSteps.filter((step) => !setupSteps.includes(step))
   return (
-    <main className="workspace calendar" aria-labelledby="guide-heading">
+    <main className="workspace calendar ledger-workspace ledger-guide" aria-labelledby="guide-heading">
       <WorkspaceHeading title="Kullanım Rehberi" id="guide-heading"
         description="İlk kurulum için adımları sırayla takip et. Başlıklardan ilgili ekrana gidebilirsin." />
       <section className="card section-lessons">

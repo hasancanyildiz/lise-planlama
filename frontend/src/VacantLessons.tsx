@@ -743,7 +743,7 @@ export default function VacantLessons({ onSessionExpired }: Props) {
   }, [reportError])
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace ledger-planning">
       <WorkspaceHeading title="Boş Dersler">
         {term && terms && <label>Dönem
           <select value={term.id} onChange={(event) => setSelectedTerm(Number(event.target.value))}>

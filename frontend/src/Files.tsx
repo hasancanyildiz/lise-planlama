@@ -239,7 +239,7 @@ export default function Files({ onSessionExpired }: { onSessionExpired: () => vo
   }, [onSessionExpired])
 
   return (
-    <main className="workspace calendar" aria-labelledby="files-heading">
+    <main className="workspace calendar ledger-workspace ledger-planning" aria-labelledby="files-heading">
       <WorkspaceHeading title="Dosyalar" id="files-heading" />
       {error && <p className="message error" role="alert">{error}</p>}
       <ScheduleExports terms={terms} onSessionExpired={onSessionExpired} />

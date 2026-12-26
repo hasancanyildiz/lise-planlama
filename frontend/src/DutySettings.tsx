@@ -413,7 +413,7 @@ export default function DutySettings({ onSessionExpired, onDirtyChange, canLeave
   }, [report])
 
   return (
-    <main className="workspace calendar duty-workspace">
+    <main className="workspace calendar duty-workspace ledger-workspace ledger-planning">
       <WorkspaceHeading title="Nöbet Ayarları">
         {!!terms?.length && <label>Dönem
             <select value={termId ?? ''} onChange={(event) => {

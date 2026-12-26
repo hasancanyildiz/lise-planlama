@@ -181,7 +181,7 @@ export default function TimetablePreparation({ preferredTermId, ...props }: Prep
   }, [reportError])
 
   return (
-    <main className="workspace calendar">
+    <main className="workspace calendar ledger-workspace ledger-planning">
       <WorkspaceHeading title="Ders Programı">
         {term && terms && <label>Dönem
           <select value={term.id} onChange={(event) => setTermId(Number(event.target.value))}>

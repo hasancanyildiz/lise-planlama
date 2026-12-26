@@ -534,6 +534,49 @@ td .secondary { white-space: nowrap; }
 }
 .ledger-sections .section-grade-group button[aria-pressed="true"] { box-shadow: none; }
 .ledger-sections .section-sidebar .section-selection-actions { border-top: 1px solid var(--line); padding-top: 0.6rem; }
+.ledger-planning .table-scroll {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.ledger-planning .table-scroll thead th,
+.ledger-planning .timetable-week thead th,
+.ledger-planning .duty-week-grid thead th {
+  background: var(--canvas);
+  color: var(--muted);
+}
+.ledger-planning :is(.timetable-week, .duty-week-grid) th:first-child {
+  background: var(--canvas);
+}
+.ledger-planning .table-scroll tbody tr:hover { background: var(--hover); }
+.ledger-planning .table-scroll :is(th, td) { font-variant-numeric: tabular-nums; }
+.ledger-planning :is(.timetable-lesson-cell, .teacher-day-view .timetable-lesson-cell) {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.ledger-planning .duty-schedule .duty-week-grid th:first-child {
+  background: var(--canvas);
+}
+.ledger-planning :is(.timetable-view-controls, .duty-week-controls, .coverage-list-tools) {
+  padding-block: 0.75rem;
+  border-block: 1px solid var(--line);
+}
+.ledger-planning :is(.timetable-counts > div, .timetable-issues, .file-template-card) {
+  border-color: var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+.ledger-planning :is(.timetable-week-scroll, .coverage-list-scroll, .duty-ledger-scroll):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ledger-guide .guide-steps li {
+  padding: 0.65rem 0 0.65rem 0.35rem;
+  border-bottom: 1px solid var(--line);
+}
+.ledger-guide .guide-steps li:last-child { border-bottom: 0; }
+.ledger-guide .guide-steps li::marker { color: var(--accent-strong); }
+.ledger-guide .guide-steps h3 { font-size: 1rem; }
 @media (max-width: 48rem) {
   .ledger-calendar .calendar-slot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ledger-workspace .ledger-toolbar label { flex-basis: 100%; }

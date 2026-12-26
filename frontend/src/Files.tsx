@@ -119,7 +119,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
   }
 
   return (
-    <section className="card file-template-card file-export-panel" aria-labelledby="export-heading">
+    <section className="card file-template-card file-export-panel ledger-file-export" aria-labelledby="export-heading">
       <h2 id="export-heading">Yayımlanmış Çizelgeyi İndir</h2>
       <p>Nöbet veya ders programının yayımlanmış bir sürümünü Excel ya da yazdırılabilir Word belgesi olarak indirin.</p>
       {kind === 'duty' && <p className="muted">Nöbet çizelgesi haftalık tablo olarak iner. Excel’de her hafta ayrı çalışma sayfasında, Word’de ayrı sayfada başlar.</p>}
@@ -183,7 +183,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
         </div>
         {error && <p className="message error" role="alert">{error}</p>}
         {message && <p className="message success" role="status">{message}</p>}
-        <div className="actions file-download-actions">
+        <div className="actions file-download-actions ledger-file-actions">
         <button className="primary" type="button" onClick={() => void downloadSchedule()}
           aria-describedby={currentVersions && !availableVersions.length ? 'file-download-unavailable' : undefined}
           disabled={pending || deletingVersion !== null || !currentVersions || !availableVersions.length
@@ -239,7 +239,7 @@ export default function Files({ onSessionExpired }: { onSessionExpired: () => vo
   }, [onSessionExpired])
 
   return (
-    <main className="workspace calendar ledger-workspace ledger-planning" aria-labelledby="files-heading">
+    <main className="workspace calendar ledger-workspace ledger-planning ledger-files" aria-labelledby="files-heading">
       <WorkspaceHeading title="Dosyalar" id="files-heading" />
       {error && <p className="message error" role="alert">{error}</p>}
       <ScheduleExports terms={terms} onSessionExpired={onSessionExpired} />

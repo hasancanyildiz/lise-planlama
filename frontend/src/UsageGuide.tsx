@@ -56,7 +56,7 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
     <main className="workspace calendar ledger-workspace ledger-guide" aria-labelledby="guide-heading">
       <WorkspaceHeading title="Kullanım Rehberi" id="guide-heading"
         description="İlk kurulum için adımları sırayla takip et. Başlıklardan ilgili ekrana gidebilirsin." />
-      <section className="card section-lessons">
+      <section className="card section-lessons guide-intro">
         <h2>Lise Planlama Nedir?</h2>
         <p>Lise Planlama, okul idaresinin ders programını, nöbet çizelgesini ve boş ders görevlendirmelerini
           tek yerden yönetmesini sağlar. İdare çizelgeleri hazırlayıp yayımlar, öğretmenler kendi ders ve nöbet
@@ -65,7 +65,7 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
       {[
         { title: 'İlk Kurulum', steps: initial, start: 1 },
         { title: 'Günlük Kullanım', steps: daily, start: initial.length + 1 },
-      ].map((group) => <section className="card" key={group.title}>
+      ].map((group) => <section className="card guide-group" key={group.title}>
         <h2>{group.title}</h2>
         <ol className="guide-steps" start={group.start}>
           {group.steps.map(({ page, title, description }) => (

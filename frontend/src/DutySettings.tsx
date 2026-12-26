@@ -90,7 +90,7 @@ function DutyWeek({ path, initialDays, teachers, onSessionExpired, onSaved }: Se
   }
 
   return (
-    <details className="card section-lessons duty-panel">
+    <details className="card section-lessons duty-panel duty-settings-card">
       <summary>Haftalık Nöbet Düzeni</summary>
       <p className="muted">Varsayılan düzen Pazartesi–Cuma 08:20–14:55. Günleri ve saatleri okulunuza göre değiştirebilirsiniz.</p>
       {deputies.length === 0 && <p className="muted">Listede kimse yoksa Öğretmenler ekranında ilgili kişiyi Müdür Yardımcısı olarak işaretleyin.</p>}
@@ -248,10 +248,10 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
   }
 
   return (
-    <details className="card section-lessons duty-panel">
+    <details className="card section-lessons duty-panel duty-settings-card duty-places-card">
       <summary>Nöbet Yerleri</summary>
       <p className="muted">Her nöbet yeri için günlere göre gereken öğretmen sayısını belirleyin. 0 girilen gün yer kapalıdır.</p>
-      <div className="actions roster-heading">
+      <div className="actions roster-heading duty-places-actions">
         <button className="secondary" type="button" disabled={pending} onClick={() => void restoreDefaults()}>
           Varsayılan Yerleri Oluştur
         </button>
@@ -259,7 +259,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
           onClick={() => { setEditing(null); setShowForm(true); setError(''); setNotice('') }}>+ Nöbet Yeri Ekle</button>
       </div>
       {places.length === 0 ? <p className="muted">Henüz nöbet yeri eklenmedi.</p> : (
-        <div className="table-scroll">
+        <div className="table-scroll duty-places-table" role="region" aria-label="Nöbet yerleri ve günlük öğretmen ihtiyaçları" tabIndex={0}>
           <table>
             <thead><tr><th scope="col">Yer</th>
               {weekdays.map((day) => <th scope="col" key={day}>{day}</th>)}

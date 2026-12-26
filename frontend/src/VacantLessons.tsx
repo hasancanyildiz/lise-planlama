@@ -215,7 +215,7 @@ function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayP
   }
 
   return (
-    <section className="card section-lessons" aria-labelledby="report-lesson-heading">
+    <section className="card section-lessons vacant-entry-card" aria-labelledby="report-lesson-heading">
       <h2 id="report-lesson-heading">İzinli Öğretmen Ekle</h2>
       <form onSubmit={(event) => void submit(event)}>
         <div className="vacant-lesson-fields">
@@ -411,7 +411,7 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
   }
 
   return (
-    <section className="card section-lessons" aria-labelledby="coverage-list-heading">
+    <section className="card section-lessons vacant-coverage-card" aria-labelledby="coverage-list-heading">
       <h2 id="coverage-list-heading">Günün Görevlendirmeleri</h2>
       <div className="actions coverage-list-tools">
         <label>Kayıt durumu
@@ -654,7 +654,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
   }
 
   return (
-    <section className="card section-lessons" aria-labelledby="coverage-reports-heading">
+    <section className="card section-lessons vacant-report-card" aria-labelledby="coverage-reports-heading">
       <h2 id="coverage-reports-heading">Günlük Boş Ders Raporu</h2>
       <p className="muted">Kaydedilen rapor Excel ve Word çıktılarında ve öğretmen toplamlarında kullanılır.</p>
       {!day && !error && <p role="status">Günlük rapor yükleniyor…</p>}
@@ -703,8 +703,9 @@ function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
 
   return (
     <>
-      <section className="card section-lessons" aria-label="Boş Ders Günü">
-        <div className="actions coverage-list-tools">
+      <section className="card section-lessons vacant-day-card" aria-label="Boş Ders Günü">
+        <h2>İşlem Tarihi</h2>
+        <div className="actions coverage-list-tools vacant-day-toolbar">
           <button type="button" className="secondary" disabled={date <= term.start_date}
             onClick={() => selectDate(dateAfter(date, -1))}>Önceki Gün</button>
           <label>Gün

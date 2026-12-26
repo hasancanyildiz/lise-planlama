@@ -121,6 +121,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const [settingsPreview, setSettingsPreview] = useState<Preview | null>(null)
   const [applySettings, setApplySettings] = useState(false)
   const [totalSearch, setTotalSearch] = useState('')
+  const [wideTotals, setWideTotals] = useState(false)
+  const wideTotalsButton = useRef<HTMLButtonElement>(null)
   const [totalSort, setTotalSort] = useState<TotalSort>({ column: 'total', direction: 'desc' })
   const [editingTotal, setEditingTotal] = useState<{ id: number; value: string; placeId: number | null } | null>(null)
   const [editingDays, setEditingDays] = useState<{ teacherId: number; days: number[] } | null>(null)
@@ -133,6 +135,17 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const [loading, setLoading] = useState(true)
   const [showHelp, setShowHelp] = useState(false)
   const [loadVersion, setLoadVersion] = useState(0)
+  useEffect(() => {
+    if (!wideTotals || view !== 'totals') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setWideTotals(false)
+        wideTotalsButton.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [wideTotals, view])
   const lastSettingsVersion = useRef(settingsVersion)
   const base = '/api/terms/' + term.id + '/duty-weeks'
   const path = base + '/' + monday
@@ -579,7 +592,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
         <li>Her hücreye tam gereken sayıda öğretmen atayın, taslağı kaydedin ve haftayı yayımlayın.</li>
       </ol>
     </div>
-    <div className="actions duty-week-controls">
+    <div className="duty-week-controls duty-week-toolbar">
+      <div className="actions duty-week-navigation">
       <label>Hafta Başlangıcı (Pazartesi)
         <input type="date" value={monday} min={minWeek} max={maxWeek} step={7}
           disabled={pending} onChange={(event) => changeWeek(event.target.value)} />
@@ -588,6 +602,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
         onClick={() => changeWeek(dateAfter(monday, -7))}>Önceki Hafta</button>
       <button type="button" className="secondary" disabled={pending || monday >= maxWeek}
         onClick={() => changeWeek(dateAfter(monday, 7))}>Sonraki Hafta</button>
+      </div>
       {week && <div className="actions duty-week-status">
         <span className={'ui-status' + (details?.published ? ' ui-status-success' : '')}>{weekStatus}</span>
         {(changed || unpublishedChanges) && <span className="ui-status ui-status-warning">
@@ -768,18 +783,12 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
       </div>}
     </details>}
     </section>
-    <section className="card section-lessons duty-totals-panel" hidden={view !== 'totals'} aria-labelledby="duty-totals-heading">
+    <section className={'card section-lessons duty-totals-panel' + (wideTotals ? ' duty-totals-wide' : '')} hidden={view !== 'totals'} aria-labelledby="duty-totals-heading">
       <div className="duty-ledger-heading">
         <div>
           <h2 id="duty-totals-heading">Öğretmen Nöbet Sayıları</h2>
           {index && <p className="muted">{index.published.length} yayımlanmış hafta</p>}
         </div>
-        {index && <div className="actions">
-          <button type="button" className="secondary" disabled={totalsPending || !totals.length}
-            onClick={() => void downloadDutyTotals('xlsx')}>Excel’e İndir</button>
-          <button type="button" className="secondary" disabled={totalsPending || !totals.length}
-            onClick={() => void downloadDutyTotals('docx')}>Word’e İndir</button>
-        </div>}
       </div>
       {!index && <p role={error ? 'alert' : 'status'}>{error || 'Nöbet sayıları yükleniyor…'}</p>}
       {index && <>
@@ -807,10 +816,19 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
           </select>
         </label>
       </div>
+      <div className="actions duty-ledger-actions">
+        <button ref={wideTotalsButton} type="button" className="secondary" aria-pressed={wideTotals}
+          onClick={() => setWideTotals((current) => !current)}>{wideTotals ? 'Geniş Görünümü Kapat' : 'Geniş Tablo'}</button>
+        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+          onClick={() => void downloadDutyTotals('xlsx')}>Excel’e İndir</button>
+        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+          onClick={() => void downloadDutyTotals('docx')}>Word’e İndir</button>
+      </div>
       <p className="muted duty-ledger-count" role="status">{totals.length} / {index.totals.length} öğretmen · {index.totals.length - exemptCount - deputyCount} dahil · {exemptCount} muaf · {deputyCount} müdür yardımcısı</p>
       </div>
       {totalsError && <p className="message error" role="alert">{totalsError}</p>}
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}
+      <p className="muted duty-table-hint">Sütun başlıklarına basarak sıralayabilirsiniz. Tabloyu yatay kaydırdığınızda öğretmen adı görünür kalır.</p>
       <div className="table-scroll duty-ledger-scroll" role="region" aria-label="Yer Bazında Nöbet Sayıları" tabIndex={0}><table className="duty-totals-grid" aria-labelledby="duty-totals-heading">
         <thead><tr><DutySortHeader label="Öğretmen" column="name" sort={sort} onSort={sortByTotalColumn} />
           <th scope="col">Nöbet Durumu</th><th scope="col">Nöbet Günleri</th>

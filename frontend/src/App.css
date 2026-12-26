@@ -134,6 +134,18 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-ledger-toolbar { padding: 0.65rem 0.75rem; background: var(--canvas); border: 1px solid var(--line); }
 .duty-ledger-toolbar :is(input, select) { border-color: var(--control-line); border-radius: 0.3rem; }
 .duty-ledger-toolbar input { width: min(100%, 14rem); }
+.duty-ledger-actions { align-items: center; }
+.duty-table-hint { margin: 0; font-size: 0.85rem; }
+.duty-totals-wide {
+  position: fixed;
+  inset: 0.75rem;
+  z-index: 50;
+  overflow: auto;
+  align-content: start;
+  box-shadow: 0 0 0 100vmax rgb(20 30 45 / 45%);
+}
+.duty-totals-wide .duty-ledger-scroll { max-height: 72vh; }
+.duty-totals-wide .duty-totals-grid { width: 100%; }
 .duty-ledger-count { font-size: 0.85rem; }
 .duty-ledger-scroll { max-height: 60vh; overflow: auto; border: 1px solid var(--line); border-top: 0; }
 .duty-ledger-scroll:focus-visible { outline-offset: -2px; }
@@ -143,6 +155,20 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-totals-grid :is(td, th):nth-child(n + 4) { text-align: right; }
 .duty-totals-grid th:first-child { position: sticky; left: 0; z-index: 1; min-width: 9rem; background: var(--surface); border-inline-end: 1px solid var(--line); }
 .duty-totals-grid thead th:first-child { z-index: 3; background: var(--canvas); }
+.duty-totals-grid tbody th:first-child { text-align: start; font-weight: 650; }
+@media (min-width: 64rem) {
+  .duty-totals-grid:not(:has(.duty-total-form)) :is(th, td):last-child {
+    position: sticky;
+    right: 0;
+    background: var(--surface);
+    border-inline-start: 1px solid var(--line);
+    z-index: 1;
+  }
+  .duty-totals-grid:not(:has(.duty-total-form)) thead th:last-child {
+    z-index: 3;
+    background: var(--canvas);
+  }
+}
 .duty-totals-grid tbody tr:hover > :is(td, th) { background: var(--hover); }
 .duty-totals-grid td.duty-ledger-total { background: var(--accent-soft); color: var(--accent-strong); font-weight: 750; }
 .duty-totals-grid .duty-ledger-empty { text-align: start; }
@@ -374,9 +400,45 @@ button:disabled { cursor: wait; opacity: 0.65; }
   .staff-workspace-with-form { grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr); align-items: start; }
 }
 .duty-configuration { display: grid; gap: 0.9rem; }
+.duty-settings-card > summary {
+  font-weight: 700;
+  color: var(--accent-strong);
+  cursor: pointer;
+  padding-block: 0.25rem;
+}
+.duty-settings-card[open] > summary { padding-bottom: 0.75rem; border-bottom: 1px solid var(--line); }
+.duty-settings-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.duty-settings-card .availability-days { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.duty-settings-card .availability-day { background: var(--surface); border-color: var(--line); }
+.duty-places-actions { padding: 0.65rem; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.duty-places-table { max-width: 100%; overflow: auto; }
+.duty-places-table table { width: 100%; min-width: 48rem; }
+.duty-places-table th:first-child { position: sticky; left: 0; background: var(--surface); }
+.duty-places-table thead th { background: var(--canvas); white-space: nowrap; }
+.duty-places-table thead th:first-child { background: var(--canvas); }
+.duty-places-table :is(td, th) { padding: 0.55rem 0.65rem; }
+.duty-settings-card .duty-place-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.75rem; }
 .duty-workspace [hidden] { display: none; }
 .duty-schedule, .duty-totals-panel { min-width: 0; }
 .duty-schedule .duty-week-controls { align-items: end; padding-block: 0.9rem; border-block: 1px solid var(--line); }
+.duty-schedule .duty-week-toolbar {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  padding: 0.75rem;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.duty-week-navigation { align-items: end; }
+.duty-week-toolbar .duty-saved-weeks { margin-inline-start: auto; }
+.duty-week-toolbar :is(input, select) { border-color: var(--control-line); border-radius: var(--radius-control); }
+.duty-week-toolbar .duty-week-status { align-self: center; }
+@media (max-width: 48rem) {
+  .duty-week-toolbar .duty-saved-weeks { margin-inline-start: 0; }
+  .duty-week-navigation { width: 100%; }
+}
 .duty-schedule .duty-week-grid { width: 100%; min-width: 48rem; }
 .duty-schedule .duty-week-grid thead th { background: #edf3ef; width: auto; }
 .duty-schedule .duty-week-grid th:first-child {
@@ -577,6 +639,13 @@ td .secondary { white-space: nowrap; }
 .ledger-guide .guide-steps li:last-child { border-bottom: 0; }
 .ledger-guide .guide-steps li::marker { color: var(--accent-strong); }
 .ledger-guide .guide-steps h3 { font-size: 1rem; }
+.ledger-guide .guide-intro { border-inline-start: 3px solid var(--accent); }
+.ledger-guide .guide-group > h2 { padding-bottom: 0.65rem; border-bottom: 1px solid var(--line); }
+.ledger-guide .guide-steps .text-button { color: var(--accent-strong); font-weight: 700; }
+.ledger-files .ledger-file-export { gap: 0.9rem; }
+.ledger-files .file-export-fields { padding: 0.75rem; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius-control); }
+.ledger-files .ledger-file-actions { padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.ledger-files .roster-disclosure th { background: var(--canvas); }
 @media (max-width: 48rem) {
   .ledger-calendar .calendar-slot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ledger-workspace .ledger-toolbar label { flex-basis: 100%; }
@@ -685,6 +754,21 @@ td .secondary { white-space: nowrap; }
 .timetable-edit form { margin-top: 1rem; }
 .timetable-edit select { min-width: 0; width: 100%; }
 .vacant-lesson-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; }
+.vacant-day-card { border-inline-start: 3px solid var(--accent); }
+.vacant-day-toolbar, .vacant-coverage-card .coverage-list-tools {
+  padding: 0.75rem;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.vacant-day-toolbar label { min-width: min(100%, 12rem); }
+.vacant-entry-card form, .vacant-report-card form { display: grid; gap: 0.75rem; }
+.vacant-entry-card .vacant-lesson-fields, .vacant-report-card .vacant-lesson-fields {
+  grid-template-columns: minmax(0, 22rem);
+}
+.vacant-coverage-card .coverage-list-scroll :is(th, td) { padding: 0.6rem 0.65rem; }
+.vacant-coverage-card .coverage-list-scroll thead th { background: var(--canvas); white-space: nowrap; }
+.vacant-report-card form > .actions { border-top: 1px solid var(--line); padding-top: 0.75rem; }
 .vacant-lesson-fields select { min-width: 0; }
 .vacant-lesson-details { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; margin: 0; }
 .vacant-lesson-details dt { color: var(--muted); font-size: 0.875rem; }

@@ -146,12 +146,19 @@ class PilotWorkflowTest(unittest.TestCase):
         preview = self.request(admin, "POST", f"{teacher_api}-preview", data=params, files=files).json()
         self.assertTrue(preview["can_confirm"], preview["issues"])
         self.assertEqual(len(preview["lessons"]), 4)
+        legacy_named_files = {"file": ("OgretmenElProgrami.XLS", files["file"][1], "application/vnd.ms-excel")}
+        legacy_preview = self.request(admin, "POST", f"{teacher_api}-preview", data=params,
+                                      files=legacy_named_files).json()
+        self.assertEqual(legacy_preview, preview)
+        self.request(admin, "POST", f"{teacher_api}-preview", 422, data=params,
+                     files={"file": ("invalid.XLS", b"invalid workbook", "application/vnd.ms-excel")})
         draft_url = f"{term_path}/timetable/draft"
         self.assertIsNone(self.request(admin, "GET", draft_url).json())
         confirmation = {**params, "review_token": preview["review_token"], "approved": "true"}
         self.request(admin, "POST", f"{teacher_api}-confirm", 409,
                      data={**confirmation, "review_token": "stale"}, files=files)
-        draft = self.request(admin, "POST", f"{teacher_api}-confirm", data=confirmation, files=files).json()
+        draft = self.request(admin, "POST", f"{teacher_api}-confirm", data=confirmation,
+                             files=legacy_named_files).json()
         publication_url = f"{term_path}/timetable/publication"
         self.request(admin, "POST", publication_url, 409, json={"revision": draft["revision"] + 1})
         timetable = self.request(admin, "POST", publication_url, json=draft).json()

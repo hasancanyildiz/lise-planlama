@@ -792,9 +792,10 @@ def apply_import(preview: ImportPreview, db: Database, *, sections_only: bool = 
             )
 
 
-def read_upload(file: UploadFile) -> tuple[str, bytes]:
+def read_upload(file: UploadFile, *, allow_xlsx_alias: bool = False) -> tuple[str, bytes]:
     filename = (file.filename or "").replace("\\", "/").split("/")[-1]
-    if not filename.lower().endswith(".xlsx"):
+    accepted_extensions = (".xlsx", ".xls") if allow_xlsx_alias else (".xlsx",)
+    if not filename.lower().endswith(accepted_extensions):
         raise HTTPException(status_code=415, detail="Yalnızca .xlsx dosyaları desteklenir.")
     contents = file.file.read(MAX_FILE_BYTES + 1)
     file.file.close()

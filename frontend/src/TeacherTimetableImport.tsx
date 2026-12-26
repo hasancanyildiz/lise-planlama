@@ -127,8 +127,9 @@ export default function TeacherTimetableImport({ termId, onSessionExpired, onOpe
         </button>
         <p className="muted">Şablonda tek boş tablo var. Öğretmenin adını C3 hücresine, dersleri <code>9-A | Matematik</code> biçiminde yazın.
           Birden fazla öğretmen için Excel sayfasını kopyalayın.</p>
-        <label>Öğretmen ders programı (.xlsx)
-          <input type="file" accept=".xlsx" required disabled={pending || saving} onChange={(event) => {
+        <p className="muted">.xlsx dosyalarını ve .XLS adıyla indirilen .xlsx biçimindeki okul raporlarını yükleyebilirsiniz.</p>
+        <label>Öğretmen ders programı (.xlsx veya .xls)
+          <input type="file" accept=".xlsx,.xls" required disabled={pending || saving} onChange={(event) => {
             setFile(event.currentTarget.files?.[0] ?? null)
             setPreview(null)
             setSavedRevision(null)

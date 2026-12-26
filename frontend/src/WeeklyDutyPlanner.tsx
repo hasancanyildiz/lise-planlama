@@ -48,6 +48,32 @@ type RosterIssue = { day: string; place_id: number | null; place_name: string; t
 type Preview = { week: Week; issues: string[]; unresolved: RosterIssue[] }
 type Candidate = { id: number; full_name: string; reason: string | null }
 type DutyStatus = 'included' | 'exempt' | 'deputy'
+type TotalColumn = 'name' | 'total' | 'published' | 'adjustment' | `place-${number}`
+type TotalSort = { column: TotalColumn; direction: 'asc' | 'desc' }
+
+function dutySortValue(item: RosterTotal, column: TotalColumn) {
+  switch (column) {
+    case 'name': return item.teacher.full_name
+    case 'total': return item.assignments
+    case 'published': return item.published_assignments
+    case 'adjustment': return item.adjustment
+    default: return item.places.find((place) => `place-${place.place_id}` === column)?.assignments ?? 0
+  }
+}
+
+function DutySortHeader({ label, column, sort, onSort }: {
+  label: string
+  column: TotalColumn
+  sort: TotalSort
+  onSort: (column: TotalColumn) => void
+}) {
+  const active = sort.column === column
+  return <th scope="col" aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>
+    <button type="button" className="duty-sort-heading" onClick={() => onSort(column)}>
+      {label}<span aria-hidden="true">{active ? (sort.direction === 'asc' ? '↑' : '↓') : '↕'}</span>
+    </button>
+  </th>
+}
 
 function dateAfter(iso: string, offset: number) {
   const date = new Date(iso + 'T00:00:00Z')
@@ -95,7 +121,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const [settingsPreview, setSettingsPreview] = useState<Preview | null>(null)
   const [applySettings, setApplySettings] = useState(false)
   const [totalSearch, setTotalSearch] = useState('')
-  const [totalOrder, setTotalOrder] = useState('desc')
+  const [totalSort, setTotalSort] = useState<TotalSort>({ column: 'total', direction: 'desc' })
   const [editingTotal, setEditingTotal] = useState<{ id: number; value: string; placeId: number | null } | null>(null)
   const [editingDays, setEditingDays] = useState<{ teacherId: number; days: number[] } | null>(null)
   const [totalsPending, setTotalsPending] = useState(false)
@@ -179,15 +205,30 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const selectedDay = week?.days.find((day) => day.date === activeCell?.day)
   const selectedPost = selectedDay?.posts.find((post) => post.place_id === activeCell?.placeId)
   const eligible = candidates.filter((candidate) => !candidate.reason)
-  const totals = (index?.totals ?? []).filter((item) => item.teacher.full_name.toLocaleLowerCase('tr').includes(totalSearch.trim().toLocaleLowerCase('tr')))
-    .sort((first, second) => (totalOrder === 'desc' ? second.assignments - first.assignments
-      : totalOrder === 'asc' ? first.assignments - second.assignments : 0)
-      || first.teacher.full_name.localeCompare(second.teacher.full_name, 'tr'))
+  const totalPlaces = index?.totals[0]?.places ?? []
+  const sort = totalSort.column.startsWith('place-') && !totalPlaces.some((place) => `place-${place.place_id}` === totalSort.column)
+    ? { column: 'total', direction: 'desc' } as const : totalSort
+  const totalQuery = totalSearch.trim().toLocaleLowerCase('tr')
+  const totals = (index?.totals ?? []).filter((item) => item.teacher.full_name.toLocaleLowerCase('tr').includes(totalQuery))
+    .sort((first, second) => {
+      const firstValue = dutySortValue(first, sort.column)
+      const secondValue = dutySortValue(second, sort.column)
+      const byName = first.teacher.full_name.localeCompare(second.teacher.full_name, 'tr')
+      const difference = typeof firstValue === 'number' && typeof secondValue === 'number' ? firstValue - secondValue : byName
+      return (sort.direction === 'asc' ? difference : -difference) || byName
+    })
   const exemptCount = index?.totals.filter((item) => item.duty_exempt && !item.is_deputy_principal).length ?? 0
   const deputyCount = index?.totals.filter((item) => item.is_deputy_principal).length ?? 0
-  const totalPlaces = index?.totals[0]?.places ?? []
   const weekStatus = details?.published ? 'Yayında' : details?.saved ? 'Taslak Kaydedildi' : 'Taslak Yok'
   const unpublishedChanges = details?.published && details.saved && (!details.published_matches || deputiesChanged)
+
+  function sortByTotalColumn(column: TotalColumn) {
+    if (sort.column === column) {
+      setTotalSort({ column, direction: sort.direction === 'asc' ? 'desc' : 'asc' })
+    } else {
+      setTotalSort({ column, direction: column === 'name' ? 'asc' : 'desc' })
+    }
+  }
 
   async function downloadDutyTotals(format: 'xlsx' | 'docx') {
     if (totalsPending || !totals.length) return
@@ -728,35 +769,56 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
     </details>}
     </section>
     <section className="card section-lessons duty-totals-panel" hidden={view !== 'totals'} aria-labelledby="duty-totals-heading">
-      <h2 id="duty-totals-heading">Öğretmen Nöbet Sayıları</h2>
+      <div className="duty-ledger-heading">
+        <div>
+          <h2 id="duty-totals-heading">Öğretmen Nöbet Sayıları</h2>
+          {index && <p className="muted">{index.published.length} yayımlanmış hafta</p>}
+        </div>
+        {index && <div className="actions">
+          <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+            onClick={() => void downloadDutyTotals('xlsx')}>Excel’e İndir</button>
+          <button type="button" className="secondary" disabled={totalsPending || !totals.length}
+            onClick={() => void downloadDutyTotals('docx')}>Word’e İndir</button>
+        </div>}
+      </div>
       {!index && <p role={error ? 'alert' : 'status'}>{error || 'Nöbet sayıları yükleniyor…'}</p>}
       {index && <>
-      <p><strong>{index.totals.length} Öğretmen · {index.totals.length - exemptCount - deputyCount} Nöbete Dahil · {exemptCount} Muaf · {deputyCount} Müdür Yardımcısı</strong></p>
-      <p className="muted">{index.published.length} yayımlanmış hafta. Her haftanın son sürümü sayılır.
+      <details className="roster-disclosure duty-ledger-help">
+        <summary>Nöbet Sayıları Nasıl Hesaplanır?</summary>
+      <p className="muted">Her haftanın son sürümü sayılır.
         Yer bazındaki düzeltmeler genel toplama yansır. Ayrıca varsa mevcut genel düzeltme de toplama eklenir.</p>
       <p className="muted">Nöbet durumu seçildiğinde kaydedilir. Bu ayar tüm dönemlerde geçerlidir.</p>
       <p className="muted">Nöbet günleri seçili dönemde geçerlidir. Birden fazla gün seçebilirsiniz. Hiçbir gün seçilmezse öğretmen okulun tüm nöbet günlerinde değerlendirilebilir.</p>
-      <DutyCountImport path={base + '/totals'} onSessionExpired={onSessionExpired} onSaved={refreshRecords} />
+      </details>
+      <div className="duty-ledger-toolbar">
       <div className="actions duty-total-tools">
         <label>Öğretmen Ara<input type="search" value={totalSearch} onChange={(event) => setTotalSearch(event.target.value)} /></label>
         <label>Sırala
-          <select value={totalOrder} onChange={(event) => setTotalOrder(event.target.value)}>
-            <option value="desc">Çoktan Aza</option>
-            <option value="asc">Azdan Çoğa</option>
+          <select value={sort.column === 'total' ? sort.direction : sort.column === 'name' && sort.direction === 'asc' ? 'name' : 'column'}
+            onChange={(event) => {
+              const value = event.target.value
+              if (value === 'name') setTotalSort({ column: 'name', direction: 'asc' })
+              if (value === 'asc' || value === 'desc') setTotalSort({ column: 'total', direction: value })
+            }}>
+            <option value="desc">Toplam · Çoktan Aza</option>
+            <option value="asc">Toplam · Azdan Çoğa</option>
             <option value="name">Alfabetik</option>
+            <option value="column" disabled hidden>Sütun Başlığına Göre</option>
           </select>
         </label>
-        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
-          onClick={() => void downloadDutyTotals('xlsx')}>Excel’e İndir</button>
-        <button type="button" className="secondary" disabled={totalsPending || !totals.length}
-          onClick={() => void downloadDutyTotals('docx')}>Word’e İndir</button>
+      </div>
+      <p className="muted duty-ledger-count" role="status">{totals.length} / {index.totals.length} öğretmen · {index.totals.length - exemptCount - deputyCount} dahil · {exemptCount} muaf · {deputyCount} müdür yardımcısı</p>
       </div>
       {totalsError && <p className="message error" role="alert">{totalsError}</p>}
       {totalsNotice && <p className="message success" role="status">{totalsNotice}</p>}
-      <div className="table-scroll" role="region" aria-label="Yer Bazında Nöbet Sayıları" tabIndex={0}><table className="duty-totals-grid">
-        <thead><tr><th scope="col">Öğretmen</th><th scope="col">Nöbet Durumu</th><th scope="col">Nöbet Günleri</th>
-          {totalPlaces.map((place) => <th scope="col" key={place.place_id}>{place.place_name}</th>)}
-          <th scope="col">Yayımlanan</th><th scope="col">Genel Düzeltme</th><th scope="col">Toplam</th><th scope="col">İşlem</th></tr></thead>
+      <div className="table-scroll duty-ledger-scroll" role="region" aria-label="Yer Bazında Nöbet Sayıları" tabIndex={0}><table className="duty-totals-grid" aria-labelledby="duty-totals-heading">
+        <thead><tr><DutySortHeader label="Öğretmen" column="name" sort={sort} onSort={sortByTotalColumn} />
+          <th scope="col">Nöbet Durumu</th><th scope="col">Nöbet Günleri</th>
+          {totalPlaces.map((place) => <DutySortHeader key={place.place_id} label={place.place_name} column={`place-${place.place_id}`} sort={sort} onSort={sortByTotalColumn} />)}
+          <DutySortHeader label="Yayımlanan" column="published" sort={sort} onSort={sortByTotalColumn} />
+          <DutySortHeader label="Genel Düzeltme" column="adjustment" sort={sort} onSort={sortByTotalColumn} />
+          <DutySortHeader label="Toplam" column="total" sort={sort} onSort={sortByTotalColumn} />
+          <th scope="col">İşlem</th></tr></thead>
         <tbody>{totals.map((item) => {
           const editing = editingTotal?.id === item.teacher.id ? editingTotal : null
           const dayEditor = editingDays?.teacherId === item.teacher.id ? editingDays : null
@@ -813,7 +875,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
           })}
           <td>{item.published_assignments}</td>
           <td>{item.adjustment > 0 ? '+' + item.adjustment : item.adjustment || '—'}</td>
-          <td>{item.assignments}</td>
+          <td className="duty-ledger-total">{item.assignments}</td>
           <td>{editing ? <form className="duty-total-form" onSubmit={(event) => {
             event.preventDefault()
             void saveDutyTotal(item, Number(editing.value), place)
@@ -842,8 +904,11 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
               setTotalsNotice('')
               setEditingTotal({ id: item.teacher.id, value: String(item.assignments), placeId: null })
             }}>Düzenle</button>}</td>
-        </tr>})}</tbody>
+        </tr>})}{!totals.length && <tr><td colSpan={7 + totalPlaces.length} className="duty-ledger-empty">
+          {index.totals.length ? 'Aramayla eşleşen öğretmen yok.' : 'Henüz öğretmen eklenmedi.'}
+        </td></tr>}</tbody>
       </table></div>
+      <DutyCountImport path={base + '/totals'} onSessionExpired={onSessionExpired} onSaved={refreshRecords} />
       </>}
     </section>
     <dialog ref={cellDialog} className="card timetable-edit" aria-labelledby="duty-cell-title"

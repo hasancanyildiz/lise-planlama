@@ -204,6 +204,14 @@ def duty_excel(term_name: str, version: int, published_at: datetime,
     return output.getvalue()
 
 
+TURKISH_LETTER_ORDER = {letter: i for i, letter in enumerate(" abcçdefgğhıijklmnoöprsştuüvyz")}
+
+
+def turkish_name_order(name: str) -> tuple[int, ...]:
+    return tuple(TURKISH_LETTER_ORDER.get(letter, len(TURKISH_LETTER_ORDER) + ord(letter))
+                 for letter in name.replace("I", "ı").replace("İ", "i").lower())
+
+
 def timetable_grids(schedule: TimetableSchedule, view: str, target_id: int | None = None):
     slots = {slot.id: slot for slot in schedule.slots}
     days = sorted({slot.weekday for slot in slots.values()})
@@ -215,7 +223,7 @@ def timetable_grids(schedule: TimetableSchedule, view: str, target_id: int | Non
     grids: dict[int, list[list[str]]] = {}
     for item in schedule.placements:
         slot = slots[item.slot_id]
-        if view == "teacher":
+        if view in {"teacher", "teachers"}:
             entries = item.teacher_entries
             detail = item.section_name
         else:
@@ -232,7 +240,9 @@ def timetable_grids(schedule: TimetableSchedule, view: str, target_id: int | Non
     if target_id is not None and target_id not in grids:
         target = "öğretmenin" if view == "teacher" else "şubenin"
         raise HTTPException(404, f"Bu sürümde seçilen {target} programı bulunamadı.")
-    return headers, [(names[group_id], grids[group_id]) for group_id in sorted(grids, key=names.__getitem__)]
+    ordered_ids = (sorted(grids, key=lambda id_: turkish_name_order(names[id_]))
+                   if view == "teachers" else sorted(grids, key=names.__getitem__))
+    return headers, [(names[group_id], grids[group_id]) for group_id in ordered_ids]
 
 
 def timetable_grade_groups(groups: list[tuple[str, list[list[str]]]]):
@@ -250,13 +260,16 @@ def timetable_grade_groups(groups: list[tuple[str, list[list[str]]]]):
 def timetable_excel(term_name: str, version: int, published_at: datetime,
                     schedule: TimetableSchedule, view: str, target_id: int | None) -> bytes:
     workbook = Workbook()
-    school_view = view == "school"
-    if school_view:
-        section_headers, sections = timetable_grids(schedule, "section")
-        teacher_headers, teachers = timetable_grids(schedule, "teacher")
-        grade_groups = timetable_grade_groups(sections) or [("Şube programı", [])]
-        sheets = [(label, "Şube", section_headers, groups) for label, groups in grade_groups]
-        sheets.append(("Öğretmen programı", "Öğretmen", teacher_headers, teachers))
+    combined = view in {"school", "teachers", "sections"}
+    if combined:
+        sheets = []
+        if view in {"school", "sections"}:
+            section_headers, sections = timetable_grids(schedule, "section")
+            grade_groups = timetable_grade_groups(sections) or [("Şube programı", [])]
+            sheets.extend((label, "Şube", section_headers, groups) for label, groups in grade_groups)
+        if view in {"school", "teachers"}:
+            teacher_headers, teachers = timetable_grids(schedule, "teachers" if view == "teachers" else "teacher")
+            sheets.append(("Öğretmen programı", "Öğretmen", teacher_headers, teachers))
     else:
         headers, groups = timetable_grids(schedule, view, target_id)
         label = "Öğretmen programı" if view == "teacher" else "Şube programı"
@@ -267,7 +280,7 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
         sheet = workbook.active if index == 0 else workbook.create_sheet()
         sheet.title = sheet_name
         widths = [13] + [29] * (len(headers) - 1)
-        if school_view:
+        if combined:
             headers = [group_header, *headers]
             widths.insert(0, 26 if group_header == "Öğretmen" else 12)
             rows = [[name, *row] for name, grid in groups for row in grid]
@@ -277,10 +290,10 @@ def timetable_excel(term_name: str, version: int, published_at: datetime,
             title = f"{sheet.title} · {name}"
         setup_excel_sheet(sheet, title, term_name, version, published_at, headers, widths)
         finish_excel_sheet(sheet, rows, len(headers))
-        sheet.freeze_panes = "C5" if school_view else "B5"
+        sheet.freeze_panes = "C5" if combined else "B5"
         previous_group = None
         for row in sheet.iter_rows(min_row=5, max_row=4 + len(rows), max_col=len(headers)):
-            starts_group = school_view and row[0].value != previous_group
+            starts_group = combined and row[0].value != previous_group
             previous_group = row[0].value
             sheet.row_dimensions[row[0].row].height = wrapped_row_height([cell.value for cell in row], widths)
             for cell in row:
@@ -442,9 +455,12 @@ def duty_docx(term_name: str, version: int, published_at: datetime,
 def timetable_docx(term_name: str, version: int, published_at: datetime,
                    schedule: TimetableSchedule, view: str,
                    target_id: int | None) -> bytes:
-    headers, groups = timetable_grids(schedule, "section" if view == "school" else view, target_id)
-    if view == "school":
-        title = "Okul Ders Programı"
+    grouped_sections = view in {"school", "sections"}
+    headers, groups = timetable_grids(schedule, "section" if grouped_sections else view, target_id)
+    if grouped_sections:
+        title = "Okul Ders Programı" if view == "school" else "Tüm Şubelerin Ders Programı"
+    elif view == "teachers":
+        title = "Tüm Öğretmenlerin Ders Programı"
     else:
         label = "Öğretmen Programı" if view == "teacher" else "Şube Programı"
         title = f"{label} · {groups[0][0]}"
@@ -454,14 +470,14 @@ def timetable_docx(term_name: str, version: int, published_at: datetime,
     period_width = 0.85
     day_count = len(headers) - 1
     widths = [period_width] + [(available - period_width) / max(1, day_count)] * day_count
-    grade_groups = timetable_grade_groups(groups) if view == "school" else [("", groups)]
+    grade_groups = timetable_grade_groups(groups) if grouped_sections else [("", groups)]
     for grade_index, (grade_label, grade_grids) in enumerate(grade_groups):
         if grade_label:
             heading = document.add_heading(grade_label, level=1)
             heading.paragraph_format.page_break_before = grade_index > 0
         for section_index, (name, rows) in enumerate(grade_grids):
-            if grade_label:
-                heading = document.add_heading(name, level=2)
+            if grade_label or view == "teachers":
+                heading = document.add_heading(name, level=2 if grade_label else 1)
                 heading.paragraph_format.page_break_before = section_index > 0
             docx_table(document, headers, rows, widths,
                        header_fill=PALE_GREEN, header_text=GREEN, body_font_size=9.5)
@@ -614,14 +630,15 @@ def export_timetable(
     db: Database,
     version: int | None = Query(default=None, ge=1),
     file_format: Literal["xlsx", "docx"] = Query(default="xlsx", alias="format"),
-    view: Literal["school", "teacher", "section"] = Query(default="school"),
+    view: Literal["school", "teacher", "section", "teachers", "sections"] = Query(default="school"),
     target_id: int | None = Query(default=None, ge=1),
 ) -> Response:
     published = get_timetable_version(db, term_id, version)
     schedule = TimetableSchedule.model_validate(published.schedule)
-    if view == "school" and target_id is not None:
-        raise HTTPException(422, "Okul görünümünde hedef seçilmez.")
-    if view != "school" and target_id is None:
+    single = view in {"teacher", "section"}
+    if not single and target_id is not None:
+        raise HTTPException(422, "Toplu program görünümünde hedef seçilmez.")
+    if single and target_id is None:
         raise HTTPException(422, "Öğretmen veya şube görünümü için hedef seçin.")
     if file_format == "xlsx":
         content = timetable_excel(
@@ -633,6 +650,6 @@ def export_timetable(
             published.term_name, published.version, published.published_at,
             schedule, view, target_id,
         )
-    suffix = "school" if view == "school" else f"{view}-{target_id}"
+    suffix = f"{view}-{target_id}" if single else view
     return downloadable(content, file_format,
                         f"ders-programi-term{term_id}-v{published.version}-{suffix}.{file_format}")

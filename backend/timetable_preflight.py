@@ -67,14 +67,14 @@ class PreflightReport(BaseModel):
 
 def load_timetable_inputs(
     db: Database, term_id: int, *, lock_sources: bool = False, extra_teacher_id: int | None = None,
-    extra_teacher_ids: set[int] | None = None,
+    extra_teacher_ids: set[int] | None = None, update_assignments: bool = False,
 ) -> TimetableInputs:
     slots = term_slots(db, term_id)
     if lock_sources:
         # Lesson edits lock their section, then the affected teachers.
         db.scalars(
             select(Section.id).where(Section.term_id == term_id, Section.deleted_at.is_(None))
-            .order_by(Section.id).with_for_update(read=True)
+            .order_by(Section.id).with_for_update(read=not update_assignments)
         ).all()
     section_lessons = db.execute(
         select(Section, SectionLesson)

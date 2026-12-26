@@ -9,6 +9,7 @@ type TimetableVersion = ExportVersion & { has_coverages: boolean }
 type ExportVersions = { term_id: number; term_name: string; duty: ExportVersion[]; timetable: TimetableVersion[] }
 type SectionOption = { id: number; term_id: number; name: string }
 const NO_EXPORT_VERSIONS: ExportVersion[] = []
+const ALL_PROGRAMS = 'all'
 const versionDate = new Intl.DateTimeFormat('tr-TR', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Istanbul',
 })
@@ -76,11 +77,12 @@ function ScheduleExports({ terms, onSessionExpired }: {
     setError('')
     setMessage('')
     const query = new URLSearchParams({ version: selectedVersion, format: fileFormat })
+    const exportView = targetId === ALL_PROGRAMS && view !== 'school' ? `${view}s` : view
     if (kind === 'timetable') {
-      query.set('view', view)
-      if (view !== 'school') query.set('target_id', targetId)
+      query.set('view', exportView)
+      if (view !== 'school' && targetId !== ALL_PROGRAMS) query.set('target_id', targetId)
     }
-    const suffix = kind === 'duty' ? 'nobet' : `ders-programi-${view}`
+    const suffix = kind === 'duty' ? 'nobet' : `ders-programi-${exportView}`
     const path = `/api/terms/${termId}/exports/${kind}?${query.toString()}`
     try {
       await downloadFile(path, `${suffix}-term${termId}-v${selectedVersion}.${fileFormat}`)
@@ -153,12 +155,14 @@ function ScheduleExports({ terms, onSessionExpired }: {
           {kind === 'timetable' && view === 'teacher' && <label>Öğretmen
             <select value={targetId} onChange={(event) => setTargetId(event.target.value)}>
               <option value="">Öğretmen seçin</option>
+              <option value={ALL_PROGRAMS}>Tüm Öğretmenler</option>
               {teachers.map((teacher) => <option key={teacher.id} value={teacher.id}>{teacher.full_name} · {teacher.branch}</option>)}
             </select>
           </label>}
           {kind === 'timetable' && view === 'section' && <label>Şube
             <select value={targetId} onChange={(event) => setTargetId(event.target.value)}>
               <option value="">Şube seçin</option>
+              <option value={ALL_PROGRAMS}>Tüm Şubeler</option>
               {sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}
             </select>
           </label>}

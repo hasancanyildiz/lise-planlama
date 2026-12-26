@@ -500,23 +500,31 @@ class PilotWorkflowTest(unittest.TestCase):
     def assert_exports(self, client, term_path, timetable_version, duty_version, teacher_id, section_id, duty_teacher):
         grades = [f"{grade}. Sınıflar" for grade in (9, 10, 11, 12)]
         exports = f"{term_path}/exports"
-        for view, target in (("school", None), ("teacher", teacher_id), ("section", section_id)):
+        for view, target in (("school", None), ("teacher", teacher_id), ("section", section_id),
+                             ("teachers", None), ("sections", None)):
             query = {"view": view, "version": timetable_version}
             if target is not None:
                 query["target_id"] = target
             response = self.request(client, "GET", f"{exports}/timetable", params={**query, "format": "xlsx"})
             with self.subTest(view=view, file_format="xlsx"):
                 workbook = load_workbook(BytesIO(response.content))
-                if view == "school":
-                    self.assertEqual(workbook.sheetnames, [*grades, "Öğretmen programı"])
+                if view in {"school", "sections"}:
+                    self.assertEqual(workbook.sheetnames, [*grades, "Öğretmen programı"] if view == "school" else grades)
                     for grade, sheet in zip((9, 10, 11, 12), workbook.worksheets[:4], strict=True):
                         self.assertEqual({cell.value for cell in list(sheet.columns)[0][4:]}, {f"{grade}-A"})
+                if view == "teachers":
+                    self.assertEqual(workbook.sheetnames, ["Öğretmen programı"])
+                    names = list(dict.fromkeys(cell.value for cell in workbook.active["A"][4:]))
+                    self.assertEqual(names, ["Pilot Ada Akın", "Pilot Deniz Kaya"])
                 self.assertGreater(max(row.height for row in workbook.active.row_dimensions.values()), 31)
                 workbook.close()
             response = self.request(client, "GET", f"{exports}/timetable", params={**query, "format": "docx"})
             with self.subTest(view=view, file_format="docx"):
                 document = Document(BytesIO(response.content))
-                self.assertEqual(len(document.tables), 4 if view == "school" else 1)
+                self.assertEqual(len(document.tables), {"school": 4, "sections": 4, "teachers": 2}.get(view, 1))
+                if view == "teachers":
+                    self.assertEqual([p.text for p in document.paragraphs if p.style.name == "Heading 1"],
+                                     ["Pilot Ada Akın", "Pilot Deniz Kaya"])
                 self.assertTrue(all(len(table.rows) == 9 for table in document.tables))
         xlsx = self.request(client, "GET", f"{exports}/duty", params={"version": duty_version, "format": "xlsx"})
         workbook = load_workbook(BytesIO(xlsx.content))
@@ -525,6 +533,60 @@ class PilotWorkflowTest(unittest.TestCase):
         docx = self.request(client, "GET", f"{exports}/duty", params={"version": duty_version, "format": "docx"})
         self.assertTrue(any(duty_teacher in cell.text.splitlines() for table in Document(BytesIO(docx.content)).tables
                             for row in table.rows for cell in row.cells))
+
+    def test_clear_teacher_assignments_keeps_shared_slots_and_rejects_fixed_slots(self):
+        admin = self.admin()
+        term = self.request(admin, "POST", "/api/terms", 201, json={
+            "name": "Pilot Atama Temizleme", "start_date": MONDAY, "end_date": "2026-12-25",
+        }).json()
+        term_path = f"/api/terms/{term['id']}"
+        teachers = [self.request(admin, "POST", "/api/teachers", 201, json={
+            "full_name": f"Pilot Temizleme {i}", "username": f"pilot-clear-{i}",
+            "branch": "Matematik", "password": PASSWORD,
+        }).json()["id"] for i in range(3)]
+        for teacher_id in teachers:
+            self.addCleanup(self.request, admin, "DELETE", f"/api/teachers/{teacher_id}", 204)
+        self.addCleanup(self.request, admin, "DELETE", term_path, 204)
+        first, second, third = teachers
+        section = self.request(admin, "GET", f"{term_path}/sections").json()[0]["id"]
+        lessons_url = f"/api/sections/{section}/lessons"
+        solo, shared = [self.request(admin, "POST", lessons_url, 201, json={
+            "name": name, "weekly_hours": 1,
+        }).json()["id"] for name in ("Matematik", "Seçmeli Matematik")]
+        self.request(admin, "PUT", f"{lessons_url}/{solo}/teacher", json={"teacher_id": first})
+        self.request(admin, "PUT", f"{lessons_url}/{shared}/teacher", json={
+            "teacher_id": first, "co_teacher_id": second, "third_teacher_id": third,
+        })
+        planning = f"{term_path}/timetable/teachers/{first}"
+        plan = self.request(admin, "GET", planning).json()
+        solo_slot, shared_slot = [slot["id"] for slot in plan["slots"][:2]]
+        for slot, lesson, fixed in ((solo_slot, solo, False), (shared_slot, shared, True)):
+            plan = self.request(admin, "PUT", f"{planning}/slots/{slot}", json={
+                "revision": plan["revision"], "lesson_id": lesson, "fixed": fixed,
+            }).json()
+        expected = {str(solo): [first], str(shared): teachers}
+        clear = f"{planning}/assignments/clear"
+        blocked = self.request(admin, "PUT", clear, 409, json={
+            "revision": plan["revision"], "expected_assignments": expected,
+        }).json()
+        self.assertIn("Seçmeli Matematik", blocked["detail"])
+        self.assertEqual(self.request(admin, "GET", planning).json(), plan)
+        unlocked = self.request(admin, "PUT", f"{planning}/slots/{shared_slot}", json={
+            "revision": plan["revision"], "lesson_id": shared, "fixed": False,
+        }).json()
+        self.request(admin, "PUT", clear, 409, json={
+            "revision": unlocked["revision"], "expected_assignments": {str(solo): [first]},
+        })
+        cleared = self.request(admin, "PUT", clear, json={
+            "revision": unlocked["revision"], "expected_assignments": expected,
+        }).json()
+        self.assertEqual(cleared["placements"], [])
+        saved_lessons = {row["id"]: row for row in self.request(admin, "GET", lessons_url).json()}
+        self.assertIsNone(saved_lessons[solo]["teacher_id"])
+        self.assertEqual(saved_lessons[shared]["teacher_id"], second)
+        self.assertEqual(saved_lessons[shared]["co_teacher_id"], third)
+        shared_plan = self.request(admin, "GET", f"{term_path}/timetable/teachers/{second}").json()
+        self.assertEqual([(row["lesson_id"], row["slot_id"]) for row in shared_plan["placements"]], [(shared, shared_slot)])
 
     def test_anonymous_cannot_access_school_data(self):
         anonymous = self.client()

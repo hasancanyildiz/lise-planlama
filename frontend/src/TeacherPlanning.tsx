@@ -143,6 +143,24 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
     })
   }
 
+  function clearAssignments() {
+    if (!view || !assigned.length || pending) return
+    if (!window.confirm(
+      `${teacher.full_name} için bu dönemdeki ${assigned.length} ders ataması temizlensin mi? `
+      + `${placedHours} yerleştirilmiş ders saati etkilenir. Ortak dersler diğer öğretmenlerin programında kalır.`,
+    )) return
+    void act(async () => {
+      setView(await put<PlanningView>(path + '/assignments/clear', {
+        revision: view.revision,
+        expected_assignments: Object.fromEntries(assigned.map((lesson) => [lesson.id, lesson.teacher_ids])),
+      }))
+      setLessonId('')
+      setSlotId(null)
+      setPlacementLesson('')
+      setNotice(`${assigned.length} ders ataması temizlendi.`)
+    })
+  }
+
   function resetProgram() {
     if (!view?.placements.length || pending) return
     const count = view.placements.length
@@ -201,6 +219,8 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
         <p className="teacher-program-summary">Atanan {assignedHours} Saat · Yerleştirilen {placedHours} Saat · Kalan {assignedHours - placedHours} Saat</p>
         {assigned.length > 0 ? <details className="roster-disclosure">
           <summary>Atanan Dersler ({assigned.length})</summary>
+          <button type="button" className="secondary roster-danger" disabled={pending}
+            onClick={clearAssignments}>Tüm Atamaları Temizle</button>
           <ul className="duty-assignments">
             {assigned.map((lesson) => <li key={lesson.id}>
               <span>{lesson.section_name} · {lesson.name} · {lesson.placed_hours}/{lesson.weekly_hours} saat

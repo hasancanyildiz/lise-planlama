@@ -70,6 +70,10 @@ class ManualSlotInput(ManualRevisionInput):
     fixed: bool = True
 
 
+class ClearTeacherAssignments(ManualRevisionInput):
+    expected_assignments: dict[Identifier, tuple[Identifier, ...]]
+
+
 class RemoveInvalidPlacement(PlacementKey):
     revision: Identifier
 
@@ -164,13 +168,14 @@ def read_teacher_planning(term_id: int, teacher_id: int, db: Database, response:
 
 
 def load_manual_edit(
-    term_id: int, teacher_id: int, revision: int, db: Database,
+    term_id: int, teacher_id: int, revision: int, db: Database, *, update_assignments: bool = False,
 ) -> tuple[TimetableInputs, TimetableDraft | None]:
     term = get_term(db, term_id, lock=True)
     draft = db.get(TimetableDraft, term_id)
     if revision != (draft.revision if draft else term.timetable_draft_revision_floor):
         raise HTTPException(409, "Taslak değişti. Programı yenileyip tekrar deneyin.")
-    inputs = load_timetable_inputs(db, term_id, lock_sources=True, extra_teacher_id=teacher_id)
+    inputs = load_timetable_inputs(db, term_id, lock_sources=True, extra_teacher_id=teacher_id,
+                                   update_assignments=update_assignments)
     if teacher_id not in inputs.teachers:
         raise HTTPException(404, "Öğretmen bulunamadı.")
     if draft and invalid_fixed_placements(inputs, stored_schedule(draft)):
@@ -220,6 +225,42 @@ def reset_teacher_placements(
         return teacher_planning_view(inputs, draft, teacher_id, data.revision)
     fixed = fixed_pairs_for_draft(draft, selected) - (selected - remaining)
     return save_teacher_planning(term_id, teacher_id, inputs, draft, remaining, fixed, db)
+
+
+@router.put("/{term_id}/timetable/teachers/{teacher_id}/assignments/clear", dependencies=write_access)
+def clear_teacher_assignments(
+    term_id: int, teacher_id: int, data: ClearTeacherAssignments, db: Database,
+) -> TeacherPlanningView:
+    inputs, draft = load_manual_edit(term_id, teacher_id, data.revision, db, update_assignments=True)
+    assigned = {lesson.id: lesson for lesson in inputs.lessons if teacher_id in lesson.teacher_ids}
+    if data.expected_assignments != {id_: lesson.teacher_ids for id_, lesson in assigned.items()}:
+        raise HTTPException(409, "Ders atamaları değişti. Programı yenileyip tekrar deneyin.")
+    if not assigned:
+        return teacher_planning_view(inputs, draft, teacher_id, data.revision)
+
+    selected, _ = active_pairs(inputs, draft)
+    fixed = fixed_pairs_for_draft(draft, selected)
+    affected_fixed = sorted((lesson_id, slot_id) for lesson_id, slot_id in fixed if lesson_id in assigned)
+    if affected_fixed:
+        slots = {slot.id: slot for slot in inputs.slots}
+        sections = {section.id: section.name for section in inputs.sections}
+        labels = []
+        for lesson_id, slot_id in affected_fixed:
+            lesson, slot = assigned[lesson_id], slots[slot_id]
+            labels.append(f"{sections[lesson.section_id]} · {lesson.name} · {weekdays[slot.weekday - 1]} {slot.period_number}. ders")
+        raise HTTPException(409, "Önce şu ders saatlerinin sabitlemesini kaldırın: " + "; ".join(labels))
+
+    for lesson in assigned.values():
+        remaining_teachers = tuple(id_ for id_ in lesson.teacher_ids if id_ != teacher_id)
+        lesson.teacher_id, lesson.co_teacher_id, lesson.third_teacher_id = (remaining_teachers + (None, None, None))[:3]
+
+    if draft is not None:
+        remaining = {pair for pair in selected if pair[0] not in assigned or assigned[pair[0]].teacher_ids}
+        return save_teacher_planning(term_id, teacher_id, inputs, draft, remaining, fixed, db)
+
+    result = teacher_planning_view(inputs, None, teacher_id, data.revision)
+    db.commit()
+    return result
 
 
 def save_teacher_planning(

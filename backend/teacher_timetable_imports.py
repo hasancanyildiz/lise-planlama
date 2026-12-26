@@ -376,7 +376,7 @@ def preview_teacher_report(
     apply_adjustments: bool = Form(False),
 ) -> ReportPreview:
     response.headers["Cache-Control"] = "no-store"
-    _, contents = read_upload(file)
+    _, contents = read_upload(file, allow_xlsx_alias=True)
     return build_report_plan(db, term_id, contents, apply_adjustments=apply_adjustments).preview
 
 
@@ -388,7 +388,7 @@ def confirm_teacher_report(
 ) -> dict[str, int]:
     if not approved:
         raise HTTPException(422, "Taslağı kaydetmek için yönetici onayı gerekir.")
-    _, contents = read_upload(file)
+    _, contents = read_upload(file, allow_xlsx_alias=True)
     plan = build_report_plan(db, term_id, contents, locked=True, apply_adjustments=apply_adjustments)
     if not plan.preview.can_confirm or review_token != plan.preview.review_token or plan.schedule is None:
         raise HTTPException(409, "Dosya veya dönem verileri değişti ya da doğrulamadan geçmedi. Önizlemeyi yenileyin.")

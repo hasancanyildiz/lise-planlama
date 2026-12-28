@@ -1,5 +1,12 @@
 # Güncellemeler
 
+## 7. Aşama — Nöbet önerilerinin açıklaması · 0.18
+
+- Öneri listesinde öğretmen, nöbet günü ve yeri, önceki nöbet sayıları ve öneride dikkate alınan denge etkenleri gösteriliyor.
+- Boş kalan hücrelerin uyarıları önizlemede görünüyor. İdare tabloyu kontrol edip taslağı kaydedebilir.
+
+**Kontrol** — 21 backend testi, lint ve derleme geçti. Tarayıcıda öneriler, açık kalan yerler, kaydetmeden temizleme ve beş ekran genişliği doğrulandı.
+
 ## 6. Aşama — Ders programı çakışmaları · 0.17
 
 - Taslağın üstünde çakışan dersler, nedenleri ve sabit yerleşimler birlikte gösteriliyor.

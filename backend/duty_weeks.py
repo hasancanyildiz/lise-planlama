@@ -59,6 +59,19 @@ class WeekPreview(BaseModel):
     unresolved: list[RosterIssue] = Field(default_factory=list)
 
 
+class DutySuggestion(BaseModel):
+    day: date
+    place_name: str
+    teacher: DutyTeacher
+    total_before: int
+    place_before: int
+    reasons: list[str]
+
+
+class DutySuggestionPreview(WeekPreview):
+    suggestions: list[DutySuggestion] = Field(default_factory=list)
+
+
 class CandidateRequest(WeekEdit):
     day: date
     place_id: int
@@ -591,7 +604,7 @@ def place_rewards_by_teacher(
 def suggest_assignments(
     week: DutyWeek, term: SchoolTerm, inputs: DutyInputs, totals: list[DutyRosterTotal],
     published: list[DutyWeek],
-) -> WeekPreview:
+) -> DutySuggestionPreview:
     assigned = {teacher.id for day in week.days for post in day.posts for teacher in post.teachers}
     teachers = sorted(
         (teacher for teacher in inputs.teachers.values() if teacher.id not in assigned and teacher.eligible_for_regular_duty),
@@ -601,7 +614,7 @@ def suggest_assignments(
              for day in week.days if not day.cancelled for post in day.posts
              if len(post.teachers) < (post.required_teachers or 0)]
     if not cells:
-        return WeekPreview(week=week)
+        return DutySuggestionPreview(week=week)
 
     # Build candidates one day and duty place at a time. A teacher has one node
     # shared by all of their eligible cells, so the solution spans the whole week.
@@ -646,6 +659,7 @@ def suggest_assignments(
     # give up a higher-priority preference.
     assignment_arcs = []
     suggested_count = 0
+    suggestions: list[DutySuggestion] = []
     if limit:
         bypass = flow.add_arc_with_capacity_and_unit_cost(source, sink, limit, 0)
         for cell_node, (_, _, capacity) in enumerate(cells, start=first_cell):
@@ -681,13 +695,33 @@ def suggest_assignments(
         for arc, teacher_node, cell_index in assignment_arcs:
             if flow.flow(arc):
                 teacher = teachers[teacher_node - 1]
-                cells[cell_index][1].teachers.append(DutyAssignment(id=teacher.id, full_name=teacher.full_name))
+                day, post, _ = cells[cell_index]
+                person = DutyAssignment(id=teacher.id, full_name=teacher.full_name)
+                post.teachers.append(person)
+                total = overall_counts[teacher.id]
+                counts = place_counts[teacher.id]
+                place_count = counts.get(post.place_id, 0)
+                places = candidate_places[teacher.id]
+                previous_place = previous_places.get(teacher.id)
+                reasons = []
+                if overall_ranks[total] < len(overall_ranks) - 1:
+                    reasons.append("Toplam nöbeti bazı adaylardan daha az.")
+                if previous_place in places and len(places) > 1 and post.place_id != previous_place:
+                    reasons.append("Geçen haftadan farklı bir yer.")
+                if peer_rewards.get((teacher.id, post.place_id), 0):
+                    reasons.append("Bu yerde bazı uygun adaylardan daha az nöbet tuttu.")
+                if any(counts.get(place, 0) > place_count for place in places):
+                    reasons.append("Bu yerde kendi diğer nöbet yerlerinin bazılarına göre daha az nöbet tuttu.")
+                if usual_days.get(teacher.id) == day.weekday:
+                    reasons.append("En sık nöbet tuttuğu gün.")
+                suggestions.append(DutySuggestion(day=day.date, place_name=post.place_name, teacher=person,
+                                                  total_before=total, place_before=place_count, reasons=reasons))
 
     issues = []
     for cell_index, (day, post, capacity) in enumerate(cells):
         missing = (post.required_teachers or 0) - len(post.teachers)
         if missing:
-            reason = ("Diğer uygun adaylar haftanın başka nöbetlerine yerleştirildi."
+            reason = ("Uygun adaylar vardı. Haftalık dağılımda bu yer boş kaldı."
                       if candidate_counts[cell_index] > capacity - missing
                       else "Boş kalan yerler için başka uygun öğretmen bulunamadı.")
             issues.append(f"{weekdays[day.weekday - 1]} · {post.place_name}: {missing} yer boş. {reason}")
@@ -703,11 +737,12 @@ def suggest_assignments(
             difference = capacity_check.optimal_flow() - suggested_count
             if difference > 0:
                 issues.insert(0, f"Nöbet ve yer dengesi öncelikleri nedeniyle {difference} ek yer doldurulmadı.")
-    return WeekPreview(week=week, issues=issues)
+    suggestions.sort(key=lambda item: (item.day, duty_place_order(item.place_name), duty_name_key(item.teacher.full_name)))
+    return DutySuggestionPreview(week=week, issues=issues, suggestions=suggestions)
 
 
 @router.post(base + "/{monday}/suggestions", dependencies=write)
-def suggest_week(term_id: int, monday: date, data: WeekEdit, db: Database) -> WeekPreview:
+def suggest_week(term_id: int, monday: date, data: WeekEdit, db: Database) -> DutySuggestionPreview:
     term = get_term(db, term_id)
     _, draft = term_draft(db, term_id)
     inputs = load_inputs(db, term_id)

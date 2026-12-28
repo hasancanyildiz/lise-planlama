@@ -431,6 +431,11 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
   .staff-workspace-with-form { grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr); align-items: start; }
 }
 .duty-configuration { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 0.9rem; }
+.duty-suggestion-summary { min-width: 0; border: 1px solid var(--line); padding: 0.85rem; border-radius: 0.65rem; }
+.duty-suggestion-summary summary { cursor: pointer; font-weight: 700; }
+.duty-suggestion-summary > p { margin-top: 0.5rem; }
+.duty-suggestion-summary ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); list-style: none; padding: 0; margin: 0.75rem 0 0; gap: 0.75rem 1rem; }
+.duty-suggestion-summary li { display: grid; gap: 0.15rem; border-top: 1px solid var(--line); padding-top: 0.6rem; overflow-wrap: anywhere; }
 .duty-settings-card > summary {
   font-weight: 700;
   color: var(--accent-strong);

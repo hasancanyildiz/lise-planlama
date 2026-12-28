@@ -46,6 +46,14 @@ type Index = {
 }
 type RosterIssue = { day: string; place_id: number | null; place_name: string; teacher_name: string; message: string }
 type Preview = { week: Week; issues: string[]; unresolved: RosterIssue[] }
+type SuggestionPreview = Preview & { suggestions: {
+  day: string
+  place_name: string
+  teacher: { id: number; full_name: string }
+  total_before: number
+  place_before: number
+  reasons: string[]
+}[] }
 type Candidate = { id: number; full_name: string; reason: string | null }
 type DutyStatus = 'included' | 'exempt' | 'deputy'
 type TotalColumn = 'name' | 'total' | 'published' | 'adjustment' | `place-${number}`
@@ -107,6 +115,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   const [monday, setMonday] = useState(() => initialWeek(term))
   const [details, setDetails] = useState<Details | null>(null)
   const [week, setWeek] = useState<Week | null>(null)
+  const [suggestionPreview, setSuggestionPreview] = useState<SuggestionPreview | null>(null)
   const [index, setIndex] = useState<Index | null>(null)
   const [history, setHistory] = useState<Publication[]>([])
   const [historicalWeek, setHistoricalWeek] = useState<Week | null>(null)
@@ -518,15 +527,15 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
   function suggest() {
     if (!week || unresolved.length) return
     void run(async () => {
-      const before = missingCells.reduce((sum, item) => sum + item.count, 0)
-      const result = await post<Preview>(path + '/suggestions', { week, apply_settings: applySettings })
+      const result = await post<SuggestionPreview>(path + '/suggestions', { week, apply_settings: applySettings })
       const after = result.week.days.filter((day) => !day.cancelled).flatMap((day) => day.posts)
-        .reduce((sum, post) => sum + post.required_teachers - post.teachers.length, 0)
+        .reduce((sum, post) => sum + Math.max(0, post.required_teachers - post.teachers.length), 0)
       setWeek(result.week)
+      setSuggestionPreview(result)
       setSettingsPreview(null)
       setIssues(result.issues)
-      setNotice(before === after ? 'Yeni nöbet önerisi eklenmedi. Boş hücrelerin nedenlerini inceleyin.'
-        : `${before - after} nöbet önerisi eklendi. ${after ? after + ' yer boş kaldı.' : 'Tabloyu kontrol edip taslağı kaydedin.'}`)
+      setNotice(!result.suggestions.length ? 'Yeni nöbet önerisi eklenmedi. Boş hücrelerin nedenlerini inceleyin.'
+        : `${result.suggestions.length} nöbet önerisi eklendi. ${after ? after + ' yer boş kaldı.' : 'Tabloyu kontrol edip taslağı kaydedin.'}`)
     })
   }
 
@@ -698,6 +707,16 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
       {issues.length > 0 && <details open>
         <summary>Çizelge Kontrolü · {issues.length} uyarı</summary>
         <ul>{issues.map((issue, index) => <li key={index}>{issue}</li>)}</ul>
+      </details>}
+      {suggestionPreview?.week === week && suggestionPreview.suggestions.length > 0 && <details className="duty-suggestion-summary" open>
+        <summary>Önerilen Nöbetler ({suggestionPreview.suggestions.length})</summary>
+        <p className="muted">Önceki nöbet sayılarına elle yapılan düzeltmeler dahildir. Öneriler tabloyu kaydedene kadar taslakta görünür.</p>
+        <ul>{suggestionPreview.suggestions.map((item) => <li key={item.teacher.id}>
+          <strong>{item.teacher.full_name}</strong>
+          <span>{dayName(item.day)} · {formatSchoolDate(item.day)} · {item.place_name}</span>
+          <span className="muted">Önceki nöbet sayısı · Toplam {item.total_before} · Bu yerde {item.place_before}</span>
+          <p>{item.reasons.length ? item.reasons.join(' ') : 'Bu gün ve yer için uygun bir aday.'}</p>
+        </li>)}</ul>
       </details>}
       {unresolved.length > 0 && <section className="timetable-issues" aria-label="Düzeltilecek nöbetçiler">
         <h3>Düzeltilecek Nöbetçiler ({unresolved.length})</h3>

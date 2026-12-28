@@ -79,7 +79,13 @@ class DutySuggestionTest(unittest.TestCase):
         last = self.week(MONDAY - timedelta(days=7), [(1, [(1, 1, [1])])])
         earlier = self.week(MONDAY - timedelta(days=14), [(1, [(3, 1, [1])])])
         totals = [self.total(1, {1: 1, 3: 2}, {2: 3})]
-        self.assertEqual(self.assignments(self.suggest(week, totals, [last, earlier])), {1: (1, 3)})
+        preview = suggest_assignments(week, self.term, self.inputs, totals, [last, earlier])
+        self.assertEqual(self.assignments(preview.week), {1: (1, 3)})
+        [suggestion] = preview.suggestions
+        self.assertEqual((suggestion.teacher.id, suggestion.place_name, suggestion.total_before, suggestion.place_before),
+                         (1, "1. Kat", 6, 2))
+        self.assertIn("Geçen haftadan farklı bir yer.", suggestion.reasons)
+        self.assertIn("En sık nöbet tuttuğu gün.", suggestion.reasons)
 
     def test_avoiding_last_weeks_place_can_leave_a_cell_empty(self):
         self.inputs.teachers[3].duty_exempt = True

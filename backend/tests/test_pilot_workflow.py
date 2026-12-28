@@ -456,10 +456,30 @@ class PilotWorkflowTest(unittest.TestCase):
         check = self.request(client, "GET", draft_path + "/readiness").json()
         self.assertEqual(check["invalid_placements"], [])
         self.assertEqual([row["slot_id"] for row in check["automatic_conflicts"]], [item["slot_id"]])
+        self.assertEqual(check["automatic_conflicts"][0]["kind"], "availability")
         self.request(client, "POST", term_path + "/timetable/publication", 422,
                      json={"revision": regenerated["revision"]})
+        source = {"lesson_id": item["lesson_id"], "slot_id": item["slot_id"]}
+        options = self.request(client, "GET", draft_path + "/move-options", params={
+            **source, "revision": regenerated["revision"],
+        }).json()
+        self.assertTrue(options)
+        self.assertNotIn(item["slot_id"], [slot["id"] for slot in options])
+        moved = self.request(client, "PUT", draft_path + "/placements", json={
+            "operation": "move", "source": source, "target_slot_id": options[0]["id"],
+            "revision": regenerated["revision"],
+        }).json()
+        self.assertEqual(self.request(client, "GET", draft_path + "/readiness").json()["automatic_conflicts"], [])
+        blocked_slot = options[0]["id"]
+        self.request(client, "PUT", path, json={
+            "preferences": [{"lesson_slot_id": blocked_slot, "status": "unavailable"}], "confirm": True,
+        })
+        removed = self.request(client, "PUT", draft_path + "/invalid-placement", json={
+            "lesson_id": item["lesson_id"], "slot_id": blocked_slot, "revision": moved["revision"],
+        }).json()
+        self.assertEqual(removed["remaining_hours"], 1)
         corrected = self.request(client, "POST", draft_path).json()
-        self.assertNotIn((item["teacher_id"], item["slot_id"]),
+        self.assertNotIn((item["teacher_id"], blocked_slot),
                          [(row["teacher_id"], row["slot_id"]) for row in corrected["placements"]])
         self.assertEqual(self.request(client, "GET", draft_path + "/readiness").json()["automatic_conflicts"], [])
 

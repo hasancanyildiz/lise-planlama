@@ -18,10 +18,11 @@ function slotLabel(slot: LessonSlot): string {
     slot.start_time.slice(0, 5) + '–' + slot.end_time.slice(0, 5)
 }
 
-export default function TimetableEdit({ source, slots, placements, pending, error, onClose, onSave }: {
+export default function TimetableEdit({ source, slots, placements, verifiedTargets, pending, error, onClose, onSave }: {
   source: TimetablePlacement
   slots: LessonSlot[]
   placements: TimetablePlacement[]
+  verifiedTargets?: LessonSlot[]
   pending: boolean
   error: string
   onClose: () => void
@@ -37,7 +38,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
     [item.teacher_id, item.co_teacher_id, item.third_teacher_id].some((id) => id != null && sourceTeachers.has(id))
       || item.section_id === source.section_id
   ).map((item) => item.slot_id))
-  const availableSlots = slots.filter((slot) => !busySlots.has(slot.id))
+  const availableSlots = verifiedTargets ?? slots.filter((slot) => !busySlots.has(slot.id))
   const partners = placements.flatMap((item) => {
     const slot = slotById.get(item.slot_id)
     return slot && item.lesson_id !== source.lesson_id && item.slot_id !== source.slot_id
@@ -69,7 +70,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
       <p><strong>{source.lesson_name}</strong> · {source.section_name} · {placementTeacherNames(source)}</p>
       {from && <p className="muted">{slotLabel(from)}</p>}
       <form onSubmit={submit}>
-        <label>İşlem
+        {verifiedTargets ? <p className="muted">Listede yalnızca güncel kurallara uyan hedef saatler var.</p> : <label>İşlem
           <select value={operation} disabled={pending} onChange={(event) => {
             setOperation(event.target.value === 'swap' ? 'swap' : 'move')
             setDestination('')
@@ -77,7 +78,7 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
             <option value="move">Başka saate taşı</option>
             <option value="swap">Başka dersle takas et</option>
           </select>
-        </label>
+        </label>}
         {noDestination ? <p className="muted">
           {operation === 'move' ? 'Öğretmen ve şubenin birlikte boş olduğu saat bulunamadı.' : 'Takas edilebilecek başka ders yok.'}
         </p> : (

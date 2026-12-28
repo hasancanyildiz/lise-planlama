@@ -778,6 +778,12 @@ td .secondary { white-space: nowrap; }
 .timetable-issues { border-top: 1px solid var(--line); padding-top: 0.75rem; }
 .timetable-issues ul { margin-block: 0.5rem; padding-inline-start: 1.35rem; }
 .timetable-draft-error { white-space: pre-line; }
+.timetable-conflicts { border: 1px solid #e4cfaa; border-radius: 0.65rem; padding: 0.9rem; overflow-wrap: anywhere; }
+.timetable-conflicts h3 { color: var(--warning); }
+.timetable-conflicts ul { list-style: none; margin: 0.7rem 0 0; padding: 0; }
+.timetable-conflicts li { display: flex; flex-wrap: wrap; gap: 0.65rem; padding-block: 0.65rem; border-top: 1px solid var(--line); }
+.timetable-conflicts li > div:first-child { flex: 1 1 20rem; min-width: 0; }
+.timetable-conflicts li .actions { align-items: center; }
 .timetable-view-controls { display: flex; gap: 0.75rem 1.25rem; flex-wrap: wrap; align-items: end; }
 .timetable-view-controls label { inline-size: min(100%, 22rem); }
 .timetable-view-controls select { min-inline-size: 0; }

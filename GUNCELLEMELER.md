@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 6. Aşama — Ders programı çakışmaları · 0.17
+
+- Taslağın üstünde çakışan dersler, nedenleri ve sabit yerleşimler birlikte gösteriliyor.
+- Tek bir otomatik uygunluk çakışmasında **Uygun Saat Bul**, güncel kuralları sağlayan hedefleri listeliyor. Çakışan yerleşimler listeden kaldırılıp eksik saatler yeniden yerleştirilebiliyor.
+- Taslak güncel kurallara aykırıysa yayımlama engelleniyor ve nedeni gösteriliyor.
+
+**Kontrol** — 21 backend testi, derleme ve lint geçti. Tarayıcıda çakışan dersi önerilen saate taşıma ve yayımlama düğmesinin yeniden etkinleşmesi doğrulandı. Uyarı beş ekran genişliğinde kontrol edildi.
+
 ## 5. Aşama — Öğretmen programına ve uygunluğa hızlı erişim · 0.16
 
 - Öğretmen listesinden **Ders Programı** ve **Uygunluk** doğrudan ayrı düğmelerle açılabiliyor.

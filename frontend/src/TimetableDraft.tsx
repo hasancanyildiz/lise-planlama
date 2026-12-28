@@ -36,6 +36,7 @@ type InvalidPlacement = {
   slot_id: number
   label: string
   reason: string
+  kind: 'lesson' | 'calendar' | 'assignment' | 'availability'
 }
 
 type GenerationReadiness = {
@@ -43,6 +44,14 @@ type GenerationReadiness = {
   missing_teachers: string[]
   invalid_placements: InvalidPlacement[]
   automatic_conflicts: InvalidPlacement[]
+  validation_issue: string | null
+}
+
+const conflictTitles: Record<InvalidPlacement['kind'], string> = {
+  lesson: 'Ders veya şube değişti',
+  calendar: 'Ders saati değişti',
+  assignment: 'Öğretmen ataması değişti',
+  availability: 'Öğretmen uygun değil',
 }
 
 const generatedDate = new Intl.DateTimeFormat('tr-TR', {
@@ -60,7 +69,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [editing, setEditing] = useState<TimetablePlacement | null>(null)
+  const [editing, setEditing] = useState<{ item: TimetablePlacement; targets?: LessonSlot[] } | null>(null)
   const [savingEdit, setSavingEdit] = useState(false)
   const [editError, setEditError] = useState('')
   const [readiness, setReadiness] = useState<GenerationReadiness | null>(null)
@@ -68,6 +77,12 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
   const path = '/api/terms/' + termId + '/timetable/draft'
   const blocked = !readiness || readiness.missing_teachers.length > 0 || readiness.invalid_placements.length > 0
   const busy = loading || generating || savingEdit || deleting
+  const fixedConflicts = readiness?.invalid_placements ?? []
+  const automaticConflicts = readiness?.automatic_conflicts ?? []
+  const conflicts = [
+    ...fixedConflicts.map((item) => ({ item, fixed: true })),
+    ...automaticConflicts.map((item) => ({ item, fixed: false })),
+  ]
 
   const reportError = useCallback((failure: unknown) => {
     if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
@@ -143,8 +158,30 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
         revision: draft.revision, lesson_id: item.lesson_id, slot_id: item.slot_id,
       }))
       setEditing(null)
-      setNotice('Geçersiz sabit yerleşim taslaktan kaldırıldı.')
+      setNotice('Çakışan ders saati taslaktan kaldırıldı. Kalan dersleri otomatik yerleştirebilir veya saati elle ekleyebilirsiniz.')
       reloadDraft()
+    } catch (failure) {
+      reportError(failure)
+      if (failure instanceof HttpError && failure.status === 409) reloadDraft()
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  async function openConflictMove(conflict: InvalidPlacement) {
+    const item = draft?.placements.find((entry) => entry.lesson_id === conflict.lesson_id && entry.slot_id === conflict.slot_id)
+    if (!draft || !item || busy) return
+    const params = new URLSearchParams({
+      lesson_id: String(item.lesson_id), slot_id: String(item.slot_id), revision: String(draft.revision),
+    })
+    setSavingEdit(true)
+    setError('')
+    setEditError('')
+    setNotice('')
+    try {
+      const targets = await api<LessonSlot[]>(path + '/move-options?' + params)
+      if (!targets.length) setError('Bu ders için uygun bir hedef saat bulunamadı. Yerleşimi kaldırabilir veya taslağı yeniden üretebilirsiniz.')
+      else setEditing({ item, targets })
     } catch (failure) {
       reportError(failure)
       if (failure instanceof HttpError && failure.status === 409) reloadDraft()
@@ -186,17 +223,34 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
           {readiness.missing_teachers.length} öğretmenin uygunluk onayı bekleniyor
         </span>}
       </div>
-      {!!readiness?.automatic_conflicts.length && (
-        <section className="timetable-issues" role="alert">
-          <h3>Taslakta {readiness.automatic_conflicts.length} Ders Güncel Kurallarla Çakışıyor</h3>
-          <p>Yayımlamadan önce çakışan dersleri taşıyın veya uygunlukları onaylayıp taslağı yeniden üretin. Sabit dersler korunur.</p>
-          <ul>{readiness.automatic_conflicts.map((item) => (
-            <li key={item.lesson_id + '/' + item.slot_id}>{item.label} · {item.reason}</li>
-          ))}</ul>
-        </section>
-      )}
+      {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
+      {(conflicts.length > 0 || readiness?.validation_issue) && <section className="timetable-conflicts"
+        aria-labelledby="timetable-conflicts-heading">
+        <h3 id="timetable-conflicts-heading">{conflicts.length > 0 ? `Taslakta ${conflicts.length} Çakışan Ders` : 'Taslak Güncel Kurallara Uymuyor'}</h3>
+        <p className="muted">{fixedConflicts.length > 0
+          ? 'Yeniden üretmeden önce çakışan sabit yerleşimleri kaldırın.'
+          : 'Yayımlamadan önce çakışmayı giderin veya taslağı yeniden üretin.'}</p>
+        {readiness?.validation_issue && <p className="message warning timetable-draft-error">{readiness.validation_issue}</p>}
+        {conflicts.length > 0 && <ul>{conflicts.map(({ item, fixed }) => (
+          <li key={item.lesson_id + '/' + item.slot_id}>
+            <div>
+              <strong>{conflictTitles[item.kind]}{fixed ? ' · Sabit Yerleşim' : ''}</strong>
+              <p>{item.label}</p>
+              <p className="muted">{item.reason}</p>
+            </div>
+            <div className="actions">
+              {!fixed && conflicts.length === 1 && item.kind === 'availability' && <button className="primary" type="button"
+                disabled={!ready || busy} onClick={() => void openConflictMove(item)}>Uygun Saat Bul</button>}
+              <button className="secondary roster-danger" type="button" disabled={busy}
+                aria-label={item.label + ' yerleşimini kaldır'} onClick={() => void removeInvalidPlacement(item)}>
+                Yerleşimi Kaldır
+              </button>
+            </div>
+          </li>
+        ))}</ul>}
+      </section>}
       {draft && <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || busy}
-        onEdit={(item) => { setEditing(item); setEditError(''); setNotice('') }} />}
+        onEdit={(item) => { setEditing({ item }); setEditError(''); setNotice('') }} />}
       {readiness && readiness.teacher_count > 0 && (
         <details className="timetable-issues duty-panel">
           <summary>
@@ -209,19 +263,6 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
           {readiness.missing_teachers.length === 0 && <p>Tüm öğretmenlerin uygunluğu onaylandı.</p>}
         </details>
       )}
-      {readiness && readiness.invalid_placements.length > 0 && (
-        <section className="timetable-issues">
-          <h3>Geçersiz Sabit Yerleşimler</h3>
-          <ul className="duty-assignments">{readiness.invalid_placements.map((item) => (
-            <li key={item.lesson_id + '/' + item.slot_id}>
-              <span>{item.label}. {item.reason}</span>
-              <button className="secondary" type="button" disabled={busy}
-                aria-label={item.label + ' yerleşimini kaldır'}
-                onClick={() => void removeInvalidPlacement(item)}>Yerleşimi kaldır</button>
-            </li>
-          ))}</ul>
-        </section>
-      )}
       {draft?.manual && <p className="muted">
         Sabitlenen saatler yerinde kalır. Sistem kalan dersleri uygun saatlere yerleştirir.
         {(draft.remaining_hours ?? 0) > 0 && ` Yerleştirilmesi gereken ${draft.remaining_hours} ders saati var.`}
@@ -229,7 +270,6 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       {(draft?.fixed_placements?.length ?? 0) > 0 && <p className="muted">Sabit tutulan ders saati: {draft?.fixed_placements?.length}</p>}
       {loading && <p role="status">Kayıtlı taslak kontrol ediliyor…</p>}
       {generating && <p role="status">Zorunlu kurallar, öğretmen tercihleri ve ders boşlukları değerlendiriliyor…</p>}
-      {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
       {!draft && !loading && !error && <p className="muted">Bu dönem için kayıtlı ders taslağı yok.</p>}
       {draft && (
@@ -244,7 +284,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             <div><dt>Şube boşlukları</dt><dd>{draft.section_gaps}</dd></div>
             <div><dt>Karşılanamayan tercihler</dt><dd>{draft.unmet_preferences.length}</dd></div>
           </dl>
-          {editing && <TimetableEdit source={editing} slots={draft.slots} placements={draft.placements}
+          {editing && <TimetableEdit source={editing.item} verifiedTargets={editing.targets} slots={draft.slots} placements={draft.placements}
             pending={savingEdit} error={editError} onClose={() => setEditing(null)}
             onSave={(change) => void saveEdit(change)} />}
           {draft.unmet_preferences.length > 0 && (
@@ -264,7 +304,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       )}
       <TimetablePublication termId={termId} revision={draft?.revision ?? null}
         onDeleteDraft={() => void deleteDraft()} deleteDisabled={busy} deleting={deleting}
-        disabled={!ready || busy || !readiness || readiness.invalid_placements.length > 0 || readiness.automatic_conflicts.length > 0
+        disabled={!ready || busy || !readiness || conflicts.length > 0 || Boolean(readiness.validation_issue)
           || (draft?.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
     </section>
   )

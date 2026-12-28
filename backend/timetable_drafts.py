@@ -1,6 +1,6 @@
 from collections import Counter
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
@@ -11,6 +11,7 @@ from models import TeacherAvailabilityConfirmation, TimetableDraft, TimetablePub
 from school_calendar import SlotRead, get_term, weekdays
 from timetable_demo import generate_demo_schedule
 from timetable_edits import Identifier, MoveLesson, PlacementKey, StaleTimetable, SwapLessons, edit_timetable, validate_timetable_placements
+from timetable_edits import current_schedule_placements
 from timetable_preflight import TimetableInputs, load_timetable_inputs
 from timetable_solver import (
     TimetableConflict, TimetablePlacement, TimetableSchedule, generate_timetable, summarize,
@@ -81,6 +82,7 @@ class RemoveInvalidPlacement(PlacementKey):
 class InvalidPlacement(PlacementKey):
     label: str
     reason: str
+    kind: Literal["lesson", "calendar", "assignment", "availability"]
 
 
 class GenerationReadiness(BaseModel):
@@ -88,6 +90,7 @@ class GenerationReadiness(BaseModel):
     missing_teachers: list[str]
     invalid_placements: list[InvalidPlacement]
     automatic_conflicts: list[InvalidPlacement]
+    validation_issue: str | None = None
 
 
 def draft_view(draft: TimetableDraft) -> TimetableDraftRead:
@@ -320,16 +323,22 @@ def placement_conflicts(
                 f"({old_slot.start_time:%H:%M}–{old_slot.end_time:%H:%M})"
             )
         if old is None or lesson is None:
+            kind = "lesson"
             reason = "Ders veya şube artık kullanılabilir değil."
         elif slot is None or SlotRead.model_validate(slot) != old_slot:
+            kind = "calendar"
             reason = "Takvimdeki ders saati silinmiş veya değişmiş."
-        elif old.section_id != lesson.section_id or old.teacher_ids != lesson.teacher_ids:
+        elif (old.section_id != lesson.section_id or old.teacher_ids != lesson.teacher_ids
+              or any(id_ not in inputs.teachers for id_ in lesson.teacher_ids)):
+            kind = "assignment"
             reason = "Şube veya öğretmen ataması değişmiş."
-        elif any(slot_id not in available.get(id_, set()) for id_ in lesson.teacher_ids):
-            reason = "Atanan öğretmenlerden en az biri bu saatte uygun değil."
         else:
-            continue
-        invalid.append(InvalidPlacement(lesson_id=lesson_id, slot_id=slot_id, label=label, reason=reason))
+            unavailable = [inputs.teachers[id_].full_name for id_ in lesson.teacher_ids if slot_id not in available[id_]]
+            if not unavailable:
+                continue
+            kind = "availability"
+            reason = f"Bu saatte uygun olmayan öğretmenler: {', '.join(unavailable)}."
+        invalid.append(InvalidPlacement(lesson_id=lesson_id, slot_id=slot_id, label=label, reason=reason, kind=kind))
     return invalid
 
 
@@ -349,12 +358,20 @@ def generation_readiness(
     )).all()) if teacher_ids else {}
     conflicts = placement_conflicts(inputs, schedule, include_automatic=True) if schedule else []
     fixed = set(schedule.fixed_placements) if schedule else set()
+    issue = None
+    if schedule and not conflicts:
+        try:
+            selected = current_schedule_placements(inputs, schedule, require_ready=False)
+            validate_timetable_placements(inputs, selected, complete=not schedule.manual)
+        except (StaleTimetable, TimetableConflict) as error:
+            issue = str(error)
     return GenerationReadiness(
         teacher_count=len(teacher_ids),
         missing_teachers=[teacher.full_name for id_, teacher in inputs.teachers.items()
                           if confirmations.get(id_) != inputs.availability_fingerprint(id_)],
         invalid_placements=[item for item in conflicts if item.pair() in fixed],
         automatic_conflicts=[item for item in conflicts if item.pair() not in fixed],
+        validation_issue=issue,
     )
 
 
@@ -375,7 +392,7 @@ def remove_invalid_placement(term_id: int, data: RemoveInvalidPlacement, db: Dat
         raise HTTPException(409, "Taslak değişmiş. Programı yenileyip tekrar deneyin.")
     inputs = load_timetable_inputs(db, term_id, lock_sources=True)
     schedule = stored_schedule(draft)
-    invalid = {item.pair() for item in invalid_fixed_placements(inputs, schedule)}
+    invalid = {item.pair() for item in placement_conflicts(inputs, schedule, include_automatic=True)}
     if data.pair() not in invalid:
         raise HTTPException(409, "Bu yerleşim artık geçersiz olarak işaretli değil. Kontrolü yenileyin.")
     schedule.fixed_placements = [pair for pair in schedule.fixed_placements if pair != data.pair()]
@@ -400,6 +417,39 @@ def remove_invalid_placement(term_id: int, data: RemoveInvalidPlacement, db: Dat
     schedule.remaining_hours = sum(max(0, lesson.weekly_hours - counts[lesson.id]) for lesson in inputs.lessons)
     draft.edited_at = datetime.now(UTC)
     return save_draft(db, draft, schedule)
+
+
+@router.get("/{term_id}/timetable/draft/move-options")
+def timetable_move_options(
+    term_id: int, lesson_id: Identifier, slot_id: Identifier, revision: Identifier,
+    db: Database, response: Response,
+) -> list[SlotRead]:
+    response.headers["Cache-Control"] = "no-store"
+    get_term(db, term_id)
+    draft = db.get(TimetableDraft, term_id)
+    if draft is None or draft.revision != revision:
+        raise HTTPException(409, "Taslak değişmiş. Kontrolü yenileyip tekrar deneyin.")
+    schedule = stored_schedule(draft)
+    inputs = load_timetable_inputs(db, term_id)
+    source = (lesson_id, slot_id)
+    try:
+        selected = current_schedule_placements(inputs, schedule, require_ready=not schedule.manual)
+    except (StaleTimetable, TimetableConflict) as error:
+        raise HTTPException(409, str(error)) from error
+    if source not in selected or source in set(schedule.fixed_placements):
+        raise HTTPException(409, "Bu ders yerleşimi taşınamıyor. Taslağı kontrol edin.")
+    remaining = selected - {source}
+    options = []
+    for slot in inputs.slots:
+        target = (lesson_id, slot.id)
+        if target == source or target in remaining:
+            continue
+        try:
+            validate_timetable_placements(inputs, remaining | {target}, complete=not schedule.manual)
+        except TimetableConflict:
+            continue
+        options.append(SlotRead.model_validate(slot))
+    return options
 
 
 @router.get("/{term_id}/timetable/draft")

@@ -313,6 +313,29 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 
 .management-shell > .management-home { width: min(100% - 2 * clamp(1rem, 3vw, 3rem), 62rem); }
 .management-home { align-content: start; display: grid; gap: 1.25rem; }
+.school-overview, .school-setup { min-width: 0; padding: clamp(1rem, 3vw, 1.4rem); border-radius: 0.75rem; }
+.school-overview h2 { margin-bottom: 0.4rem; }
+.school-overview dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 0.8rem;
+  border-top: 1px solid var(--line);
+  margin: 0.85rem 0 0;
+  padding-top: 0.85rem;
+}
+.school-overview dt { font-size: 0.875rem; color: var(--muted); }
+.school-overview dd { margin: 0.15rem 0 0; font-weight: 650; }
+.school-overview-daily { margin-top: 0.85rem; align-items: center; justify-content: space-between; }
+.school-setup summary, .school-shortcuts summary { cursor: pointer; font-weight: 700; }
+.school-setup summary span { margin-inline-start: 0.5rem; font-size: 0.875rem; font-weight: 500; }
+.school-setup ol { padding-inline-start: 1.5rem; margin: 0.7rem 0 0; }
+.school-setup li { padding: 0.75rem 0; border-top: 1px solid var(--line); }
+.school-setup li:last-child { padding-bottom: 0; }
+.school-setup li > div { display: inline-grid; gap: 0.2rem; vertical-align: middle; width: min(100%, 30rem); }
+.school-setup li > button { margin-top: 0.4rem; }
+.school-step-done { color: var(--success); font-size: 0.875rem; }
+.school-shortcuts > .management-home-grid { margin-top: 0.8rem; }
+.school-visually-hidden { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; white-space: nowrap; }
 .management-home .workspace-heading { align-items: center; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
 .management-home .workspace-heading h1 { font-size: 2rem; letter-spacing: -0.03em; }
 .management-home .topbar-account {

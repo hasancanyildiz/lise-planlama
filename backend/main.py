@@ -20,6 +20,7 @@ from file_imports import router as file_imports_router
 from lesson_coverages import router as lesson_coverages_router
 from coverage_reports import router as coverage_reports_router
 from school_calendar import router as school_calendar_router
+from school_overview import router as school_overview_router
 from schedule_exports import router as schedule_exports_router
 from sections import router as sections_router
 from staff_accounts import router as staff_accounts_router
@@ -52,6 +53,7 @@ app.include_router(duty_weeks_router)
 app.include_router(lesson_coverages_router)
 app.include_router(coverage_reports_router)
 app.include_router(school_calendar_router)
+app.include_router(school_overview_router)
 app.include_router(schedule_exports_router)
 app.include_router(sections_router)
 app.include_router(teacher_availability_router)

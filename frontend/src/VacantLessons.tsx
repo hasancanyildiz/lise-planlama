@@ -727,9 +727,9 @@ function TermVacantLessons({ term, onSessionExpired }: Props & { term: Term }) {
   )
 }
 
-export default function VacantLessons({ onSessionExpired }: Props) {
+export default function VacantLessons({ onSessionExpired, preferredTermId }: Props & { preferredTermId: number | null }) {
   const [terms, setTerms] = useState<Term[] | null>(null)
-  const [selectedTerm, setSelectedTerm] = useState<number | null>(null)
+  const [selectedTerm, setSelectedTerm] = useState(preferredTermId)
   const { error, reportError } = useRequestError(onSessionExpired)
   const today = dateInIstanbul()
   const term = terms?.find((item) => item.id === selectedTerm)

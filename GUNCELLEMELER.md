@@ -1,5 +1,11 @@
 # Güncellemeler
 
+## 3. Aşama — İlk kullanım ve ana ekran · 0.14
+
+- Ana ekran gerçek okul kayıtlarından beş kurulum adımının durumunu gösterir. İlk eksik adım öne çıkar ve ilgili ekranı açar.
+- Okulun durumunda dönem, öğretmen ve şube sayıları, yayın bilgileri ve o gün atama bekleyen boş dersler görülür.
+- Kurulum sırasında genel bağlantılar **Tüm Ekranlar** altında açılabilir.
+
 ## 2. Aşama — Ortak tasarım düzeni
 
 - Formlarda önce **Vazgeç**, ardından kaydetme veya onay düğmesi yer alıyor. Silme ve kaldırma işlemleri kırmızıyla ayrılıyor.

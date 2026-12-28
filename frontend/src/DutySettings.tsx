@@ -396,7 +396,8 @@ function TermDutySettings({ term, onSessionExpired, onDirtyChange }: DutyEditorP
   )
 }
 
-export default function DutySettings({ onSessionExpired, onDirtyChange, canLeave }: DutyEditorProps & {
+export default function DutySettings({ onSessionExpired, onDirtyChange, canLeave, preferredTermId }: DutyEditorProps & {
+  preferredTermId: number | null
   canLeave: () => boolean
 }) {
   const [terms, setTerms] = useState<Term[] | null>(null)
@@ -407,10 +408,10 @@ export default function DutySettings({ onSessionExpired, onDirtyChange, canLeave
   useEffect(() => {
     const controller = new AbortController()
     void api<Term[]>('/api/terms', { signal: controller.signal })
-      .then((items) => { setTerms(items); setTermId(items[0]?.id ?? null) })
+      .then((items) => { setTerms(items); setTermId(items.find((item) => item.id === preferredTermId)?.id ?? items[0]?.id ?? null) })
       .catch((failure: unknown) => { if (!controller.signal.aborted) report(failure) })
     return () => controller.abort()
-  }, [report])
+  }, [report, preferredTermId])
 
   return (
     <main className="workspace calendar duty-workspace ledger-workspace ledger-planning">

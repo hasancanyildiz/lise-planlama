@@ -1,3 +1,4 @@
+import SchoolOverview from './SchoolOverview'
 import WorkspaceHeading from './WorkspaceHeading'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, MouseEvent } from 'react'
@@ -831,7 +832,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.13'
+const appVersion = '0.14'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -1012,16 +1013,18 @@ function App() {
             ? adminPage === 'home'
               ? <main className="workspace management-home">
                   <WorkspaceHeading title="Ana Ekran">{accountPanel}</WorkspaceHeading>
-                  <div className="management-home-grid">
-                    {navigation.map(({ label, pages }) => <section className="management-home-group" key={label} aria-label={label}>
-                      <h2>{label}</h2>
-                      <ul>{pages.map(([page, title]) => <li key={page}>
-                        <a href={pageHref(page)} onClick={(event) => followPageLink(event, page)}>
-                          {title}<span className="management-home-arrow" aria-hidden="true" />
-                        </a>
-                      </li>)}</ul>
-                    </section>)}
-                  </div>
+                  <SchoolOverview onOpenPage={openPlanningPage} onSessionExpired={handleExpired}>
+                    <div className="management-home-grid">
+                      {navigation.map(({ label, pages }) => <section className="management-home-group" key={label} aria-label={label}>
+                        <h2>{label}</h2>
+                        <ul>{pages.map(([page, title]) => <li key={page}>
+                          <a href={pageHref(page)} onClick={(event) => followPageLink(event, page)}>
+                            {title}<span className="management-home-arrow" aria-hidden="true" />
+                          </a>
+                        </li>)}</ul>
+                      </section>)}
+                    </div>
+                  </SchoolOverview>
                 </main>
               : adminPage === 'guide'
               ? <UsageGuide onOpenPage={openPlanningPage} pageOrder={navigation.flatMap(({ pages }) =>
@@ -1033,11 +1036,11 @@ function App() {
                 ? <Sections onSessionExpired={handleExpired} preferredTermId={setupTermId}
                     onOpenCalendar={() => openPlanningPage('calendar')} onOpenTeachers={(termId) => openPlanningPage('teachers', termId)} />
                 : adminPage === 'duty'
-                  ? <DutySettings onSessionExpired={handleExpired} onDirtyChange={setDutyDirty} canLeave={canLeaveDutyEditor} />
+                  ? <DutySettings onSessionExpired={handleExpired} onDirtyChange={setDutyDirty} canLeave={canLeaveDutyEditor} preferredTermId={setupTermId} />
                   : adminPage === 'timetable'
                     ? <TimetablePreparation onSessionExpired={handleExpired} preferredTermId={setupTermId} onOpenSource={openPlanningPage} />
                     : adminPage === 'vacant-lessons'
-                      ? <VacantLessons onSessionExpired={handleExpired} />
+                      ? <VacantLessons onSessionExpired={handleExpired} preferredTermId={setupTermId} />
                       : adminPage === 'files'
                         ? <Files onSessionExpired={handleExpired} />
                         : adminPage === 'staff' && canManageAccounts

@@ -257,7 +257,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
             Öğretmen Uygunluk Onayı · {readiness.teacher_count - readiness.missing_teachers.length}/{readiness.teacher_count} öğretmen onaylandı
           </summary>
           {readiness.missing_teachers.length > 0 && <>
-            <p>Öğretmenler → Program ve uygunluk ekranından şu öğretmenlerin uygunluğunu onaylayın.</p>
+            <p>Öğretmenler ekranında aşağıdaki kişilerin Uygunluk düğmesini açıp saatlerini onaylayın.</p>
             <ul>{readiness.missing_teachers.map((name, index) => <li key={index}>{name}</li>)}</ul>
           </>}
           {readiness.missing_teachers.length === 0 && <p>Tüm öğretmenlerin uygunluğu onaylandı.</p>}

@@ -170,7 +170,7 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
             onClick={() => { setEdited(null); setShowLessonForm(true) }}>+ Ders Ekle</button>
         </div>
       </div>
-      <p className="muted">Öğretmen atamalarını Öğretmenler → Program ve uygunluk bölümünden yapabilirsin.</p>
+      <p className="muted">Öğretmenler ekranında ilgili öğretmenin Ders Programı düğmesini açıp ders atayabilirsin.</p>
       {error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
       {lessons === null ? (!error && <p role="status">Dersler yükleniyor…</p>) : (

@@ -1,5 +1,14 @@
 # Güncellemeler
 
+## 11. Aşama — Yerel pilot doğrulaması · 0.22
+
+- Boş bir PostgreSQL veritabanına tüm şema güncellemeleri uygulandı. Yönetici hesabıyla dönem, ders saatleri, şube, ders ve öğretmen hesapları oluşturuldu.
+- Ders programı ve haftalık nöbet çizelgesi yayımlandı. Bir boş ders yayımlanmış nöbetçiye atandı ve günlük rapor kaydedildi. Üç çıktının Excel ve Word indirmeleri tarayıcıda doğrulandı.
+- İki öğretmen ve bir idari personel hesabının ilk giriş ve parola değiştirme işlemleri denendi. Öğretmenlerin yalnızca kendi çizelgelerine, personelin ise planlama ekranlarına erişebildiği doğrulandı.
+- Şubeler Ve Dersler ile Ders Programı ekranlarındaki yönlendirmeler güncel **Ders Programı** ve **Uygunluk** düğmelerine göre düzeltildi.
+
+**Kontrol** — Yerel tarayıcı akışı, lint, derleme ve 21 backend testi geçti. Pilot örnek verilerle gerçekleştirildi.
+
 ## 10. Aşama — Dosyalar, idari personel ve rehber · 0.21
 
 - Ders ve nöbet çizelgeleri ayrı Excel ve Word düğmeleriyle indirilebiliyor. Dosyalar ekranı açıldığında devam eden dönem varsa seçili geliyor.

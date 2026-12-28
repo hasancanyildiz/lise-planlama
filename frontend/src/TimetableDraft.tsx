@@ -42,6 +42,7 @@ type GenerationReadiness = {
   teacher_count: number
   missing_teachers: string[]
   invalid_placements: InvalidPlacement[]
+  automatic_conflicts: InvalidPlacement[]
 }
 
 const generatedDate = new Intl.DateTimeFormat('tr-TR', {
@@ -101,6 +102,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
     setNotice('')
     try {
       setDraft(await post<Draft>(path))
+      reloadDraft()
       setNotice('Haftalık ders programı taslağı kaydedildi.')
     } catch (failure) {
       reportError(failure)
@@ -157,6 +159,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
     setEditError('')
     try {
       setDraft(await put<Draft>(path + '/placements', { ...change, revision: draft.revision }))
+      reloadDraft()
       setEditing(null)
       setNotice(change.operation === 'move' ? 'Ders yeni saatine taşındı.' : 'Derslerin saatleri takas edildi.')
     } catch (failure) {
@@ -183,6 +186,15 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
           {readiness.missing_teachers.length} öğretmenin uygunluk onayı bekleniyor
         </span>}
       </div>
+      {!!readiness?.automatic_conflicts.length && (
+        <section className="timetable-issues" role="alert">
+          <h3>Taslakta {readiness.automatic_conflicts.length} Ders Güncel Kurallarla Çakışıyor</h3>
+          <p>Yayımlamadan önce çakışan dersleri taşıyın veya uygunlukları onaylayıp taslağı yeniden üretin. Sabit dersler korunur.</p>
+          <ul>{readiness.automatic_conflicts.map((item) => (
+            <li key={item.lesson_id + '/' + item.slot_id}>{item.label} · {item.reason}</li>
+          ))}</ul>
+        </section>
+      )}
       {draft && <TimetableWeek slots={draft.slots} placements={draft.placements} editDisabled={!ready || busy}
         onEdit={(item) => { setEditing(item); setEditError(''); setNotice('') }} />}
       {readiness && readiness.teacher_count > 0 && (
@@ -252,7 +264,7 @@ export default function TimetableDraft({ termId, ready, onSessionExpired }: {
       )}
       <TimetablePublication termId={termId} revision={draft?.revision ?? null}
         onDeleteDraft={() => void deleteDraft()} deleteDisabled={busy} deleting={deleting}
-        disabled={!ready || busy || Boolean(readiness?.invalid_placements.length)
+        disabled={!ready || busy || !readiness || readiness.invalid_placements.length > 0 || readiness.automatic_conflicts.length > 0
           || (draft?.remaining_hours ?? 0) > 0} onSessionExpired={onSessionExpired} />
     </section>
   )

@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from openpyxl import Workbook
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 from sqlalchemy import func, select
 
 from accounts import Database, require_app_header, require_management
@@ -35,6 +35,10 @@ class ReportSummary(BaseModel):
     name: str
     saved_at: datetime
     lesson_count: int
+
+    @field_serializer("saved_at", when_used="json")
+    def saved_at_utc(self, value: datetime) -> datetime:
+        return value.astimezone(UTC)
 
 
 class ReportDay(BaseModel):

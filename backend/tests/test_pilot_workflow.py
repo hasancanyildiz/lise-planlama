@@ -434,9 +434,34 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(len(generated["placements"]), 4)
         for field in ("teacher_id", "section_id"):
             self.assertEqual(len({(item[field], item["slot_id"]) for item in generated["placements"]}), 4)
+        fixed_path = f"/api/teachers/{placement['teacher_id']}/terms/{term_id}/availability"
+        self.request(client, "PUT", fixed_path, json={
+            "preferences": [{"lesson_slot_id": placement["slot_id"], "status": "unavailable"}],
+            "confirm": True,
+        })
+        check = self.request(client, "GET", draft_path + "/readiness").json()
+        self.assertEqual(check["automatic_conflicts"], [])
+        self.assertEqual([row["slot_id"] for row in check["invalid_placements"]], [placement["slot_id"]])
+        self.request(client, "POST", draft_path, 409)
+        self.request(client, "PUT", fixed_path, json={"preferences": [], "confirm": True})
         self.request(client, "DELETE", draft_path, 204, json={"revision": generated["revision"]})
         regenerated = self.request(client, "POST", draft_path).json()
         self.assertGreater(regenerated["revision"], generated["revision"])
+        item = regenerated["placements"][0]
+        path = f"/api/teachers/{item['teacher_id']}/terms/{term_id}/availability"
+        self.request(client, "PUT", path, json={
+            "preferences": [{"lesson_slot_id": item["slot_id"], "status": "unavailable"}],
+            "confirm": True,
+        })
+        check = self.request(client, "GET", draft_path + "/readiness").json()
+        self.assertEqual(check["invalid_placements"], [])
+        self.assertEqual([row["slot_id"] for row in check["automatic_conflicts"]], [item["slot_id"]])
+        self.request(client, "POST", term_path + "/timetable/publication", 422,
+                     json={"revision": regenerated["revision"]})
+        corrected = self.request(client, "POST", draft_path).json()
+        self.assertNotIn((item["teacher_id"], item["slot_id"]),
+                         [(row["teacher_id"], row["slot_id"]) for row in corrected["placements"]])
+        self.assertEqual(self.request(client, "GET", draft_path + "/readiness").json()["automatic_conflicts"], [])
 
     def test_section_import_ignores_teacher_information_in_old_workbooks(self):
         admin = self.admin()

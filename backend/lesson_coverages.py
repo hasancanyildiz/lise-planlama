@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -80,6 +80,10 @@ class CoverageRead(PublishedLesson):
     assigned_teacher_name: str | None = None
     whatsapp_available: bool = False
     revision: int
+
+    @field_serializer("reported_at", when_used="json")
+    def reported_at_utc(self, value: datetime) -> datetime:
+        return value.astimezone(UTC)
 
 
 class CoverageAssignment(BaseModel):

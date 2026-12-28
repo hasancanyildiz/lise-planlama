@@ -4,7 +4,7 @@ import { api, errorMessage, HttpError } from './api'
 import type { LessonSlot } from './calendarData'
 import TeacherDutySchedule from './TeacherDutySchedule'
 import type { PersonalDutySchedule } from './TeacherDutySchedule'
-import { TimetableGrid } from './TimetableWeek'
+import TeacherWeek from './TeacherWeek'
 
 type PersonalTimetable = {
   term_id: number
@@ -52,6 +52,7 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
   const term = selectedTerm !== null && terms.has(selectedTerm) ? selectedTerm : terms.keys().next().value
   const lesson = lessons.find((item) => item.term_id === term)
   const duty = duties.find((item) => item.term_id === term)
+  const bySlot = new Map(lesson?.placements.map((item) => [item.slot_id, item]))
   const lessonError = program?.lessons.status === 'rejected' ? errorMessage(program.lessons.reason) : ''
   const dutyError = program?.duties.status === 'rejected' ? errorMessage(program.duties.reason) : ''
 
@@ -76,8 +77,16 @@ export default function TeacherProgram({ onSessionExpired }: { onSessionExpired:
               : !lesson ? <p className="muted">Henüz yayımlanmış ders programınız yok.</p>
               : <>
                   <p className="muted">Yayımlanmış sürüm {lesson.version}</p>
-                  <TimetableGrid slots={lesson.slots} label="Haftalık ders programım"
-                    lessons={lesson.placements.map((item) => ({ ...item, detail: item.section_name }))} />
+                  <TeacherWeek slots={lesson.slots} label="Haftalık ders programım" tableClass="timetable-week"
+                    slotClass={(slot) => bySlot.has(slot.id) ? 'timetable-lesson-cell' : undefined}
+                    renderSlot={(slot) => {
+                      const item = bySlot.get(slot.id)
+                      return <>
+                        <small className="timetable-slot-time">{slot.start_time.slice(0, 5)}–{slot.end_time.slice(0, 5)}</small>
+                        {item ? <><strong>{item.lesson_name}</strong> <span className="muted">{item.section_name}</span></>
+                          : <span className="muted">Boş</span>}
+                      </>
+                    }} />
                 </>}
           </section>
           <TeacherDutySchedule schedule={duty} error={dutyError} />

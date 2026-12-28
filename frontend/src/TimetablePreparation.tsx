@@ -114,7 +114,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource, importControl, re
       <div className="timetable-utility-bar">
       {importControl}
       <details className="card roster-disclosure" open={report?.ready === false || Boolean(error) || undefined}>
-        <summary>Program Verilerini Kontrol Et{report && (report.ready ? " · Temel kontroller geçti" : " · " + report.issues.length + " sorun")}</summary>
+        <summary>Program Verilerini Kontrol Et{report && (report.ready ? " · Girdi verileri hazır" : " · " + report.issues.length + " sorun")}</summary>
         <div className="actions">
           <button className="secondary" type="button" disabled={loading} onClick={() => {
             setError('')
@@ -134,7 +134,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource, importControl, re
             </dl>
             {report.ready ? (
               <>
-                <p className="message success" role="status">Temel veri kontrolleri geçti.</p>
+                <p className="message success" role="status">Program oluşturma verileri hazır. Ders saatleri ayrıca taslakta kontrol edilir.</p>
                 <TimetableFeasibility termId={term.id} onSessionExpired={onSessionExpired} />
               </>
             ) : (
@@ -158,7 +158,7 @@ function TermPreflight({ term, onSessionExpired, onOpenSource, importControl, re
         )}
       </details>
       </div>
-      <TimetableDraft key={refreshVersion} termId={term.id} ready={report?.ready === true} onSessionExpired={onSessionExpired} />
+      <TimetableDraft key={refreshVersion + '/' + check} termId={term.id} ready={report?.ready === true} onSessionExpired={onSessionExpired} />
     </>
   )
 }

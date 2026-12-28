@@ -87,6 +87,7 @@ class GenerationReadiness(BaseModel):
     teacher_count: int
     missing_teachers: list[str]
     invalid_placements: list[InvalidPlacement]
+    automatic_conflicts: list[InvalidPlacement]
 
 
 def draft_view(draft: TimetableDraft) -> TimetableDraftRead:
@@ -295,14 +296,19 @@ def stored_schedule(draft: TimetableDraft) -> TimetableSchedule:
     return schedule
 
 
-def invalid_fixed_placements(inputs: TimetableInputs, schedule: TimetableSchedule) -> list[InvalidPlacement]:
+def placement_conflicts(
+    inputs: TimetableInputs, schedule: TimetableSchedule, *, include_automatic: bool = False,
+) -> list[InvalidPlacement]:
     lessons = {lesson.id: lesson for lesson in inputs.lessons}
     slots = {slot.id: slot for slot in inputs.slots}
     old_slots = {slot.id: slot for slot in schedule.slots}
     old_placements = {(item.lesson_id, item.slot_id): item for item in schedule.placements}
     available = {id_: {slot.id for slot in inputs.available_slots(id_)} for id_ in inputs.teachers}
     invalid = []
-    for lesson_id, slot_id in sorted(schedule.fixed_placements):
+    pairs = set(schedule.fixed_placements)
+    if include_automatic:
+        pairs.update(old_placements)
+    for lesson_id, slot_id in sorted(pairs):
         old = old_placements.get((lesson_id, slot_id))
         lesson = lessons.get(lesson_id)
         slot = slots.get(slot_id)
@@ -327,6 +333,10 @@ def invalid_fixed_placements(inputs: TimetableInputs, schedule: TimetableSchedul
     return invalid
 
 
+def invalid_fixed_placements(inputs: TimetableInputs, schedule: TimetableSchedule) -> list[InvalidPlacement]:
+    return placement_conflicts(inputs, schedule)
+
+
 def generation_readiness(
     db: Database, term_id: int, inputs: TimetableInputs, schedule: TimetableSchedule | None,
 ) -> GenerationReadiness:
@@ -337,11 +347,14 @@ def generation_readiness(
         TeacherAvailabilityConfirmation.term_id == term_id,
         TeacherAvailabilityConfirmation.teacher_id.in_(teacher_ids),
     )).all()) if teacher_ids else {}
+    conflicts = placement_conflicts(inputs, schedule, include_automatic=True) if schedule else []
+    fixed = set(schedule.fixed_placements) if schedule else set()
     return GenerationReadiness(
         teacher_count=len(teacher_ids),
         missing_teachers=[teacher.full_name for id_, teacher in inputs.teachers.items()
                           if confirmations.get(id_) != inputs.availability_fingerprint(id_)],
-        invalid_placements=invalid_fixed_placements(inputs, schedule) if schedule else [],
+        invalid_placements=[item for item in conflicts if item.pair() in fixed],
+        automatic_conflicts=[item for item in conflicts if item.pair() not in fixed],
     )
 
 

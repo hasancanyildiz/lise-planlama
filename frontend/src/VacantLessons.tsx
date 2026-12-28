@@ -41,7 +41,10 @@ type CoverageRecord = {
   status: CoverageStatus
 }
 type AssignmentSelection = 'duty' | 'manual'
-type Candidate = { teacher_id: number; full_name: string; place_name: string | null; previous_assignments: number }
+type Candidate = {
+  teacher_id: number; full_name: string; place_name: string | null
+  previous_assignments: number; assignments_on_date: number
+}
 type DutyCandidates = {
   candidates: Candidate[]
   manual_candidates: Candidate[]
@@ -76,36 +79,44 @@ function useRequestError(onSessionExpired: () => void) {
   return { error, setError, reportError }
 }
 
-function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
+type AssignTeacher = (teacherId: number, selection: AssignmentSelection, continueToNext: boolean) => Promise<void>
+
+function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired, hasNext,
   headingId = 'coverage-duty-candidates-heading', reassign = false }: Props & {
   path: string
   pending: boolean
   headingId?: string
   reassign?: boolean
-  onAssign: (teacherId: number, selection: AssignmentSelection) => Promise<void>
+  hasNext: boolean
+  onAssign: AssignTeacher
 }) {
   const [result, setResult] = useState<DutyCandidates | null>(null)
   const [refresh, setRefresh] = useState(0)
   const [teacherId, setTeacherId] = useState<number | null>(null)
+  const [search, setSearch] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
   const loading = result === null && !error
   const manual = result?.candidates.length === 0
   const candidates = (manual ? result.manual_candidates : result?.candidates) ?? []
+  const visible = candidates.filter((teacher) => teacher.full_name.toLocaleLowerCase('tr').includes(search.trim().toLocaleLowerCase('tr')))
+  const selected = visible.find((teacher) => teacher.teacher_id === teacherId)
 
   useEffect(() => {
     const controller = new AbortController()
     void api<DutyCandidates>(path, { signal: controller.signal })
-      .then(setResult)
+      .then((next) => {
+        setResult(next)
+        setTeacherId((next.candidates[0] ?? next.manual_candidates[0])?.teacher_id ?? null)
+      })
       .catch((failure: unknown) => { if (!controller.signal.aborted) reportError(failure) })
     return () => controller.abort()
   }, [path, refresh, reportError])
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (teacherId === null || pending) return
+  async function assign(continueToNext: boolean) {
+    if (!selected || pending) return
     setError('')
     try {
-      await onAssign(teacherId, manual ? 'manual' : 'duty')
+      await onAssign(selected.teacher_id, manual ? 'manual' : 'duty', continueToNext)
     } catch (failure) {
       reportError(failure)
     }
@@ -113,31 +124,39 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
 
   return (
     <section className="section-lessons timetable-issues" aria-labelledby={headingId}>
-      <h3 id={headingId}>{reassign ? 'Yeni Öğretmen Seç' : 'Uygun Nöbetçiler'}</h3>
+      <h3 id={headingId}>{reassign ? 'Yeni Öğretmen Seç' : 'Uygun Öğretmenler'}</h3>
       {loading && <p role="status">Yayımlanmış nöbet ve ders programı kontrol ediliyor…</p>}
       {error && <p className="message error" role="alert">{error}</p>}
-      {result?.message && <p className="muted" role="status">{result.message}</p>}
+      {result?.message && <p className="message warning" role="status">{result.message}</p>}
+      {result && !candidates.length && <p className="muted">Bu kayıt için atanabilecek öğretmen bulunamadı.</p>}
       {candidates.length > 0 && (
-        <form onSubmit={(event) => void submit(event)}>
+        <form onSubmit={(event) => { event.preventDefault(); void assign(false) }}>
           <fieldset className="calendar-day" disabled={pending}>
-            <legend>{manual ? 'Elle Öğretmen Seç' : 'Nöbetçi Öğretmen Seç'}</legend>
+            <legend>{manual ? 'Elle Atama' : 'Uygun Nöbetçiler'} · {candidates.length} aday</legend>
+            <p className="muted">Önce dönem toplamı, eşitlikte bu tarihteki görevlendirme sayısı az olanlar sıralanır. Kaydedilmiş günlük rapor beklenmeden mevcut atamalar sayılır.</p>
+            {candidates.length > 6 && <label>Aday Ara<input type="search" value={search}
+              onChange={(event) => setSearch(event.target.value)} /></label>}
+            {visible.length === 0 && <p className="muted" role="status">Aramayla eşleşen aday yok.</p>}
             <ul className="coverage-candidate-list">
-              {candidates.map((teacher) => (
+              {visible.map((teacher) => (
                 <li key={teacher.teacher_id}>
                   <label className="checkbox-label">
                     <input type="radio" name="coverage-teacher" checked={teacherId === teacher.teacher_id}
                       onChange={() => setTeacherId(teacher.teacher_id)} />
                     <span>
-                      {teacher.full_name}{teacher.place_name && ' · ' + teacher.place_name}
-                      <small className="coverage-candidate-count muted">Dönemde {teacher.previous_assignments} görev</small>
+                      <strong>{teacher.full_name}</strong>{teacher.place_name && ' · ' + teacher.place_name}
+                      {teacher === candidates[0] && <span className="ui-status ui-status-success coverage-recommended">Önerilen</span>}
+                      <small className="coverage-candidate-count muted">Dönemde {teacher.previous_assignments} görev · Bu tarihte {teacher.assignments_on_date} görev</small>
                     </span>
                   </label>
                 </li>
               ))}
             </ul>
           </fieldset>
-          <div>
-            <button className="primary" disabled={pending || teacherId === null}>
+          <div className="actions roster-footer">
+            {hasNext && <button className="secondary" type="button" disabled={pending || !selected}
+              onClick={() => void assign(true)}>Ata Ve Sonrakine Geç</button>}
+            <button className="primary" disabled={pending || !selected}>
               {pending ? 'Atama kaydediliyor…' : reassign ? 'Değişikliği onayla' : 'Atamayı onayla'}
             </button>
           </div>
@@ -148,8 +167,9 @@ function CoverageDutyCandidates({ path, pending, onAssign, onSessionExpired,
           setError('')
           setResult(null)
           setTeacherId(null)
+          setSearch('')
           setRefresh((value) => value + 1)
-        }}>Nöbetçileri yenile</button>
+        }}>Adayları Yenile</button>
       </div>
     </section>
   )
@@ -263,11 +283,12 @@ function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayP
   )
 }
 
-function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessionExpired }: Props & {
+function CoverageEditDialog({ record, path, pending, hasNext, onAssign, onClose, onSessionExpired }: Props & {
   record: CoverageRecord
   path: string
   pending: boolean
-  onAssign: (teacherId: number, selection: AssignmentSelection) => Promise<void>
+  hasNext: boolean
+  onAssign: AssignTeacher
   onClose: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -287,7 +308,7 @@ function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessio
       {record.assigned_teacher_name && <p className="muted">Mevcut görevli {record.assigned_teacher_name}</p>}
       <CoverageDutyCandidates
         path={path + '/duty-candidates' + (reassign ? '?reassign=true' : '')}
-        headingId="coverage-edit-candidates-heading" reassign={reassign} pending={pending}
+        headingId="coverage-edit-candidates-heading" reassign={reassign} pending={pending} hasNext={hasNext}
         onAssign={onAssign} onSessionExpired={onSessionExpired} />
       <div className="actions roster-footer"><button className="secondary" type="button" disabled={pending} onClick={onClose}>Vazgeç</button></div>
     </dialog>
@@ -306,6 +327,9 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
   const path = '/api/terms/' + term.id + '/lesson-coverages'
   const dayQuery = '?' + new URLSearchParams({ lesson_date: date })
   const visible = rows?.filter((row) => !filter || row.status === filter)
+  const waiting = rows?.filter((row) => row.status === 'pending') ?? []
+  const editingIndex = waiting.findIndex((row) => row.id === editing?.id)
+  const nextWaiting = editingIndex >= 0 && waiting.length > 1 ? waiting[(editingIndex + 1) % waiting.length] : null
 
   useEffect(() => {
     const controller = new AbortController()
@@ -326,14 +350,14 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
     onChanged()
   }
 
-  async function assign(row: CoverageRecord, teacherId: number, selection: AssignmentSelection) {
+  async function assign(row: CoverageRecord, teacherId: number, selection: AssignmentSelection, continueToNext: boolean) {
     setPending(true)
     try {
       const result = await put<CoverageRecord>(path + '/' + row.id + '/assignment', {
         teacher_id: teacherId, selection, revision: row.revision,
       })
-      saved(result, row.status === 'assigned' ? 'Görevli öğretmen değiştirildi.' : 'Öğretmen görevlendirildi.')
-      setEditing(null)
+      saved(result, `${result.assigned_teacher_name ?? 'Öğretmen'} · ${row.section_name} ${row.lesson_name} dersine atandı.`)
+      setEditing(continueToNext ? nextWaiting : null)
     } finally {
       setPending(false)
     }
@@ -487,8 +511,8 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
         </ul>
       </details>}
       {editing && (
-        <CoverageEditDialog record={editing} path={path + '/' + editing.id} pending={pending}
-          onAssign={(teacherId, selection) => assign(editing, teacherId, selection)}
+        <CoverageEditDialog key={editing.id} record={editing} path={path + '/' + editing.id} pending={pending}
+          hasNext={Boolean(nextWaiting)} onAssign={(teacherId, selection, continueToNext) => assign(editing, teacherId, selection, continueToNext)}
           onClose={() => setEditing(null)} onSessionExpired={onSessionExpired} />
       )}
     </section>

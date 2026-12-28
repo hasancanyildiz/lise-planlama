@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 8. Aşama — Boş ders önerileri ve atama · 0.19
+
+- Uygun öğretmenler dönem toplamına, eşitlikte seçili tarihteki görevlendirme sayısına göre sıralanıyor. Atama ekranı bu iki sayıyı ve önerilen adayı gösteriyor.
+- İlk aday seçili geliyor ve kullanıcı onayıyla atanıyor. Uygun nöbetçi bulunmazsa elle atama adayları listeleniyor.
+- **Ata Ve Sonrakine Geç** aynı gün atama bekleyen bir sonraki kaydı açıyor.
+
+**Kontrol** — Yerelde iki boş ders art arda atandı ve ikinci kayıtta güncel görev sayısı doğrulandı. Beş ekran genişliğinde kontrol yapıldı. 21 backend testi, lint ve derleme geçti.
+
 ## 7. Aşama — Nöbet önerilerinin açıklaması · 0.18
 
 - Öneri listesinde öğretmen, nöbet günü ve yeri, önceki nöbet sayıları ve öneride dikkate alınan denge etkenleri gösteriliyor.

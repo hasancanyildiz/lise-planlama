@@ -104,6 +104,7 @@ class CoverageCandidate(BaseModel):
     teacher_id: int
     full_name: str
     previous_assignments: int
+    assignments_on_date: int
     place_name: str | None = None
 
 
@@ -386,20 +387,21 @@ def duty_places_for_coverage(db: Database, coverage: LessonCoverage) -> tuple[di
     return {teacher.id: post.place_name for post in day.posts for teacher in post.teachers}, None
 
 
-def assignment_counts(db: Database, term_id: int, teacher_ids: set[int] | None = None) -> dict[int, int]:
-    query = (
-        select(LessonCoverage.assigned_teacher_id, func.count(LessonCoverage.id))
+def assignment_counts(
+    db: Database, term_id: int, lesson_date: date, teacher_ids: set[int],
+) -> dict[int, tuple[int, int]]:
+    rows = db.execute(
+        select(LessonCoverage.assigned_teacher_id, func.count(LessonCoverage.id),
+               func.count(LessonCoverage.id).filter(LessonCoverage.lesson_date == lesson_date))
         .where(
             LessonCoverage.term_id == term_id,
             LessonCoverage.status == "assigned",
             LessonCoverage.deleted_at.is_(None),
-            LessonCoverage.assigned_teacher_id.is_not(None),
+            LessonCoverage.assigned_teacher_id.in_(teacher_ids),
         )
         .group_by(LessonCoverage.assigned_teacher_id)
     )
-    if teacher_ids is not None:
-        query = query.where(LessonCoverage.assigned_teacher_id.in_(teacher_ids))
-    return dict(db.execute(query).all())
+    return {teacher_id: (total, daily) for teacher_id, total, daily in rows}
 
 
 @router.get("/{term_id}/lesson-coverages/teacher-totals")
@@ -430,20 +432,21 @@ def coverage_teacher_totals(term_id: int, db: Database, response: Response) -> l
 
 
 def rank_candidates(
-    db: Database, term_id: int, teacher_ids: set[int], places: dict[int, str]
+    db: Database, term_id: int, lesson_date: date, teacher_ids: set[int], places: dict[int, str]
 ) -> list[CoverageCandidate]:
     if not teacher_ids:
         return []
-    counts = assignment_counts(db, term_id, teacher_ids)
+    counts = assignment_counts(db, term_id, lesson_date, teacher_ids)
     teachers = list(db.scalars(
         select(Teacher).where(Teacher.id.in_(teacher_ids), Teacher.deleted_at.is_(None)).order_by(Teacher.full_name, Teacher.id)
     ))
     return [
         CoverageCandidate(
             teacher_id=teacher.id, full_name=teacher.full_name, place_name=places.get(teacher.id),
-            previous_assignments=counts.get(teacher.id, 0),
+            previous_assignments=counts.get(teacher.id, (0, 0))[0],
+            assignments_on_date=counts.get(teacher.id, (0, 0))[1],
         )
-        for teacher in sorted(teachers, key=lambda row: counts.get(row.id, 0))
+        for teacher in sorted(teachers, key=lambda row: counts.get(row.id, (0, 0)))
     ]
 
 
@@ -456,7 +459,8 @@ def coverage_candidates(db: Database, term: SchoolTerm, coverage: LessonCoverage
     places, reason = duty_places_for_coverage(db, coverage)
     current_teacher = {coverage.assigned_teacher_id} if coverage.assigned_teacher_id is not None else set()
     candidates = rank_candidates(
-        db, term.id, available_for_coverage(db, coverage, lessons, set(places) - current_teacher), places
+        db, term.id, coverage.lesson_date,
+        available_for_coverage(db, coverage, lessons, set(places) - current_teacher), places
     )
     if candidates:
         return CandidateReport(candidates=candidates)
@@ -464,7 +468,7 @@ def coverage_candidates(db: Database, term: SchoolTerm, coverage: LessonCoverage
     teacher_ids = set(db.scalars(select(Teacher.id).where(Teacher.deleted_at.is_(None))))
     manual = available_for_coverage(db, coverage, lessons, teacher_ids - current_teacher)
     return CandidateReport(
-        manual_candidates=rank_candidates(db, term.id, manual, {}),
+        manual_candidates=rank_candidates(db, term.id, coverage.lesson_date, manual, {}),
         message=reason or "Bu ders saatinde uygun nöbetçi öğretmen bulunamadı.",
     )
 

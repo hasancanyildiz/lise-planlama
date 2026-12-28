@@ -324,6 +324,8 @@ class PilotWorkflowTest(unittest.TestCase):
         next_record_url = f"{coverage_url}/{next_lesson['coverage_id']}"
         next_candidates = self.request(admin, "GET", f"{next_record_url}/duty-candidates").json()
         self.assertEqual([item["teacher_id"] for item in next_candidates["candidates"]], [teachers[1]["id"]])
+        self.assertEqual(next_candidates["candidates"][0]["previous_assignments"], 1)
+        self.assertEqual(next_candidates["candidates"][0]["assignments_on_date"], 1)
         next_assignment = self.request(admin, "PUT", f"{next_record_url}/assignment", json={
             "teacher_id": teachers[1]["id"], "selection": "duty",
         }).json()

@@ -832,6 +832,9 @@ td .secondary { white-space: nowrap; }
 .timetable-issues .coverage-candidate-list { list-style: none; padding-inline-start: 0; }
 .coverage-candidate-list li + li { margin-top: 0.5rem; }
 .coverage-candidate-count { display: block; }
+.coverage-recommended { margin-inline-start: 0.4rem; }
+.coverage-edit .calendar-day { min-width: 0; }
+.coverage-edit .calendar-day > p, .coverage-edit .calendar-day > label { margin-bottom: 0.55rem; }
 .coverage-list-scroll { min-width: 0; }
 .coverage-list-scroll table { min-width: 38rem; }
 .coverage-edit, .teacher-create-dialog { width: min(calc(100% - 2rem), 34rem); max-height: calc(100dvh - 2rem); color: inherit; }

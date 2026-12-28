@@ -515,9 +515,9 @@ function TermSections({ termId, onSessionExpired, onOpenTeachers }: SessionProps
           </div>
         </form>}
         {sections === null && !error && <p role="status">Şubeler yükleniyor…</p>}
-        {sections?.length === 0 && <p className="muted">Bu döneme henüz şube eklenmedi.</p>}
+        {sections?.length === 0 && <p className="muted">Başlamak için şube ekleyin veya şube ve derslerinizi Excel’den yükleyin.</p>}
       </section>
-      {selected && <div className="section-workspace">
+      {selected && <div className="section-workspace" id="section-lesson-workspace" tabIndex={-1}>
         <aside className="card section-sidebar" aria-label="Şube Listesi">
           <label>Sınıf Seviyesi
             <select value={activeGrade} disabled={pending} onChange={(event) => {
@@ -609,7 +609,17 @@ function TermSections({ termId, onSessionExpired, onOpenTeachers }: SessionProps
         </section>
         {sections.length > 0 && <div className="actions section-next">
           {lessonCountError && <p className="message error" role="alert">{lessonCountError}</p>}
-          {emptySections.length > 0 && <p className="muted">{emptySections.length} şubede ders tanımlanmamış. {emptySections.map((section) => section.name).join(', ')}.</p>}
+          {emptySections.length > 0 && <details className="section-missing-lessons">
+            <summary>{emptySections.length} Şubede Ders Eksik</summary>
+            <p className="muted">Derslerini girmek için bir şube seçin.</p>
+            <div className="actions">{emptySections.map((section) => (
+              <button className="secondary" key={section.id} type="button" disabled={pending} onClick={() => {
+                setGradeFilter('')
+                selectSection(section.id)
+                document.getElementById('section-lesson-workspace')?.focus()
+              }}>{section.name}</button>
+            ))}</div>
+          </details>}
           <button className="primary" type="button" disabled={pending} onClick={() => onOpenTeachers(termId)}>Öğretmenlere Git</button>
         </div>}
       </>}

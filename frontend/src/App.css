@@ -550,6 +550,13 @@ td .secondary { white-space: nowrap; }
 .calendar h1 { margin-bottom: 0; }
 .calendar-form, .calendar-slot { display: grid; gap: 0.75rem; align-items: end; }
 .calendar-form { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
+.calendar-section-setup { grid-column: 1 / -1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
+.calendar-section-setup > label { min-width: 0; max-width: 28rem; }
+.calendar-section-setup select { min-width: 0; width: 100%; }
+.calendar-section-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: 0.6rem; max-width: 31rem; }
+.section-missing-lessons { width: 100%; }
+.section-missing-lessons summary { cursor: pointer; font-weight: 650; }
+.section-missing-lessons p { margin: 0.4rem 0; }
 .calendar-slot { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; margin-bottom: 0.85rem; }
 .calendar-controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
 .calendar-controls label { flex: 1 1 13rem; max-width: 25rem; min-width: 0; }

@@ -1,5 +1,12 @@
 # Güncellemeler
 
+## 4. Aşama — Okul takvimi ve şube kurulumu · 0.15
+
+- Yeni dönem açarken hazır A–F şubeleri kullanılabilir, sınıf seviyesine göre şube sayısı girilebilir veya şubesiz başlanabilir.
+- Şubeler Ve Dersler ekranında dersleri eksik olan şubeler açılır bir listede gösterilir. Şube seçildiğinde ders düzenleyicisi açılır.
+
+**Kontrol** — 21 backend testi geçti. Özelleştirilmiş dönem oluşturma, saatleri onaylama ve eksik şubenin derslerine geçme tarayıcıda denendi. Yeni form beş ekran genişliğinde kontrol edildi.
+
 ## 3. Aşama — İlk kullanım ve ana ekran · 0.14
 
 - Ana ekran gerçek okul kayıtlarından beş kurulum adımının durumunu gösterir. İlk eksik adım öne çıkar ve ilgili ekranı açar.

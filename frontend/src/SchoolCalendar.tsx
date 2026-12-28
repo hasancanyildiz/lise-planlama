@@ -6,6 +6,9 @@ import { formatSchoolDate, weekdays as days } from './calendarData'
 import type { LessonSlotInput as Slot, Term } from './calendarData'
 
 type DraftSlot = Slot & { key: string }
+const grades = [9, 10, 11, 12] as const
+type SectionCounts = Record<`grade_${typeof grades[number]}`, number>
+type TermInput = Omit<Term, 'id'> & { section_counts?: SectionCounts }
 
 function toDraft(slots: Slot[]): DraftSlot[] {
   return slots.map((slot) => ({ ...slot, key: slot.weekday + '-' + slot.period_number }))
@@ -22,18 +25,29 @@ function copyTargets(weekday: number) {
 function TermForm({ term, busy, onSave, onChange, onCancel }: {
   term?: Term
   busy: boolean
-  onSave: (data: Omit<Term, 'id'>) => Promise<void>
+  onSave: (data: TermInput) => Promise<void>
   onChange: () => void
   onCancel?: () => void
 }) {
+  const [sectionMode, setSectionMode] = useState('default')
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    void onSave({
+    const data: TermInput = {
       name: String(form.get('name') ?? '').trim(),
       start_date: String(form.get('start_date') ?? ''),
       end_date: String(form.get('end_date') ?? ''),
-    })
+    }
+    if (!term && sectionMode !== 'default') {
+      data.section_counts = {
+        grade_9: Number(form.get('grade_9')),
+        grade_10: Number(form.get('grade_10')),
+        grade_11: Number(form.get('grade_11')),
+        grade_12: Number(form.get('grade_12')),
+      }
+    }
+    void onSave(data)
   }
 
   return (
@@ -43,6 +57,24 @@ function TermForm({ term, busy, onSave, onChange, onCancel }: {
         <label>Dönem Adı<input name="name" defaultValue={term?.name} maxLength={100} required disabled={busy} /></label>
         <label>Başlangıç Tarihi<input name="start_date" type="date" defaultValue={term?.start_date} required disabled={busy} /></label>
         <label>Bitiş Tarihi<input name="end_date" type="date" defaultValue={term?.end_date} required disabled={busy} /></label>
+        {!term && <fieldset className="calendar-section-setup" disabled={busy}>
+          <legend>Başlangıç Şubeleri</legend>
+          <label>Şube Düzeni
+            <select value={sectionMode} onChange={(event) => setSectionMode(event.target.value)}>
+              <option value="default">Varsayılan · Her seviyede 6 şube (A–F)</option>
+              <option value="custom">Sınıf seviyesine göre şube sayısı gir</option>
+              <option value="empty">Şubesiz başla · Elle veya Excel’den ekle</option>
+            </select>
+          </label>
+          {sectionMode === 'custom' && <>
+            <p className="muted">Şubeler A’dan başlayarak oluşturulur. Kullanılmayan seviyelere 0 yazın.</p>
+            <div className="calendar-section-counts">
+              {grades.map((grade) => <label key={grade}>{grade}. Sınıf
+                <input type="number" name={`grade_${grade}`} defaultValue={0} min={0} max={26} required />
+              </label>)}
+            </div>
+          </>}
+        </fieldset>}
         <div className="calendar-footer actions">
           {onCancel && <button type="button" className="secondary" onClick={onCancel} disabled={busy}>Vazgeç</button>}
           <button className="primary" disabled={busy}>
@@ -280,7 +312,7 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
     setNotice('')
   }
 
-  async function saveTerm(data: Omit<Term, 'id'>) {
+  async function saveTerm(data: TermInput) {
     setPending('save')
     setError('')
     setNotice('')

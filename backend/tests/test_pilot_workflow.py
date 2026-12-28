@@ -613,6 +613,25 @@ class PilotWorkflowTest(unittest.TestCase):
         shared_plan = self.request(admin, "GET", f"{term_path}/timetable/teachers/{second}").json()
         self.assertEqual([(row["lesson_id"], row["slot_id"]) for row in shared_plan["placements"]], [(shared, shared_slot)])
 
+    def test_term_can_start_with_custom_sections_or_no_sections(self):
+        admin = self.admin()
+        terms_path = "/api/terms?use_default_lesson_slots=false"
+        data = {"name": "Şube Düzeni Testi", "start_date": MONDAY, "end_date": "2026-12-25"}
+        for counts, names in (
+            (None, {f"{grade}-{letter}" for grade in range(9, 13) for letter in "ABCDEF"}),
+            ({"grade_9": 2, "grade_10": 0, "grade_11": 1, "grade_12": 0}, {"9-A", "9-B", "11-A"}),
+            ({"grade_9": 0, "grade_10": 0, "grade_11": 0, "grade_12": 0}, set()),
+        ):
+            term = self.request(admin, "POST", terms_path, 201, json=data | {"section_counts": counts}).json()
+            term_path = f"/api/terms/{term['id']}"
+            sections = self.request(admin, "GET", f"{term_path}/sections").json()
+            self.assertEqual({section["name"] for section in sections}, names)
+            self.assertEqual(self.request(admin, "GET", f"{term_path}/lesson-slots").json(), [])
+            self.request(admin, "DELETE", term_path, 204)
+        self.request(admin, "POST", terms_path, 422, json=data | {
+            "section_counts": {"grade_9": 27, "grade_10": 0, "grade_11": 0, "grade_12": 0},
+        })
+
     def test_anonymous_cannot_access_school_data(self):
         anonymous = self.client()
         self.request(anonymous, "GET", "/health")

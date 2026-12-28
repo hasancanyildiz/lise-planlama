@@ -38,6 +38,17 @@ class TermRead(TermCreate):
     id: int
 
 
+class SectionCounts(BaseModel):
+    grade_9: int = Field(ge=0, le=26)
+    grade_10: int = Field(ge=0, le=26)
+    grade_11: int = Field(ge=0, le=26)
+    grade_12: int = Field(ge=0, le=26)
+
+
+class TermSetup(TermCreate):
+    section_counts: SectionCounts | None = None
+
+
 class SlotInput(BaseModel):
     weekday: int = Field(ge=1, le=7)
     period_number: int = Field(ge=1, le=2_147_483_647)
@@ -89,11 +100,16 @@ def list_terms(db: Database) -> list[TermRead]:
 
 
 @router.post("", status_code=201, dependencies=write_access)
-def create_term(data: TermCreate, db: Database, use_default_lesson_slots: bool = True) -> TermRead:
-    term = SchoolTerm(**term_values(data))
+def create_term(data: TermSetup, db: Database, use_default_lesson_slots: bool = True) -> TermRead:
+    term = SchoolTerm(**term_values(TermCreate(name=data.name, start_date=data.start_date, end_date=data.end_date)))
     db.add(term)
     db.flush()
-    db.add_all(Section(term_id=term.id, name=name) for name in DEFAULT_SECTION_NAMES)
+    names = DEFAULT_SECTION_NAMES
+    if data.section_counts is not None:
+        counts = data.section_counts.model_dump()
+        names = tuple(f"{grade}-{chr(ord('A') + index)}"
+                      for grade in range(9, 13) for index in range(counts[f"grade_{grade}"]))
+    db.add_all(Section(term_id=term.id, name=name) for name in names)
     db.add_all(DutyPlace(term_id=term.id, name=name, required_teachers=count)
                for name, count in DEFAULT_DUTY_PLACES)
     if use_default_lesson_slots:

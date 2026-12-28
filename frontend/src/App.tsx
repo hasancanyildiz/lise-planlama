@@ -8,6 +8,7 @@ import SchoolCalendar from './SchoolCalendar'
 import Sections from './Sections'
 import DutySettings from './DutySettings'
 import TeacherAvailability from './TeacherAvailability'
+import type { TeacherPlanningTab } from './TeacherAvailability'
 import TeacherAccountImport from './TeacherAccountImport'
 import StaffAccounts from './StaffAccounts'
 import TeacherProgram from './TeacherProgram'
@@ -424,6 +425,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   const importSection = useRef<HTMLDivElement>(null)
   const [teachers, setTeachers] = useState<Teacher[] | null>(null)
   const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password' | 'username'; teacher: Teacher } | null>(null)
+  const [planningTab, setPlanningTab] = useState<TeacherPlanningTab>('program')
   const [credentials, setCredentials] = useState<TeacherCredentials[] | null>(null)
   const [passwordAction, setPasswordAction] = useState<PasswordAction | null>(null)
   const [error, setError] = useState('')
@@ -600,8 +602,15 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
     }
   }
 
+  function openTeacherPlanning(teacher: Teacher, tab: TeacherPlanningTab) {
+    setNotice('')
+    setPlanningTab(tab)
+    setSelection({ mode: 'availability', teacher })
+  }
+
   if (selection?.mode === 'availability') {
-    return <TeacherAvailability key={selection.teacher.id} teacher={selection.teacher}
+    return <TeacherAvailability teacher={selection.teacher} teachers={teachers ?? []} initialTab={planningTab}
+      onSelectTeacher={(teacher) => setSelection({ mode: 'availability', teacher })}
       preferredTermId={preferredTermId} onTermChange={onTeacherTermChange} onDirtyChange={onTeacherDirtyChange}
       onTeacherUpdated={(teacher) => {
         setTeachers((previous) => previous?.map((item) => item.id === teacher.id ? teacher : item) ?? null)
@@ -690,8 +699,10 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                         <td>{teacher.is_deputy_principal ? 'Müdür Yardımcısı' : teacher.duty_exempt ? 'Muaf' : 'Dahil'}</td>
                         <td>
                           <div className="actions roster-row-actions">
-                            <button className="secondary" type="button" aria-label={teacher.full_name + ' programı ve uygunluğu'}
-                              onClick={() => { setNotice(''); setSelection({ mode: 'availability', teacher }) }}>Program Ve Uygunluk</button>
+                            <button className="secondary" type="button" aria-label={teacher.full_name + ' ders programı'}
+                              onClick={() => openTeacherPlanning(teacher, 'program')}>Ders Programı</button>
+                            <button className="secondary" type="button" aria-label={teacher.full_name + ' ders uygunluğu'}
+                              onClick={() => openTeacherPlanning(teacher, 'availability')}>Uygunluk</button>
                             <details className="roster-row-menu">
                               <summary aria-label={teacher.full_name + ' işlemleri'}>İşlemler</summary>
                               <button className="secondary" type="button" onClick={(event) => {
@@ -832,7 +843,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.15'
+const appVersion = '0.16'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [

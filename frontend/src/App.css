@@ -703,6 +703,12 @@ td .secondary { white-space: nowrap; }
 .teacher-availability-confirmed { color: #245646; background: #edf5ee; }
 .teacher-availability-changed, .teacher-availability-pending { color: #764800; background: #fff4dd; }
 .teacher-planning-panel[hidden] { display: none; }
+.teacher-planning-switch { align-items: end; min-width: 0; }
+.teacher-planning-switch label, .teacher-planning-switch select { min-width: 0; max-width: 100%; }
+@media (max-width: 48rem) {
+  .teacher-planning-switch label { flex-basis: 100%; }
+  .teacher-planning-switch button { flex: 1 1 8rem; }
+}
 .teacher-week-controls { align-items: end; }
 .teacher-week-controls label { flex: 1 1 8rem; }
 .teacher-day-view h3 { margin: 0 0 0.45rem; }

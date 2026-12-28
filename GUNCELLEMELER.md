@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 5. Aşama — Öğretmen programına ve uygunluğa hızlı erişim · 0.16
+
+- Öğretmen listesinden **Ders Programı** ve **Uygunluk** doğrudan ayrı düğmelerle açılabiliyor.
+- Planlama ekranında öğretmen seçilebilir veya önceki ve sonraki öğretmene geçilebilir. Seçili dönem ve sekme korunur.
+- Kaydedilmemiş uygunluk değişiklikleri varsa öğretmen değiştirmeden önce onay istenir.
+
+**Kontrol** — Tarayıcıda iki giriş düğmesi, öğretmen değiştirme, kaydedilmemiş düzenlemeyi koruma ve bırakma denendi. Beş ekran genişliğinde taşma görülmedi. Derleme ve lint geçti.
+
 ## 4. Aşama — Okul takvimi ve şube kurulumu · 0.15
 
 - Yeni dönem açarken hazır A–F şubeleri kullanılabilir, sınıf seviyesine göre şube sayısı girilebilir veya şubesiz başlanabilir.

@@ -1,5 +1,5 @@
 import WorkspaceHeading from './WorkspaceHeading'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage, HttpError, put } from './api'
 import type { Teacher } from './api'
 import { weekdays } from './calendarData'
@@ -12,13 +12,15 @@ type Preference = { lesson_slot_id: number; status: PreferenceStatus }
 type DayStatus = 'preferred' | 'required'
 type DayPreference = { weekday: number; status: DayStatus }
 type AvailabilityConfirmation = { confirmed: boolean }
-type AvailabilityState = 'loading' | 'unavailable' | 'changed' | 'pending' | 'confirmed'
+export type TeacherPlanningTab = 'availability' | 'program'
+type AvailabilityState = 'loading' | 'unavailable' | 'changed' | 'pending' | 'confirmed' | 'saving'
 const availabilityLabels: Record<AvailabilityState, string> = {
   loading: 'Uygunluk Yükleniyor',
   unavailable: 'Uygunluk Görüntülenemiyor',
   changed: 'Kaydedilmemiş Değişiklik Var',
   pending: 'Onay Bekliyor',
   confirmed: 'Onaylandı',
+  saving: 'Uygunluk Kaydediliyor',
 }
 
 function preferenceMap(preferences: Preference[]) {
@@ -69,7 +71,7 @@ function AvailabilityEditor({ teacherId, termId, onSessionExpired, onSaved, onSt
     return () => controller.abort()
   }, [path, dayPath, termPath, termId, onSessionExpired])
 
-  const state = loadError || slots?.length === 0 ? 'unavailable'
+  const state = pending ? 'saving' : loadError || slots?.length === 0 ? 'unavailable'
     : !slots ? 'loading' : changed ? 'changed' : confirmed ? 'confirmed' : 'pending'
 
   useEffect(() => {
@@ -191,8 +193,12 @@ function AvailabilityEditor({ teacherId, termId, onSessionExpired, onSaved, onSt
   )
 }
 
-export default function TeacherAvailability({ teacher, preferredTermId, onTermChange, onDirtyChange, onBack, onOpenCalendar, onTeacherUpdated, onSessionExpired }: {
+export default function TeacherAvailability({ teacher, teachers, initialTab, onSelectTeacher,
+  preferredTermId, onTermChange, onDirtyChange, onBack, onOpenCalendar, onTeacherUpdated, onSessionExpired }: {
   teacher: Teacher
+  teachers: Teacher[]
+  initialTab: TeacherPlanningTab
+  onSelectTeacher: (teacher: Teacher) => void
   preferredTermId: number | null
   onTermChange: (termId: number) => void
   onDirtyChange: (dirty: boolean) => void
@@ -204,9 +210,12 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
   const [terms, setTerms] = useState<Term[] | null>(null)
   const [termId, setTermId] = useState(preferredTermId)
   const [availabilityVersion, setAvailabilityVersion] = useState(0)
-  const [activeTab, setActiveTab] = useState<'availability' | 'program'>('program')
+  const [activeTab, setActiveTab] = useState(initialTab)
   const [availabilityState, setAvailabilityState] = useState<AvailabilityState>('loading')
   const [error, setError] = useState('')
+  const backButton = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => { backButton.current?.focus() }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -223,22 +232,34 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
     return () => controller.abort()
   }, [onSessionExpired])
 
-  const dirty = availabilityState === 'changed'
+  const saving = availabilityState === 'saving'
+  const dirty = availabilityState === 'changed' || saving
   useEffect(() => {
     onDirtyChange(dirty)
     return () => onDirtyChange(false)
   }, [dirty, onDirtyChange])
 
   function canLeave() {
-    return !dirty || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?')
+    return !saving && (!dirty || window.confirm('Kaydedilmemiş uygunluk değişiklikleri var. Devam etmek istiyor musunuz?'))
+  }
+
+  const teacherIndex = teachers.findIndex((item) => item.id === teacher.id)
+  const previous = teachers[teacherIndex - 1]
+  const next = teachers[teacherIndex + 1]
+
+  function switchTeacher(target: Teacher | undefined) {
+    if (!target || target.id === teacher.id || !canLeave()) return
+    setAvailabilityState('loading')
+    onSelectTeacher(target)
   }
 
   return (
-    <main className="workspace calendar">
-      <div><button className="secondary" type="button" onClick={() => { if (canLeave()) onBack() }}>← Öğretmenlere Dön</button></div>
+    <main className="workspace calendar ledger-workspace">
+      <div><button ref={backButton} className="secondary" type="button" disabled={saving}
+        onClick={() => { if (canLeave()) onBack() }}>Öğretmen Listesine Dön</button></div>
       <WorkspaceHeading title="Öğretmen Programı Ve Uygunluğu" description={`${teacher.full_name} · ${teacher.branch}`}>
         {!!terms?.length && <label>Dönem
-          <select value={termId ?? ''} onChange={(event) => {
+          <select value={termId ?? ''} disabled={saving} onChange={(event) => {
             if (!canLeave()) return
             const next = Number(event.target.value)
             setAvailabilityState('loading')
@@ -251,6 +272,20 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
         {termId !== null && <span className={'teacher-availability-state teacher-availability-' + availabilityState}
           role="status">{availabilityLabels[availabilityState]}</span>}
       </WorkspaceHeading>
+      {teachers.length > 1 && <div className="actions ledger-toolbar teacher-planning-switch">
+        <label>Öğretmen Seç
+          <select value={teacher.id} disabled={saving} onChange={(event) => {
+            const id = Number(event.target.value)
+            switchTeacher(teachers.find((item) => item.id === id))
+          }}>
+            {teachers.map((item) => <option key={item.id} value={item.id}>{item.full_name} · {item.branch}</option>)}
+          </select>
+        </label>
+        <button className="secondary" type="button" disabled={!previous || saving}
+          onClick={() => switchTeacher(previous)}>Önceki Öğretmen</button>
+        <button className="secondary" type="button" disabled={!next || saving}
+          onClick={() => switchTeacher(next)}>Sonraki Öğretmen</button>
+      </div>}
       {error ? <p className="message error" role="alert">{error}</p>
         : terms === null ? <p className="muted" role="status">Dönemler yükleniyor…</p>
         : terms.length === 0 ? <section className="card">
@@ -271,12 +306,12 @@ export default function TeacherAvailability({ teacher, preferredTermId, onTermCh
               <>
                 <section className="card section-lessons teacher-planning-panel" hidden={activeTab !== 'availability'}>
                   <h2>Haftalık Ders Uygunluğu</h2>
-                  <AvailabilityEditor key={termId} teacherId={teacher.id} termId={termId} onSessionExpired={onSessionExpired}
+                  <AvailabilityEditor key={teacher.id + '/' + termId} teacherId={teacher.id} termId={termId} onSessionExpired={onSessionExpired}
                     onStateChange={setAvailabilityState} onOpenCalendar={onOpenCalendar}
                     onSaved={() => setAvailabilityVersion((version) => version + 1)} />
                 </section>
                 <div hidden={activeTab !== 'program'}>
-                  <TeacherPlanning key={termId} teacher={teacher} termId={termId} availabilityVersion={availabilityVersion}
+                  <TeacherPlanning key={teacher.id + '/' + termId} teacher={teacher} termId={termId} availabilityVersion={availabilityVersion}
                     onTeacherUpdated={onTeacherUpdated} onSessionExpired={onSessionExpired} />
                 </div>
               </>

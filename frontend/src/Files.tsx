@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, downloadFile, errorMessage, HttpError, remove } from './api'
 import type { Teacher } from './api'
 import type { Term } from './calendarData'
+import { schoolToday } from './calendarData'
 
 type ExportVersion = { version: number; draft_revision: number; published_at: string }
 type TimetableVersion = ExportVersion & { has_coverages: boolean }
@@ -20,14 +21,14 @@ function ScheduleExports({ terms, onSessionExpired }: {
 }) {
   const [selectedTermId, setSelectedTermId] = useState('')
   const [kind, setKind] = useState<'duty' | 'timetable'>('duty')
-  const [fileFormat, setFileFormat] = useState<'xlsx' | 'docx'>('xlsx')
   const [view, setView] = useState<'school' | 'teacher' | 'section'>('school')
   const [targetId, setTargetId] = useState('')
   const [version, setVersion] = useState('')
   const [versions, setVersions] = useState<ExportVersions | null>(null)
   const [teachers, setTeachers] = useState<Teacher[]>([])
   const [sectionData, setSectionData] = useState<{ termId: number; rows: SectionOption[] } | null>(null)
-  const [pending, setPending] = useState(false)
+  const [pending, setPending] = useState<'xlsx' | 'docx' | null>(null)
+  const [versionAttempt, setVersionAttempt] = useState(0)
   const [deletingVersion, setDeletingVersion] = useState<number | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [historyNotice, setHistoryNotice] = useState('')
@@ -39,24 +40,29 @@ function ScheduleExports({ terms, onSessionExpired }: {
     else setError(errorMessage(cause))
   }, [onSessionExpired])
 
-  const termId = selectedTermId || String(terms[0]?.id ?? '')
+  const today = schoolToday()
+  const termId = selectedTermId || String((terms.find((term) => term.start_date <= today && today <= term.end_date)
+    ?? terms[0])?.id ?? '')
 
   useEffect(() => {
     if (!termId) return
     const controller = new AbortController()
-    void Promise.all([
-      api<ExportVersions>(`/api/terms/${termId}/exports/versions`, { signal: controller.signal }),
-      api<Teacher[]>('/api/teachers', { signal: controller.signal }),
-      api<SectionOption[]>(`/api/terms/${termId}/sections`, { signal: controller.signal }),
-    ]).then(([meta, teacherRows, sectionRows]) => {
-      setVersions(meta)
-      setTeachers(teacherRows)
-      setSectionData({ termId: Number(termId), rows: sectionRows })
-    }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) handleError(cause)
-    })
+    void api<ExportVersions>(`/api/terms/${termId}/exports/versions`, { signal: controller.signal })
+      .then(setVersions).catch((cause: unknown) => { if (!controller.signal.aborted) handleError(cause) })
     return () => controller.abort()
-  }, [handleError, termId])
+  }, [handleError, termId, versionAttempt])
+
+  useEffect(() => {
+    if (!termId || kind !== 'timetable' || view === 'school') return
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    const request = view === 'teacher'
+      ? api<Teacher[]>('/api/teachers', options).then(setTeachers)
+      : api<SectionOption[]>(`/api/terms/${termId}/sections`, options)
+        .then((rows) => setSectionData({ termId: Number(termId), rows }))
+    void request.catch((cause: unknown) => { if (!controller.signal.aborted) handleError(cause) })
+    return () => controller.abort()
+  }, [handleError, kind, termId, versionAttempt, view])
 
   const currentVersions = versions?.term_id === Number(termId) ? versions : null
   const availableVersions = (kind === 'duty' ? currentVersions?.duty : currentVersions?.timetable)
@@ -67,13 +73,16 @@ function ScheduleExports({ terms, onSessionExpired }: {
   const sections = sectionData?.termId === Number(termId) ? sectionData.rows : []
   const activeTimetableVersion = currentVersions?.timetable[0]?.version
 
-  async function downloadSchedule() {
+  const downloadDisabled = Boolean(pending || deletingVersion !== null || !selectedVersion
+    || (kind === 'timetable' && view !== 'school' && !targetId))
+
+  async function downloadSchedule(fileFormat: 'xlsx' | 'docx') {
     if (!termId || !selectedVersion) return
     if (kind === 'timetable' && view !== 'school' && !targetId) {
       setError('Programını indireceğiniz öğretmen veya şubeyi seçin.')
       return
     }
-    setPending(true)
+    setPending(fileFormat)
     setError('')
     setMessage('')
     const query = new URLSearchParams({ version: selectedVersion, format: fileFormat })
@@ -90,7 +99,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
     } catch (cause) {
       handleError(cause)
     } finally {
-      setPending(false)
+      setPending(null)
     }
   }
 
@@ -130,6 +139,8 @@ function ScheduleExports({ terms, onSessionExpired }: {
               setSelectedTermId(event.target.value)
               setVersion('')
               setTargetId('')
+              setError('')
+              setMessage('')
               setHistoryError('')
               setHistoryNotice('')
             }}>
@@ -140,6 +151,8 @@ function ScheduleExports({ terms, onSessionExpired }: {
             <select value={kind} onChange={(event) => {
               setKind(event.target.value as 'duty' | 'timetable')
               setVersion('')
+              setError('')
+              setMessage('')
             }}>
               <option value="duty">Nöbet</option>
               <option value="timetable">Ders programı</option>
@@ -168,28 +181,29 @@ function ScheduleExports({ terms, onSessionExpired }: {
           </label>}
           <label>Yayımlanmış sürüm
             <select value={selectedVersion} onChange={(event) => setVersion(event.target.value)} disabled={!availableVersions.length}>
-              {availableVersions.length === 0 && <option value="">Yayımlanmış sürüm yok</option>}
+              {availableVersions.length === 0 && <option value="">
+                {currentVersions ? 'Yayımlanmış sürüm yok' : error ? 'Sürümler yüklenemedi' : 'Sürümler yükleniyor…'}
+              </option>}
               {availableVersions.map((item) => <option key={item.version} value={item.version}>
                 Sürüm {item.version} · {versionDate.format(new Date(item.published_at))}
               </option>)}
-            </select>
-          </label>
-          <label>Dosya Biçimi
-            <select value={fileFormat} onChange={(event) => setFileFormat(event.target.value as 'xlsx' | 'docx')}>
-              <option value="xlsx">Excel (.xlsx)</option>
-              <option value="docx">Word (.docx)</option>
             </select>
           </label>
         </div>
         {error && <p className="message error" role="alert">{error}</p>}
         {message && <p className="message success" role="status">{message}</p>}
         <div className="actions file-download-actions ledger-file-actions">
-        <button className="primary" type="button" onClick={() => void downloadSchedule()}
-          aria-describedby={currentVersions && !availableVersions.length ? 'file-download-unavailable' : undefined}
-          disabled={pending || deletingVersion !== null || !currentVersions || !availableVersions.length
-            || (kind === 'timetable' && view !== 'school' && !targetId)}>
-          {pending ? 'Dosya hazırlanıyor…' : fileFormat === 'xlsx' ? 'Excel’i İndir' : 'Word’ü İndir'}
+        <button className="primary" type="button" disabled={downloadDisabled} onClick={() => void downloadSchedule('xlsx')}>
+          {pending === 'xlsx' ? 'Excel hazırlanıyor…' : 'Excel’i İndir'}
         </button>
+        <button className="secondary" type="button" disabled={downloadDisabled} onClick={() => void downloadSchedule('docx')}>
+          {pending === 'docx' ? 'Word hazırlanıyor…' : 'Word’ü İndir'}
+        </button>
+        {!currentVersions && !error && <p className="muted" role="status">Yayımlanmış sürümler yükleniyor…</p>}
+        {error && <button className="secondary" type="button" onClick={() => {
+          setError('')
+          setVersionAttempt((value) => value + 1)
+        }}>Tekrar Dene</button>}
         {currentVersions && !availableVersions.length && <p className="muted" id="file-download-unavailable">
           Bu dönemde seçili çizelgenin yayımlanmış sürümü yok.
         </p>}
@@ -208,7 +222,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
                   <td>{versionDate.format(new Date(item.published_at))}</td>
                   <td>{live ? 'Yayında' : 'Eski Sürüm'}</td>
                   <td>{live ? '—' : item.has_coverages ? 'Bağlı boş ders kayıtları var' :
-                    <button type="button" className="secondary roster-danger" disabled={pending || deletingVersion !== null}
+                    <button type="button" className="secondary roster-danger" disabled={Boolean(pending) || deletingVersion !== null}
                       aria-label={`Sürüm ${item.version} kaydını sil`}
                       onClick={() => void deleteVersion(item)}>{deletingVersion === item.version ? 'Siliniyor…' : 'Sürümü Sil'}</button>}
                   </td>
@@ -223,7 +237,7 @@ function ScheduleExports({ terms, onSessionExpired }: {
 }
 
 export default function Files({ onSessionExpired }: { onSessionExpired: () => void }) {
-  const [terms, setTerms] = useState<Term[]>([])
+  const [terms, setTerms] = useState<Term[] | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -242,7 +256,8 @@ export default function Files({ onSessionExpired }: { onSessionExpired: () => vo
     <main className="workspace calendar ledger-workspace ledger-planning ledger-files" aria-labelledby="files-heading">
       <WorkspaceHeading title="Dosyalar" id="files-heading" />
       {error && <p className="message error" role="alert">{error}</p>}
-      <ScheduleExports terms={terms} onSessionExpired={onSessionExpired} />
+      {terms ? <ScheduleExports terms={terms} onSessionExpired={onSessionExpired} />
+        : !error && <p role="status">Okul dönemleri yükleniyor…</p>}
     </main>
   )
 }

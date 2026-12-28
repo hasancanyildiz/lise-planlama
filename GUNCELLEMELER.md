@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 10. Aşama — Dosyalar, idari personel ve rehber · 0.21
+
+- Ders ve nöbet çizelgeleri ayrı Excel ve Word düğmeleriyle indirilebiliyor. Dosyalar ekranı açıldığında devam eden dönem varsa seçili geliyor.
+- Personel listesinde ada veya kullanıcı adına göre arama ve erişim durumuna göre filtreleme var. Hesap işlemleri satırdaki menüden açılıyor ve ilgili forma gidiliyor.
+- Rehberde ilk kurulum, günlük kullanım ve dosyalar ile erişim bölümlerine hızlı geçiş var. Açıklamalar güncel ekranlarla eşleştirildi.
+
+**Kontrol** — Dört dosya indirme işlemi, personel filtreleri, form odağı ve rehber bağlantıları tarayıcıda denendi. Beş ekran genişliği, 21 backend testi, lint ve derleme geçti.
+
 ## 9. Aşama — Öğretmenin mobil programı · 0.20
 
 - Telefon ekranında seçili günün dersleri ve nöbeti birlikte gösteriliyor. Günler arasında düğmelerle veya tarih seçerek geçilebiliyor.

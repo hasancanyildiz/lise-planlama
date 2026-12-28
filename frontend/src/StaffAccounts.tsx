@@ -1,5 +1,5 @@
 import WorkspaceHeading from './WorkspaceHeading'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, errorMessage, HttpError, post, put, remove } from './api'
 import type { Account } from './api'
@@ -27,7 +27,18 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<'all' | 'active' | 'disabled'>('all')
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const formHeading = useRef<HTMLHeadingElement>(null)
   const path = '/api/staff-accounts'
+  const activeCount = accounts.filter((account) => !account.disabled_at).length
+  const query = search.trim().toLocaleLowerCase('tr')
+  const visible = accounts.filter((account) =>
+    (status === 'all' || (status === 'disabled') === Boolean(account.disabled_at))
+    && (account.display_name.toLocaleLowerCase('tr').includes(query)
+      || account.username.toLocaleLowerCase('tr').includes(query)))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -36,10 +47,14 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
       .catch((failure: unknown) => {
         if (controller.signal.aborted) return
         if (failure instanceof HttpError && failure.status === 401) onSessionExpired()
-        else setError(errorMessage(failure))
+        else setLoadError(errorMessage(failure))
       }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
-  }, [onSessionExpired])
+  }, [attempt, onSessionExpired])
+
+  useEffect(() => {
+    if (showForm) formHeading.current?.focus()
+  }, [showForm, action])
 
   function choose(next: Action) {
     setAction(next)
@@ -117,7 +132,7 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
         <button type="button" className="secondary" disabled={pending} aria-expanded={showForm && action.kind === 'own-username'}
           onClick={() => choose({ kind: 'own-username' })}>Kendi Kullanıcı Adımı Değiştir</button>
       </WorkspaceHeading>
-      {error && <p className="message error" role="alert">{error}</p>}
+      {!showForm && error && <p className="message error" role="alert">{error}</p>}
       {notice && <p className="message success" role="status">{notice}</p>}
       {credentials && (
         <section className="card">
@@ -131,32 +146,51 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
       <div className={showForm ? 'staff-workspace staff-workspace-with-form' : 'staff-workspace'}>
       <section className="card section-lessons" aria-labelledby="staff-accounts-heading">
         <h2 id="staff-accounts-heading">Personel Hesapları</h2>
-        {loading ? <p role="status">Yükleniyor…</p> : accounts.length === 0 ? <p>Henüz idari personel hesabı yok.</p> : (
+        {loading ? <p role="status">Personel hesapları yükleniyor…</p> : loadError ? <div className="actions">
+          <p className="message error" role="alert">{loadError}</p>
+          <button className="secondary" type="button" onClick={() => {
+            setLoadError('')
+            setLoading(true)
+            setAttempt((value) => value + 1)
+          }}>Tekrar Dene</button>
+        </div> : accounts.length === 0 ? <p className="muted">Henüz idari personel hesabı yok.</p> : <>
+          <div className="actions ledger-toolbar staff-account-tools">
+            <label>Personel Ara<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+            <label>Erişim Durumu<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+              <option value="all">Tümü</option><option value="active">Etkin</option><option value="disabled">Erişimi kapalı</option>
+            </select></label>
+          </div>
+          <p className="muted" role="status">{visible.length}/{accounts.length} hesap gösteriliyor · {activeCount} etkin · {accounts.length - activeCount} erişimi kapalı</p>
+          {visible.length === 0 ? <p className="muted">Bu filtreye uyan hesap yok.</p> : (
           <div className="table-scroll ledger-table" role="region" aria-labelledby="staff-accounts-heading" tabIndex={0}><table>
             <thead><tr><th scope="col">Ad Soyad</th><th scope="col">Kullanıcı Adı</th><th scope="col">Durum</th><th scope="col">İşlemler</th></tr></thead>
-            <tbody>{accounts.map((account) => (
+            <tbody>{visible.map((account) => (
               <tr key={account.id}>
                 <th scope="row">{account.display_name}</th><td>{account.username}</td>
                 <td className={account.disabled_at ? 'muted' : 'ledger-active-status'}>{account.disabled_at ? 'Erişim kapalı' : 'Etkin'}</td>
-                <td><div className="actions">
-                  <button className="secondary" type="button" disabled={pending}
-                    onClick={() => choose({ kind: 'username', account })}>Kullanıcı Adını Değiştir</button>
+                <td><div className="actions staff-row-actions">
                   <button className="secondary" type="button" disabled={pending} onClick={() => choose({ kind: 'reset', account })}>
                     {account.disabled_at ? 'Yeniden etkinleştir' : 'Parolayı yenile'}
                   </button>
-                  {!account.disabled_at && <button className="secondary" type="button" disabled={pending}
-                    onClick={() => choose({ kind: 'disable', account })}>Erişimi kapat</button>}
-                  <button className="secondary roster-danger" type="button" disabled={pending}
-                    aria-label={account.display_name + ' hesabını sil'}
-                    onClick={() => choose({ kind: 'delete', account })}>Sil</button>
+                  <details className="roster-row-menu">
+                    <summary aria-label={account.display_name + ' hesap işlemleri'}>İşlemler</summary>
+                    <button className="secondary" type="button" disabled={pending}
+                      onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); choose({ kind: 'username', account }) }}>Kullanıcı Adını Değiştir</button>
+                    {!account.disabled_at && <button className="secondary" type="button" disabled={pending}
+                      onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); choose({ kind: 'disable', account }) }}>Erişimi Kapat</button>}
+                    <button className="secondary roster-danger" type="button" disabled={pending}
+                      aria-label={account.display_name + ' hesabını sil'}
+                      onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); choose({ kind: 'delete', account }) }}>Sil</button>
+                  </details>
                 </div></td>
               </tr>
             ))}</tbody>
           </table></div>
-        )}
+          )}
+        </>}
       </section>
       {showForm && <section className="card section-lessons" aria-labelledby="staff-form-heading">
-        <h2 id="staff-form-heading">{title}</h2>
+        <h2 id="staff-form-heading" ref={formHeading} tabIndex={-1}>{title}</h2>
         <form className="stack" key={'account' in action ? action.kind + action.account.id : action.kind}
           onSubmit={(event) => void update(event)}>
           {action.kind === 'create' ? <>
@@ -173,6 +207,7 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
             <input type="checkbox" name="confirmed" required />
             <span>Bu hesabın kalıcı olarak silinmesini onaylıyorum.</span>
           </label>}
+          {error && <p className="message error" role="alert">{error}</p>}
           <div className="actions roster-footer">
             <button className="secondary" type="button" disabled={pending} onClick={() => {
               setShowForm(false)

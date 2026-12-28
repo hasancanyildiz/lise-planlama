@@ -421,6 +421,12 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .management-shell .table-scroll tbody tr:hover { background: var(--hover); }
 .staff-workspace { display: grid; gap: 1rem; }
 .staff-workspace > section { min-width: 0; }
+.staff-account-tools { align-items: end; }
+.staff-account-tools > label { min-width: 0; }
+.staff-row-actions { align-items: start; }
+.staff-row-actions summary { color: var(--accent-strong); }
+.guide-index a { display: inline-flex; align-items: center; text-decoration: none; }
+.guide-group { scroll-margin-top: 1rem; }
 .file-download-actions, .calendar-day-toolbar, .calendar-footer, .coverage-list-tools { align-items: end; }
 .file-download-actions p, .calendar-day-toolbar p { align-self: center; }
 .coverage-list-tools label { width: min(100%, 15rem); }

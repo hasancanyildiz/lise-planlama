@@ -3,7 +3,7 @@ const steps = [
   {
     page: 'calendar',
     title: 'Okul Takvimi',
-    description: 'Dönem adını ve tarihlerini gir. Hazır 5 gün × 8 ders düzenini kontrol et. Okulun zil saatlerine göre düzenle ve kaydet.',
+    description: 'Dönemi oluştururken başlangıç şubelerini seç. Haftalık saatleri okulun zil saatlerine göre kontrol et ve kaydet.',
   },
   {
     page: 'sections',
@@ -18,17 +18,17 @@ const steps = [
   {
     page: 'timetable',
     title: 'Ders Programı',
-    description: 'Hazır programın varsa öğretmen programını Excel’den aktar ve önizlemeden sonra taslak olarak kaydet. Sıfırdan başlıyorsan Öğretmenler → Program Ve Uygunluk ekranında dersleri ata ve uygunluğu onayla. Ardından taslağı üret, öğretmen ve şube tablolarını kontrol et ve yayımla.',
+    description: 'Hazır öğretmen programını Excel’den taslağa aktarabilirsin. Sıfırdan başlıyorsan Öğretmenler ekranındaki Ders Programı düğmesinden dersleri ata, Uygunluk bölümünden saatleri onayla. Taslağı oluştur, çakışmaları kontrol et ve yayımla.',
   },
   {
     page: 'duty',
     title: 'Nöbet Ayarları',
-    description: 'Nöbet günlerini, saatlerini, yerlerini ve gereken öğretmen sayılarını kontrol et. Haftayı seç, tabloyu doldur veya Excel’den aktar. Taslağı kaydet ve haftayı yayımla.',
+    description: 'Nöbet günlerini, saatlerini, yerlerini ve gereken öğretmen sayılarını kontrol et. Haftayı seçip tabloyu elle, Excel’den veya önerilerle doldur. Taslağı kaydet ve haftayı yayımla.',
   },
   {
     page: 'vacant-lessons',
     title: 'Boş Dersler',
-    description: 'Günü seç, izinli öğretmenleri ekle ve Günün Görevlendirmeleri tablosundan her derse uygun bir nöbetçi ata. Günü Kaydet veya Günü Güncelle ile raporu kaydet. Ardından Excel ya da Word olarak indirebilirsin.',
+    description: 'Günü seç, izinli öğretmenleri ekle ve Günün Görevlendirmeleri bölümünden her dersin adaylarını incele. Ata Ve Sonrakine Geç ile bekleyen dersleri sırayla tamamla. Günün raporunu kaydedip Excel ya da Word olarak indir.',
   },
   {
     page: 'files',
@@ -51,23 +51,29 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
   const orderedSteps = pageOrder.flatMap((page) => steps.filter((step) => step.page === page))
   const setupSteps = steps.slice(0, 4)
   const initial = orderedSteps.filter((step) => setupSteps.includes(step))
-  const daily = orderedSteps.filter((step) => !setupSteps.includes(step))
+  const daily = orderedSteps.filter((step) => step.page === 'duty' || step.page === 'vacant-lessons')
+  const management = orderedSteps.filter((step) => step.page === 'files' || step.page === 'staff')
+  const groups = [
+    { id: 'guide-setup', title: 'İlk Kurulum', steps: initial },
+    { id: 'guide-daily', title: 'Günlük Kullanım', steps: daily },
+    { id: 'guide-management', title: 'Dosyalar Ve Erişim', steps: management },
+  ].filter((group) => group.steps.length)
   return (
     <main className="workspace calendar ledger-workspace ledger-guide" aria-labelledby="guide-heading">
       <WorkspaceHeading title="Kullanım Rehberi" id="guide-heading"
-        description="İlk kurulum için adımları sırayla takip et. Başlıklardan ilgili ekrana gidebilirsin." />
+        description="İlk kurulum adımlarını izle veya yapmak istediğin işlemin bölümüne git." />
       <section className="card section-lessons guide-intro">
         <h2>Lise Planlama Nedir?</h2>
         <p>Lise Planlama, okul idaresinin ders programını, nöbet çizelgesini ve boş ders görevlendirmelerini
           tek yerden yönetmesini sağlar. İdare çizelgeleri hazırlayıp yayımlar, öğretmenler kendi ders ve nöbet
           programlarını hesaplarından görüntüler. Yayımlanan çizelgeler Excel veya Word olarak indirilebilir.</p>
       </section>
-      {[
-        { title: 'İlk Kurulum', steps: initial, start: 1 },
-        { title: 'Günlük Kullanım', steps: daily, start: initial.length + 1 },
-      ].map((group) => <section className="card guide-group" key={group.title}>
-        <h2>{group.title}</h2>
-        <ol className="guide-steps" start={group.start}>
+      <nav className="actions guide-index" aria-label="Rehber Bölümleri">
+        {groups.map((group) => <a className="secondary" key={group.id} href={`#${group.id}`}>{group.title}</a>)}
+      </nav>
+      {groups.map((group) => <section className="card guide-group" key={group.id} id={group.id} aria-labelledby={`${group.id}-title`}>
+        <h2 id={`${group.id}-title`}>{group.title}</h2>
+        <ol className="guide-steps">
           {group.steps.map(({ page, title, description }) => (
             <li key={page}>
               <h3><button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button></h3>

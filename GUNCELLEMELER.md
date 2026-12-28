@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 2. Aşama — Ortak tasarım düzeni
+
+- Formlarda önce **Vazgeç**, ardından kaydetme veya onay düğmesi yer alıyor. Silme ve kaldırma işlemleri kırmızıyla ayrılıyor.
+- Başlıklar, açıklamalar, düğmeler ve form alanlarının boyutları ve aralıkları uyumlu hâle getirildi.
+- Başarı, hata ve işlem bekleyen kayıtların uyarıları farklı renklerle gösteriliyor.
+
+**Kontrol** — Derleme ve kod denetimi geçti. Yönetici ve öğretmen ekranları beş genişlikte kontrol edildi. Dört yeni kayıt formunda vazgeçme işlemi denendi.
+
 ## 1. Aşama — Mobil görünüm ve hata düzeltmeleri
 
 - Nöbet tabloları telefonda sayfayı genişletmeden kendi içinde kaydırılabiliyor.

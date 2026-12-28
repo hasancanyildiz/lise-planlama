@@ -189,7 +189,7 @@ function WeeklySchedule({ termId, busy, onBusy, onDirty, onError, onOpenSections
                   onChange={(event) => updateSlot(slot.key, { start_time: event.target.value })} required /></label>
                 <label>Bitiş<input type="time" value={slot.end_time}
                   onChange={(event) => updateSlot(slot.key, { end_time: event.target.value })} required /></label>
-                <button type="button" className="secondary"
+                <button type="button" className="secondary roster-danger"
                   aria-label={slot.period_number + '. dersi kaldır'}
                   onClick={() => change(slots.filter((item) => item.key !== slot.key))}>Kaldır</button>
               </div>
@@ -361,7 +361,7 @@ export default function SchoolCalendar({ onSessionExpired, preferredTermId, onOp
             if (discardConfirmed(formDirty)) onOpenSections(term.id)
           }} />
         <div className="calendar-delete">
-          <button className="secondary" type="button" disabled={busy} onClick={() => void deleteSelectedTerm()}>
+          <button className="secondary roster-danger" type="button" disabled={busy} onClick={() => void deleteSelectedTerm()}>
             {pending === 'delete' ? 'Siliniyor…' : 'Dönemi Sil'}
           </button>
         </div>

@@ -735,7 +735,7 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
                 <small>{cell.teachers.length}/{cell.required_teachers} öğretmen</small>
                 <ul className="duty-assignments">{cell.teachers.map((person, index) => <li key={person.id + '/' + index}>
                   <span>{person.full_name}</span>
-                  <button type="button" className="text-button" disabled={pending}
+                  <button type="button" className="text-button roster-danger" disabled={pending}
                     aria-label={person.full_name + ' nöbetini kaldır'}
                     onClick={() => updatePost(day.date, id, (post) => ({
                       ...post, teachers: post.teachers.filter((_, i) => i !== index),
@@ -749,8 +749,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
           </tbody>
         </table>
       </div>
-      {countsChanged && <p className="muted">Nöbet yeri sayıları değişti. Devam etmek için güncel ayarları bu haftaya uygulayın.</p>}
-      {mismatchedCells.length > 0 && <p className="muted" id="duty-count-help">
+      {countsChanged && <p className="message warning" role="status">Nöbet yeri sayıları değişti. Devam etmek için güncel ayarları bu haftaya uygulayın.</p>}
+      {mismatchedCells.length > 0 && <p className="message warning" role="status" id="duty-count-help">
         Kaydetmek ve yayımlamak için her hücrede gereken öğretmen sayısını tamamlayın.
       </p>}
       {mismatchedCells.length > 0 && <details className="roster-disclosure">
@@ -869,9 +869,9 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
                     {label}{active ? '' : ' (Kapalı)'}
                   </label>
                 })}
-                <div className="actions">
-                  <button className="primary" disabled={totalsPending}>Günleri Kaydet</button>
+                <div className="actions roster-footer">
                   <button type="button" className="secondary" disabled={totalsPending} onClick={() => setEditingDays(null)}>Vazgeç</button>
+                  <button className="primary" disabled={totalsPending}>Günleri Kaydet</button>
                 </div>
               </form>
               : <div className="duty-day-editor">
@@ -912,8 +912,8 @@ export default function WeeklyDutyPlanner({ term, dutyDays, dutyPlaces, settings
               <input type="number" min={0} max={2147483647} step={1} required value={editing.value} disabled={totalsPending}
                 onChange={(event) => setEditingTotal({ ...editing, value: event.target.value })} />
             </label>
-            <button className="primary" disabled={totalsPending}>Kaydet</button>
             <button className="secondary" type="button" disabled={totalsPending} onClick={() => setEditingTotal(null)}>Vazgeç</button>
+            <button className="primary" disabled={totalsPending}>Kaydet</button>
             {(place?.adjustment ?? item.adjustment) !== 0 && <button className="text-button" type="button" disabled={totalsPending}
               onClick={() => void saveDutyTotal(item, null, place)}>Düzeltmeyi Kaldır</button>}
           </form> : <button className="secondary" type="button" disabled={totalsPending}

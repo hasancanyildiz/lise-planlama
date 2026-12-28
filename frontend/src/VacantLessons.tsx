@@ -289,7 +289,7 @@ function CoverageEditDialog({ record, path, pending, onAssign, onClose, onSessio
         path={path + '/duty-candidates' + (reassign ? '?reassign=true' : '')}
         headingId="coverage-edit-candidates-heading" reassign={reassign} pending={pending}
         onAssign={onAssign} onSessionExpired={onSessionExpired} />
-      <div><button className="secondary" type="button" disabled={pending} onClick={onClose}>Vazgeç</button></div>
+      <div className="actions roster-footer"><button className="secondary" type="button" disabled={pending} onClick={onClose}>Vazgeç</button></div>
     </dialog>
   )
 }
@@ -459,7 +459,7 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
                       }}>{row.status === 'assigned' ? 'Öğretmeni değiştir' : 'Öğretmen ata'}</button>
                       <button className="secondary" type="button" disabled={pending} onClick={() => void cancel(row)}>Kaydı iptal et</button>
                     </div>}
-                    <button className="text-button" type="button" disabled={pending}
+                    <button className="text-button roster-danger" type="button" disabled={pending}
                       aria-label={row.section_name + ' · ' + row.lesson_name + ' kaydını sil'}
                       onClick={() => deleteRecord(row)}>Sil</button>
                     {row.status === 'assigned' && (
@@ -659,7 +659,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
       <p className="muted">Kaydedilen rapor Excel ve Word çıktılarında ve öğretmen toplamlarında kullanılır.</p>
       {!day && !error && <p role="status">Günlük rapor yükleniyor…</p>}
       {day && !day.has_lessons && !saved && <p className="muted">Raporu kaydetmek için önce güne boş ders ekleyin.</p>}
-      {day?.needs_update && <p className="message" role="status">Rapor güncelleme bekliyor. Excel ve Word son kaydedilen raporu indirir.</p>}
+      {day?.needs_update && <p className="message warning" role="status">Rapor güncelleme bekliyor. Excel ve Word son kaydedilen raporu indirir.</p>}
       {saved && <p className="muted">Son kayıt {reportTime.format(new Date(saved.saved_at))} · {saved.lesson_count} ders</p>}
       <form onSubmit={(event) => void save(event)}>
         <div className="vacant-lesson-fields">

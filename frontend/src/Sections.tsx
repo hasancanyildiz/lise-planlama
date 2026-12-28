@@ -208,7 +208,7 @@ function LessonEditor({ section, sources, onSessionExpired, onLessonsChanged }: 
                           setEdited(lesson)
                           setShowLessonForm(true)
                         }}>Düzenle</button>
-                      <button className="secondary" type="button" disabled={pending}
+                      <button className="secondary roster-danger" type="button" disabled={pending}
                         aria-label={lesson.name + ' dersini kaldır'} onClick={() => void deleteLesson(lesson)}>Kaldır</button>
                     </div></td>
                   </tr>

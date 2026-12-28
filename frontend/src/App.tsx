@@ -166,9 +166,9 @@ function AdminPasswordDialog({ action, teacherCount, onConfirm, onCancel }: {
         <input name="admin_password" type="password" autoComplete="current-password" maxLength={128} disabled={pending} required />
       </label>
       {error && <p className="message error" role="alert">{error}</p>}
-      <div className="actions">
-        <button className="primary" disabled={pending}>{pending ? 'İşlem sürüyor…' : 'Onayla'}</button>
+      <div className="actions roster-footer">
         <button className="secondary" type="button" disabled={pending} onClick={onCancel}>Vazgeç</button>
+        <button className="primary" disabled={pending}>{pending ? 'İşlem sürüyor…' : 'Onayla'}</button>
       </div>
     </form>
   </dialog>
@@ -330,9 +330,9 @@ function TeacherUsernameForm({ teacher, onSaved, onCancel, onSessionExpired }: {
       <label>Yeni Kullanıcı Adı<input name="username" defaultValue={teacher.username ?? ''} minLength={3} maxLength={50} required /></label>
       <label>Kendi Yönetici Parolanız<input name="admin_password" type="password" autoComplete="current-password" maxLength={128} required /></label>
       {error && <p className="message error" role="alert">{error}</p>}
-      <div className="actions">
-        <button className="primary" type="submit" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Kullanıcı Adını Kaydet'}</button>
+      <div className="actions roster-footer">
         <button className="secondary" type="button" disabled={pending} onClick={onCancel}>Vazgeç</button>
+        <button className="primary" type="submit" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Kullanıcı Adını Kaydet'}</button>
       </div>
     </form>
   </section>
@@ -396,9 +396,9 @@ function TeacherEditForm({ teacher, onSaved, onCancel }: {
           </select>
         </label>
         {error && <p className="message error" role="alert">{error}</p>}
-        <div className="actions">
-          <button className="primary" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button>
+        <div className="actions roster-footer">
           <button className="secondary" type="button" onClick={onCancel} disabled={pending}>Vazgeç</button>
+          <button className="primary" disabled={pending}>{pending ? 'Kaydediliyor…' : 'Değişiklikleri kaydet'}</button>
         </div>
       </form>
     </section>

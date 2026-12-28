@@ -70,7 +70,7 @@ label small, label .muted { font-weight: 400; }
 .checkbox-label input { min-height: auto; width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
 
 input {
-  min-height: 2.75rem;
+  min-height: var(--control-height);
   min-width: 0;
   padding: 0.55rem 0.7rem;
   color: inherit;
@@ -80,7 +80,7 @@ input {
 }
 
 :where(select) {
-  min-height: 2.75rem;
+  min-height: var(--control-height);
   max-width: 100%;
   padding: 0.4rem 0.55rem;
   color: inherit;
@@ -93,12 +93,15 @@ button {
   cursor: pointer;
   font-weight: 650;
 }
-button:disabled { cursor: wait; opacity: 0.65; }
+button:disabled { cursor: not-allowed; opacity: 0.65; }
 
 .primary, .secondary {
   border-radius: var(--radius-control);
-  min-height: 2.75rem;
-  padding: 0.45rem 0.85rem;
+  min-height: var(--control-height);
+  max-width: 100%;
+  line-height: 1.3;
+  padding: 0.5rem 0.85rem;
+  overflow-wrap: anywhere;
 }
 
 .primary { color: #fff; background: var(--accent); border: 1px solid transparent; }
@@ -106,16 +109,23 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .secondary { color: var(--accent-strong); background: var(--surface); border: 1px solid var(--control-line); }
 .secondary:hover:not(:disabled) { background: var(--accent-soft); }
 .text-button { color: var(--accent); border: 0; background: transparent; padding: 0; text-decoration: underline; }
-.actions { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 .guide-steps { display: grid; gap: 0.9rem; padding-inline-start: 1.5rem; }
 .guide-steps li::marker { color: #245646; font-weight: 700; }
 .guide-steps h3 { font-size: 1.05rem; margin: 0 0 0.25rem; }
 .guide-steps p { margin: 0; max-width: 72ch; }
 
-.message { border-radius: 0.6rem; padding: 0.7rem 0.85rem; }
-.error { color: #8b241d; background: #fff0ec; }
-.success { color: #215041; background: #e0f1e6; margin-bottom: 1rem; }
+.message {
+  border-radius: var(--radius-control);
+  padding: 0.65rem 0.85rem;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.message:is(.error, .success, .warning) { border-inline-start: 3px solid currentColor; }
+.error { color: var(--danger); background: var(--danger-soft); }
+.success, .ui-status.ui-status-success { color: var(--success); background: var(--success-soft); }
+.warning, .ui-status.ui-status-warning { color: var(--warning); background: var(--warning-soft); }
 .startup-error { margin-top: 1rem; }
 .muted { color: var(--muted); }
 .roster-loading { background: var(--accent-soft); color: var(--accent-strong); margin-top: 0.75rem; }
@@ -191,8 +201,6 @@ button:disabled { cursor: wait; opacity: 0.65; }
   font-size: 0.84rem;
   font-weight: 650;
 }
-.ui-status-warning { background: #fff1d9; color: #774700; }
-.ui-status-success { background: #e2f2e8; color: #215041; }
 
 .topbar {
   display: flex;
@@ -207,7 +215,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .brand { font-weight: 800; font-size: 1.15rem; letter-spacing: -0.035em; }
 .topbar-account { display: flex; align-items: center; flex-wrap: wrap; gap: 0.8rem; overflow-wrap: anywhere; }
 .workspace { padding-block: 2rem 3rem; flex: 1; }
-.workspace h1 { font-size: clamp(1.9rem, 5vw, 3rem); letter-spacing: -0.045em; margin-bottom: 1.25rem; }
+.workspace h1 { font-size: clamp(1.65rem, 3vw, 2rem); letter-spacing: -0.025em; margin-bottom: 1.25rem; }
 
 .management-shell {
   --sidebar-width: 15rem;
@@ -360,7 +368,7 @@ button:disabled { cursor: wait; opacity: 0.65; }
   margin-bottom: 0.3rem;
 }
 .workspace-heading h1, .duty-schedule-heading h2 { margin: 0; }
-.workspace-heading p { margin-top: 0.35rem; }
+.workspace-heading p { margin-top: 0.35rem; max-width: 60ch; line-height: 1.45; }
 .workspace-heading-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 0.55rem; min-width: 0; }
 .workspace-heading-controls label { min-width: min(100%, 14rem); max-width: 100%; }
 .workspace-heading-controls select { min-width: 0; max-width: 100%; }
@@ -485,7 +493,8 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .roster-heading { align-items: center; justify-content: space-between; }
 .roster-tools { align-items: end; margin-block: 0.8rem; }
 .roster-tools label { flex: 1 1 15rem; min-width: 0; }
-.roster-footer { justify-content: flex-end; }
+.roster-footer { justify-content: flex-end; align-items: center; }
+.roster-footer > .roster-danger:first-child:not(:only-child) { margin-inline-end: auto; }
 .roster-row-actions { align-items: flex-start; }
 .roster-row-menu { margin: 0; }
 .roster-row-menu summary, .roster-disclosure > summary { cursor: pointer; font-weight: 650; }
@@ -496,7 +505,11 @@ button:disabled { cursor: wait; opacity: 0.65; }
 .duty-total-tools { align-items: end; }
 .duty-total-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; min-width: 12rem; margin: 0; }
 .duty-total-form input { width: 8rem; }
-.secondary.roster-danger { color: #9a322a; }
+.roster-danger { color: var(--danger); }
+.secondary.roster-danger { border-color: #dfb5b0; }
+.secondary.roster-danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.primary.roster-danger { color: white; background: var(--danger); }
+.primary.roster-danger:hover:not(:disabled) { background: #81211d; }
 .empty { padding-block: 1rem; }
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
@@ -512,7 +525,6 @@ td .secondary { white-space: nowrap; }
 
 .calendar { display: grid; gap: 1rem; align-content: start; }
 .calendar h1 { margin-bottom: 0; }
-.calendar select { font: inherit; padding: 0.55rem; color: inherit; background: white; border: 1px solid #aebfb8; border-radius: 0.55rem; }
 .calendar-form, .calendar-slot { display: grid; gap: 0.75rem; align-items: end; }
 .calendar-form { grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); }
 .calendar-slot { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; margin-bottom: 0.85rem; }
@@ -531,28 +543,20 @@ td .secondary { white-space: nowrap; }
 .calendar-targets label { display: inline-flex; align-items: center; gap: 0.35rem; }
 .calendar-targets input { width: auto; margin: 0; }
 .calendar-delete { padding-top: 0.85rem; border-top: 1px solid var(--line); }
-.calendar-delete .secondary { color: #9a322a; }
 
 .ledger-workspace > .workspace-heading {
-  padding-bottom: 1rem;
+  padding-bottom: 0.8rem;
   border-bottom: 1px solid var(--line);
+  margin-bottom: 0;
 }
-.ledger-workspace > .workspace-heading h1 {
-  font-size: clamp(1.65rem, 3vw, 2rem);
-  letter-spacing: -0.025em;
-}
-.ledger-workspace > .workspace-heading p { max-width: 56ch; }
 .ledger-workspace .card {
   padding: clamp(0.875rem, 2vw, 1.25rem);
   border-radius: 0.5rem;
   box-shadow: none;
 }
-.ledger-workspace .card h2 { font-size: 1.15rem; }
-.ledger-workspace select {
-  border-color: var(--control-line);
-  border-radius: var(--radius-control);
-  min-height: 2.65rem;
-}
+.workspace .card h2 { font-size: 1.15rem; line-height: 1.3; }
+:where(.workspace, dialog) h3 { font-size: 1rem; line-height: 1.35; margin-block: 0 0.5rem; }
+.section-lessons > h3 { margin: 0; }
 .ledger-workspace .ledger-toolbar {
   padding: 0.75rem;
   background: var(--canvas);
@@ -570,7 +574,9 @@ td .secondary { white-space: nowrap; }
 .ledger-table :is(th, td) { padding: 0.55rem 0.65rem; }
 .ledger-table .ledger-number { font-variant-numeric: tabular-nums; }
 .ledger-table .actions { gap: 0.35rem; }
-.ledger-table .secondary { min-height: 2.5rem; }
+@media (pointer: fine) and (min-width: 48rem) {
+  .ledger-table .secondary { min-height: 2.5rem; padding: 0.4rem 0.7rem; }
+}
 .ledger-table .ledger-active-status { color: var(--accent-strong); font-weight: 650; }
 .ledger-workspace :is(.roster-disclosure, .calendar-copy) > summary:focus-visible {
   outline: 2px solid var(--accent);
@@ -809,6 +815,10 @@ td .secondary { white-space: nowrap; }
 
 @media (max-width: 48rem) {
   .calendar-slot, .lesson-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-heading { gap: 0.65rem; }
+  .workspace-heading-controls { width: 100%; }
+  .workspace-heading-controls label { flex: 1 1 12rem; }
+  .roster-footer > :is(.primary, .secondary), .calendar-footer > button { flex: 1 1 auto; }
   .calendar-form { grid-template-columns: minmax(0, 1fr); }
   .section-copy { grid-template-columns: 1fr; justify-content: stretch; }
   .section-workspace, .section-lesson-form, .section-template-options { grid-template-columns: minmax(0, 1fr); }

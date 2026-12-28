@@ -276,7 +276,7 @@ function DutyPlaces({ path, initialPlaces, teachers, onSessionExpired, onSaved }
                     <button className="secondary" type="button" disabled={pending}
                       aria-label={place.name + ' nöbet yerini düzenle'}
                       onClick={() => { setNotice(''); setError(''); setEditing(place); setShowForm(true) }}>Düzenle</button>
-                    <button className="secondary" type="button" disabled={pending}
+                    <button className="secondary roster-danger" type="button" disabled={pending}
                       aria-label={place.name + ' nöbet yerini sil'}
                       onClick={() => void deletePlace(place)}>Sil</button>
                   </div></td>

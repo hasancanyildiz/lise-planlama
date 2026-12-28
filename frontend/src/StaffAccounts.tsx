@@ -174,11 +174,11 @@ export default function StaffAccounts({ adminUsername, onAccountUpdated, onSessi
             <span>Bu hesabın kalıcı olarak silinmesini onaylıyorum.</span>
           </label>}
           <div className="actions roster-footer">
-            <button className="primary" type="submit" disabled={pending}>{pending ? 'İşleniyor…' : title}</button>
             <button className="secondary" type="button" disabled={pending} onClick={() => {
               setShowForm(false)
               setError('')
             }}>Vazgeç</button>
+            <button className={action.kind === 'delete' ? 'primary roster-danger' : 'primary'} type="submit" disabled={pending}>{pending ? 'İşleniyor…' : title}</button>
           </div>
         </form>
       </section>}

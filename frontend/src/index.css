@@ -12,6 +12,13 @@
   --accent-soft: #edf2ff;
   --hover: #f5f8ff;
   --radius-control: 0.375rem;
+  --control-height: 2.75rem;
+  --danger: #a12b25;
+  --danger-soft: #fff3f1;
+  --success: #19543c;
+  --success-soft: #edf8f1;
+  --warning: #754500;
+  --warning-soft: #fff6e4;
   color: var(--ink);
   background: var(--canvas);
   font-synthesis: none;

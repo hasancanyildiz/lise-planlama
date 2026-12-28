@@ -210,9 +210,9 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
           </label>
         </div>
         <small className="muted">Boş bıraktığınız alan için değer tanımlanmaz. 0 sınırı ders atamayı engeller.</small>
-        <div className="actions">
-          <button type="submit" className="primary" disabled={pending}>Hedef Ve Sınırı Kaydet</button>
+        <div className="actions roster-footer">
           <button type="button" className="secondary" disabled={pending} onClick={() => setEditingWorkload(false)}>Vazgeç</button>
+          <button type="submit" className="primary" disabled={pending}>Hedef Ve Sınırı Kaydet</button>
         </div>
       </form>}
       {!view ? (!error && <p role="status">Program yükleniyor…</p>) : <>
@@ -226,7 +226,7 @@ export default function TeacherPlanning({ teacher, termId, availabilityVersion, 
               <span>{lesson.section_name} · {lesson.name} · {lesson.placed_hours}/{lesson.weekly_hours} saat
                 {lesson.teacher_ids.length > 1 ? ' · Ortak ders' : ''}</span>
               <div>
-                <button type="button" className="text-button" disabled={pending || lesson.placed_hours > 0}
+                <button type="button" className="text-button roster-danger" disabled={pending || lesson.placed_hours > 0}
                   aria-label={lesson.section_name + ' ' + lesson.name + ' atamasını kaldır'}
                   onClick={() => changeAssignment(lesson, true)}>Atamayı Kaldır</button>
                 {lesson.placed_hours > 0 && <small className="muted teacher-assignment-hint">Önce yerleştirilen saatleri kaldırın.</small>}

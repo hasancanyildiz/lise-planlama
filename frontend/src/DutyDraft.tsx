@@ -137,12 +137,12 @@ export function WeekTable({ week, pending = false, teachers = [], allowReplaceme
                             </select>
                           </label>
                           {!candidates.length && !free.length && <small>Seçilebilecek başka öğretmen yok.</small>}
-                          <div className="actions">
+                          <div className="actions roster-footer">
+                            <button type="button" className="text-button" disabled={pending} onClick={() => setEditing(null)}>Vazgeç</button>
                             <button type="button" className="secondary" disabled={pending || (!selection && !freeSelection)}
                               onClick={() => onAssign(assignment, Number(selected), selection?.assignment)}>
                               {selection ? 'Takas et' : 'Ata'}
                             </button>
-                            <button type="button" className="text-button" disabled={pending} onClick={() => setEditing(null)}>Vazgeç</button>
                           </div>
                         </div>}
                       </li>

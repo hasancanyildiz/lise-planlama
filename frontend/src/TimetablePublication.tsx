@@ -64,13 +64,13 @@ export default function TimetablePublication({
       {latest && revision !== null && !current && <p className="muted">
         Bu taslağı yayımlayana kadar öğretmenler {latest.version}. sürümü görür.
       </p>}
-      {revision !== null && <div className="actions">
+      {revision !== null && <div className="actions roster-footer">
+        <button className="secondary roster-danger" type="button" disabled={deleteDisabled || publishing}
+          onClick={onDeleteDraft}>{deleting ? 'Taslak siliniyor…' : 'Taslağı Sil'}</button>
         <button className="primary" type="button" disabled={disabled || loading || publishing || current}
           onClick={() => void publish()}>
           {publishing ? 'Yayımlanıyor…' : current ? 'Bu taslak yayımlandı' : latest ? 'Yeni sürümü yayımla' : 'Ders programını yayımla'}
         </button>
-        <button className="secondary roster-danger" type="button" disabled={deleteDisabled || publishing}
-          onClick={onDeleteDraft}>{deleting ? 'Taslak siliniyor…' : 'Taslağı Sil'}</button>
       </div>}
       {revision === null && !latest && !loading && !error && <p className="muted">Yayımlanmış program yok.</p>}
       {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}

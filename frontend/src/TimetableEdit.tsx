@@ -95,11 +95,11 @@ export default function TimetableEdit({ source, slots, placements, pending, erro
           </label>
         )}
         {error && <p className="message error timetable-draft-error" role="alert">{error}</p>}
-        <div className="actions">
+        <div className="actions roster-footer">
+          <button type="button" className="secondary" disabled={pending} onClick={onClose}>Vazgeç</button>
           <button className="primary" disabled={pending || !destination}>
             {pending ? 'Kaydediliyor…' : operation === 'move' ? 'Dersi taşı' : 'Dersleri takas et'}
           </button>
-          <button type="button" className="secondary" disabled={pending} onClick={onClose}>Vazgeç</button>
         </div>
       </form>
     </dialog>

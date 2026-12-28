@@ -1,5 +1,13 @@
 # Güncellemeler
 
+## 9. Aşama — Öğretmenin mobil programı · 0.20
+
+- Telefon ekranında seçili günün dersleri ve nöbeti birlikte gösteriliyor. Günler arasında düğmelerle veya tarih seçerek geçilebiliyor.
+- Mümkünse devam eden dönem ve okulun saat dilimine göre bugünün programı açılıyor. Haftalık görünüme geçip günlük ekrana dönünce tarih korunuyor.
+- Haftalık ders tablosu ve kişisel nöbet çizelgesi **Haftalık** görünümde erişilebilir.
+
+**Kontrol** — İki örnek öğretmen hesabıyla günlük ve haftalık görünümler, tarih geçişi ve kişisel kayıtlar doğrulandı. Beş ekran genişliği, 21 backend testi, derleme ve lint geçti.
+
 ## 8. Aşama — Boş ders önerileri ve atama · 0.19
 
 - Uygun öğretmenler dönem toplamına, eşitlikte seçili tarihteki görevlendirme sayısına göre sıralanıyor. Atama ekranı bu iki sayıyı ve önerilen adayı gösteriyor.

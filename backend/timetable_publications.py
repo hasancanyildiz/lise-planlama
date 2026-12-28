@@ -1,11 +1,11 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from accounts import CurrentUser, Database, require_management, require_app_header
-from models import LessonCoverage, Teacher, TimetableDraft, TimetablePublication
+from models import LessonCoverage, SchoolTerm, Teacher, TimetableDraft, TimetablePublication
 from school_calendar import SlotRead, get_term
 from timetable_edits import StaleTimetable, current_schedule_placements, validate_timetable_placements
 from timetable_preflight import load_timetable_inputs
@@ -37,6 +37,8 @@ class PersonalLesson(BaseModel):
 class PersonalTimetable(BaseModel):
     term_id: int
     term_name: str
+    start_date: date
+    end_date: date
     version: int
     slots: list[SlotRead]
     placements: list[PersonalLesson]
@@ -134,13 +136,14 @@ def personal_timetables(user: CurrentUser, db: Database, response: Response) -> 
         ).group_by(TimetablePublication.term_id).subquery()
     )
     query = (
-        select(TimetablePublication)
+        select(TimetablePublication, SchoolTerm.start_date, SchoolTerm.end_date)
+        .join(SchoolTerm, SchoolTerm.id == TimetablePublication.term_id)
         .join(latest, (TimetablePublication.term_id == latest.c.term_id)
               & (TimetablePublication.version == latest.c.version))
         .order_by(TimetablePublication.published_at.desc(), TimetablePublication.term_id)
     )
     result = []
-    for published in db.scalars(query):
+    for published, start_date, end_date in db.execute(query):
         schedule = TimetableSchedule.model_validate(published.schedule)
         own = [
             PersonalLesson.model_validate(item)
@@ -149,6 +152,7 @@ def personal_timetables(user: CurrentUser, db: Database, response: Response) -> 
         if own:
             result.append(PersonalTimetable(
                 term_id=published.term_id, term_name=published.term_name, version=published.version,
+                start_date=start_date, end_date=end_date,
                 slots=schedule.slots, placements=own,
             ))
     return result

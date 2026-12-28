@@ -40,6 +40,8 @@ class PersonalDuty(BaseModel):
 class PersonalSchedule(BaseModel):
     term_id: int
     term_name: str
+    start_date: date
+    end_date: date
     version: int
     assignments: list[PersonalDuty]
     weekly_chart: list[DutyWeek] = Field(default_factory=list)
@@ -219,12 +221,13 @@ def personal_duty_schedules(user: CurrentUser, db: Database, response: Response)
         .group_by(DutyPublication.term_id).subquery()
     )
     query = (
-        select(DutyPublication).join(latest, and_(
+        select(DutyPublication, SchoolTerm.start_date, SchoolTerm.end_date)
+        .join(SchoolTerm, SchoolTerm.id == DutyPublication.term_id).join(latest, and_(
             DutyPublication.term_id == latest.c.term_id, DutyPublication.version == latest.c.version
         )).order_by(DutyPublication.published_at.desc())
     )
     result = []
-    for published in db.scalars(query):
+    for published, start_date, end_date in db.execute(query):
         schedule = DutySchedule.model_validate(published.schedule)
         assignments = [
             PersonalDuty(
@@ -246,6 +249,7 @@ def personal_duty_schedules(user: CurrentUser, db: Database, response: Response)
         if assignments:
             result.append(PersonalSchedule(
                 term_id=published.term_id, term_name=published.term_name,
+                start_date=start_date, end_date=end_date,
                 version=published.version, assignments=assignments,
                 weekly_chart=[personal_duty_week(week, teacher_id) for week in schedule.weeks] if show_chart else [],
                 duty_notes=schedule.duty_notes,

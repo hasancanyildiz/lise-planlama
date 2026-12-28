@@ -715,6 +715,22 @@ td .secondary { white-space: nowrap; }
   .teacher-planning-switch button { flex: 1 1 8rem; }
 }
 .teacher-week-controls { align-items: end; }
+.workspace .teacher-mobile-nav, .workspace .teacher-mobile-day { display: none; }
+.teacher-weekly-program { min-width: 0; display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 48rem) {
+  .workspace .teacher-mobile-nav { display: flex; }
+  .workspace .teacher-mobile-day { display: grid; }
+  .teacher-weekly-program[data-mobile-visible="false"] { display: none; }
+}
+.teacher-date-tools { align-items: end; }
+.teacher-date-tools label { flex-basis: 100%; justify-items: start; min-width: 0; }
+.teacher-date-tools input { max-width: 100%; }
+.teacher-date-tools button { flex: 1 1 auto; }
+.teacher-agenda h3 { margin: 0 0 0.35rem; }
+.teacher-agenda ul { list-style: none; margin: 0; padding: 0; }
+.teacher-agenda li { display: grid; grid-template-columns: minmax(5.5rem, auto) minmax(0, 1fr);
+  gap: 0.75rem; border-top: 1px solid var(--line); padding: 0.6rem 0; overflow-wrap: anywhere; }
+.teacher-agenda li small { display: block; color: var(--muted); }
 .teacher-week-controls label { flex: 1 1 8rem; }
 .teacher-day-view h3 { margin: 0 0 0.45rem; }
 .teacher-day-view ol { list-style: none; padding: 0; margin: 0.75rem 0 0; display: grid; gap: 0.5rem; }

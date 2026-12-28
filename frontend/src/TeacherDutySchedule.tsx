@@ -6,6 +6,8 @@ import type { DutyWeek } from './DutyDraft'
 export type PersonalDutySchedule = {
   term_id: number
   term_name: string
+  start_date: string
+  end_date: string
   version: number
   weekly_chart?: DutyWeek[]
   duty_notes?: string[]
@@ -17,13 +19,16 @@ export type PersonalDutySchedule = {
   }[]
 }
 
-export default function TeacherDutySchedule({ schedule, error }: {
+export default function TeacherDutySchedule({ schedule, error, focusDate }: {
   schedule: PersonalDutySchedule | undefined
   error: string
+  focusDate: string
 }) {
   const [selectedWeek, setSelectedWeek] = useState('')
   const charts = schedule?.weekly_chart ?? []
-  const chart = charts.find((week) => week.starts_on === selectedWeek) ?? charts.at(-1)
+  const chart = charts.find((week) => week.starts_on === selectedWeek)
+    ?? charts.find((week) => week.days.some((day) => day.date === focusDate))
+    ?? charts.at(-1)
   return (
     <section className="card section-lessons">
       <h2>Nöbetlerim</h2>

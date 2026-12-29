@@ -165,6 +165,7 @@ def require_management(user: CurrentUser) -> User:
 
 
 AdminUser = Annotated[User, Depends(require_admin)]
+ManagementUser = Annotated[User, Depends(require_management)]
 admin_access = [Depends(require_admin)]
 management_access = [Depends(require_management)]
 app_request = [Depends(require_app_header)]
@@ -445,7 +446,7 @@ def validate_target(target: int | None, limit: int | None) -> None:
         raise HTTPException(422, "Haftalık ders hedefi, haftalık üst sınırı aşamaz.")
 
 
-def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherView:
+def add_teacher_profile(data: NewTeacher, db: Session, *, reveal_password: bool = False) -> TeacherCredentials:
     limit = data.max_weekly_lessons if data.max_weekly_lessons is not None else DEFAULT_TEACHER_WEEKLY_LIMIT
     validate_target(data.target_weekly_lessons, limit)
     user, generated = provision_teacher_user(db, data)
@@ -461,19 +462,22 @@ def add_teacher_profile(data: NewTeacher, db: Session) -> TeacherView:
     )
     db.add(teacher)
     db.flush()
-    return teacher_view(teacher, user.username)
+    return credential_view(teacher, user.username, generated if reveal_password else None)
 
 
-@router.post("/teachers", status_code=201, dependencies=admin_access + app_request)
-def create_teacher(data: NewTeacher, db: Database, response: Response) -> TeacherView:
+@router.post("/teachers", status_code=201, dependencies=app_request)
+def create_teacher(data: NewTeacher, actor: ManagementUser, db: Database, response: Response) -> TeacherCredentials:
     response.headers["Cache-Control"] = "no-store"
-    result = add_teacher_profile(data, db)
+    result = add_teacher_profile(data, db, reveal_password=actor.role == "staff")
+    audit_auth_action(db, actor.id, "teacher_account_created", 1)
     db.commit()
     return result
 
 
-@router.post("/teachers/{teacher_id}/account", status_code=201, dependencies=admin_access + app_request)
-def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Database, response: Response) -> TeacherView:
+@router.post("/teachers/{teacher_id}/account", status_code=201, dependencies=app_request)
+def link_teacher_account(
+    teacher_id: int, data: TeacherAccountInput, actor: ManagementUser, db: Database, response: Response,
+) -> TeacherCredentials:
     teacher = db.get(Teacher, teacher_id, with_for_update=True)
     if teacher is None or teacher.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Öğretmen bulunamadı.")
@@ -483,8 +487,9 @@ def link_teacher_account(teacher_id: int, data: TeacherAccountInput, db: Databas
     user, generated = provision_teacher_user(db, data)
     teacher.user_id = user.id
     teacher.generated_password_token = encrypted_teacher_password(generated)
-    result = teacher_view(teacher, user.username)
+    result = credential_view(teacher, user.username, generated if actor.role == "staff" else None)
     response.headers["Cache-Control"] = "no-store"
+    audit_auth_action(db, actor.id, "teacher_account_linked", 1)
     db.commit()
     return result
 

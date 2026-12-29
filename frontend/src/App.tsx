@@ -179,11 +179,12 @@ function AdminPasswordDialog({ action, teacherCount, onConfirm, onCancel }: {
 type TeacherFormProps = {
   teacher: Teacher | null
   resetPassword: boolean
-  onSaved: (teacher: Teacher) => void
+  showNewPassword?: boolean
+  onSaved: (teacher: Teacher & { temporary_password?: string | null }) => void
   onCancel: () => void
 }
 
-function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormProps) {
+function TeacherForm({ teacher, resetPassword, showNewPassword, onSaved, onCancel }: TeacherFormProps) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [automaticPassword, setAutomaticPassword] = useState(true)
@@ -210,8 +211,8 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
           ? await put<Teacher>('/api/teachers/' + teacher.id + '/password', {
               password, admin_password: value(fields, 'admin_password'),
             })
-          : await post<Teacher>('/api/teachers/' + teacher.id + '/account', account)
-        : await post<Teacher>('/api/teachers', {
+          : await post<TeacherCredentials>('/api/teachers/' + teacher.id + '/account', account)
+        : await post<TeacherCredentials>('/api/teachers', {
             ...account,
             full_name: value(fields, 'full_name'),
             branch: value(fields, 'branch'),
@@ -265,7 +266,9 @@ function TeacherForm({ teacher, resetPassword, onSaved, onCancel }: TeacherFormP
             onChange={(event) => setAutomaticPassword(event.target.checked)} />
           Otomatik Parola Oluştur
         </label>
-        {automaticPassword ? <p className="muted">Oluşturulan parola 7 gün geçerli. Geçici Parolalar bölümünden görüntüleyebilir veya indirebilirsin.</p> : (
+        {automaticPassword ? <p className="muted">{showNewPassword
+          ? 'Oluşturulan parola bu işlemden sonra bir kez gösterilir ve 7 gün geçerlidir.'
+          : 'Oluşturulan parola 7 gün geçerli. Geçici Parolalar bölümünden görüntüleyebilir veya indirebilirsin.'}</p> : (
           <label>
             Parola
             <input name="password" type="password" autoComplete="new-password" required
@@ -427,6 +430,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   const [selection, setSelection] = useState<{ mode: 'edit' | 'link' | 'availability' | 'password' | 'username'; teacher: Teacher } | null>(null)
   const [planningTab, setPlanningTab] = useState<TeacherPlanningTab>('program')
   const [credentials, setCredentials] = useState<TeacherCredentials[] | null>(null)
+  const [newCredentials, setNewCredentials] = useState<TeacherCredentials[]>([])
   const [passwordAction, setPasswordAction] = useState<PasswordAction | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -487,10 +491,13 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
     setNotice(teacher.full_name + message)
   }
 
-  function accountsSaved(accounts: Teacher[]) {
+  function accountsSaved(accounts: (Teacher & { temporary_password?: string | null })[]) {
     const ids = new Set(accounts.map((teacher) => teacher.id))
-    setTeachers((previous) => [...(previous ?? []).filter((teacher) => !ids.has(teacher.id)), ...accounts]
+    setTeachers((previous) => [...(previous ?? []).filter((teacher) => !ids.has(teacher.id)),
+      ...accounts.map(({ temporary_password: _password, ...teacher }) => teacher)]
       .sort(compareTeachers))
+    setNewCredentials(accounts.flatMap(({ temporary_password, ...teacher }) =>
+      temporary_password ? [{ ...teacher, temporary_password }] : []))
     setCredentials(null)
     setNotice(selection?.mode === 'password' ? 'Öğretmenin parolası yenilendi.' : `${accounts.length} öğretmen hesabı oluşturuldu.`)
     setSelection(null)
@@ -622,15 +629,26 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   return (
     <main className="workspace calendar ledger-workspace">
       <WorkspaceHeading title="Öğretmenler">
-        {canManageAccounts && <>
           <button type="button" className="secondary" aria-expanded={showImport} aria-controls={showImport ? 'teacher-account-import' : undefined}
             onClick={() => setShowImport((open) => !open)}>Excel’den Öğretmen Ekle</button>
           <button type="button" className="primary" aria-haspopup="dialog" onClick={() => setShowCreateTeacher(true)}>
             + Yeni Öğretmen Hesabı
           </button>
-        </>}
       </WorkspaceHeading>
       {notice && <p className="message success" role="status">{notice}</p>}
+      {newCredentials.length > 0 && <section className="card section-lessons" aria-labelledby="new-teacher-credentials">
+        <h2 id="new-teacher-credentials">Yeni Öğretmenlerin Giriş Bilgileri</h2>
+        <p>Geçici parolaları ilgili öğretmenlere özel olarak iletin. Ekrandan ayrıldığınızda bu liste kapanır. Parolalar 7 gün geçerlidir.</p>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Öğretmen</th><th scope="col">Kullanıcı Adı</th><th scope="col">Geçici Parola</th></tr></thead>
+            <tbody>{newCredentials.map((item) => <tr key={item.id}>
+              <th scope="row">{item.full_name}</th><td>{item.username}</td><td><code>{item.temporary_password}</code></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div><button type="button" className="secondary" onClick={() => setNewCredentials([])}>Parolaları Gizle</button></div>
+      </section>}
       {deleteError && <p className="message error" role="alert">{deleteError}</p>}
       {passwordAction && <AdminPasswordDialog action={passwordAction} teacherCount={teacherAccountCount}
         onConfirm={confirmPasswordAction} onCancel={() => setPasswordAction(null)} />}
@@ -685,14 +703,14 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
                         <th scope="row">{teacher.full_name}</th>
                         <td>{teacher.branch}</td>
                         <td>
-                          {teacher.username ?? (canManageAccounts ? (
+                          {teacher.username ?? (
                             <button className="secondary" type="button" onClick={() => {
                               setNotice('')
                               setSelection({ mode: 'link', teacher })
                             }}>
                               Hesap Bağla
                             </button>
-                          ) : '—')}
+                          )}
                         </td>
                         <td className="ledger-number">{teacher.target_weekly_lessons ?? '—'}</td>
                         <td className="ledger-number">{teacher.max_weekly_lessons ?? 'Belirlenmedi'}</td>
@@ -743,16 +761,17 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
           ) : (
             <TeacherForm key={selection.mode + '/' + selection.teacher.id} teacher={selection.teacher}
               resetPassword={selection.mode === 'password'}
+              showNewPassword={!canManageAccounts}
               onSaved={(teacher) => accountsSaved([teacher])} onCancel={() => setSelection(null)} />
           )}
         </div>}
       </div>
-      {showCreateTeacher && <TeacherForm teacher={null} resetPassword={false}
+      {showCreateTeacher && <TeacherForm teacher={null} resetPassword={false} showNewPassword={!canManageAccounts}
         onSaved={(teacher) => {
           setShowCreateTeacher(false)
           accountsSaved([teacher])
         }} onCancel={() => setShowCreateTeacher(false)} />}
-      {canManageAccounts && showImport && <div id="teacher-account-import" ref={importSection} tabIndex={-1}>
+      {showImport && <div id="teacher-account-import" ref={importSection} tabIndex={-1}>
         <TeacherAccountImport onSaved={accountsSaved} onSessionExpired={onSessionExpired} />
       </div>}
       {canManageAccounts && <>
@@ -843,7 +862,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.22'
+const appVersion = '0.23'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [

@@ -9,8 +9,8 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 
 from accounts import (
-    AdminPasswordConfirmation, AdminUser, Database, NewTeacher, TeacherView, add_teacher_profile,
-    confirm_admin_password, generated_teacher_credentials, require_admin, require_management, require_app_header, teacher_profiles,
+    AdminPasswordConfirmation, AdminUser, Database, ManagementUser, NewTeacher, TeacherCredentials, add_teacher_profile,
+    confirm_admin_password, generated_teacher_credentials, require_management, require_app_header, teacher_profiles,
 )
 from auth_guardrails import audit_auth_action
 from file_imports import read_upload
@@ -181,7 +181,7 @@ def teacher_template() -> Response:
     return roster_workbook_response(workbook, "ogretmen-listesi.xlsx")
 
 
-@router.post("/import-preview", dependencies=[Depends(require_admin), *write_access])
+@router.post("/import-preview", dependencies=write_access)
 def preview_teachers(db: Database, response: Response, file: UploadFile = File(...)) -> TeacherImportPreview:
     response.headers["Cache-Control"] = "no-store"
     _, contents = read_upload(file)
@@ -189,11 +189,11 @@ def preview_teachers(db: Database, response: Response, file: UploadFile = File(.
     return preview
 
 
-@router.post("/import-confirm", dependencies=[Depends(require_admin), *write_access])
+@router.post("/import-confirm", dependencies=write_access)
 def import_teachers(
-    db: Database, response: Response, file: UploadFile = File(...), file_sha256: str = Form(...),
+    actor: ManagementUser, db: Database, response: Response, file: UploadFile = File(...), file_sha256: str = Form(...),
     valid_rows: str | None = Form(None),
-) -> list[TeacherView]:
+) -> list[TeacherCredentials]:
     response.headers["Cache-Control"] = "no-store"
     _, contents = read_upload(file)
     preview, teachers = parse_teacher_list(contents, db)
@@ -201,6 +201,7 @@ def import_teachers(
     if (file_sha256 != preview.file_sha256 or not preview.can_confirm
             or (valid_rows if valid_rows is not None else ",".join(str(row.number) for row in preview.rows)) != ready_rows):
         raise HTTPException(409, "Dosya veya hesaplar değişti. Dosyayı yeniden önizleyin.")
-    credentials = [add_teacher_profile(teacher, db) for teacher in teachers]
+    credentials = [add_teacher_profile(teacher, db, reveal_password=actor.role == "staff") for teacher in teachers]
+    audit_auth_action(db, actor.id, "teacher_accounts_imported", len(credentials))
     db.commit()
     return credentials

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { downloadFile, errorMessage, HttpError, uploadFile } from './api'
-import type { Teacher } from './api'
+import type { TeacherCredentials } from './api'
 
 type Preview = {
   file_sha256: string
@@ -12,7 +12,7 @@ type Preview = {
 const path = '/api/teachers/import-'
 
 export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
-  onSaved: (accounts: Teacher[]) => void
+  onSaved: (accounts: TeacherCredentials[]) => void
   onSessionExpired: () => void
 }) {
   const [file, setFile] = useState<File | null>(null)
@@ -57,7 +57,7 @@ export default function TeacherAccountImport({ onSaved, onSessionExpired }: {
     data.set('valid_rows', ready.map((row) => row.number).join(','))
     void run(async () => {
       try {
-        onSaved(await uploadFile<Teacher[]>(path + 'confirm', data))
+        onSaved(await uploadFile<TeacherCredentials[]>(path + 'confirm', data))
         clearFile()
       } finally {
         setPreview(null)

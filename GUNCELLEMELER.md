@@ -1,5 +1,12 @@
 # Güncellemeler
 
+## İdari personelin öğretmen ekleme yetkisi · 0.23
+
+- İdari personel öğretmen hesabı oluşturabilir, Excel listesinden öğretmen ekleyebilir ve mevcut öğretmene hesap bağlayabilir.
+- Otomatik parolalar yalnızca oluşturulan hesaplar için işlem sonrasında gösterilir. Mevcut parolalara erişim, hesap silme ve idari personel yönetimi yönetici yetkisi gerektirir.
+
+**Kontrol** — 21 backend testi, lint ve derleme geçti. İdari personelin öğretmen ekleme ve geçici parola ekranı yerel tarayıcıda doğrulandı.
+
 ## 11. Aşama — Yerel pilot doğrulaması · 0.22
 
 - Boş bir PostgreSQL veritabanına tüm şema güncellemeleri uygulandı. Yönetici hesabıyla dönem, ders saatleri, şube, ders ve öğretmen hesapları oluşturuldu.

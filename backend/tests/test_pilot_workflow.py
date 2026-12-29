@@ -18,6 +18,7 @@ from database import engine, get_db
 from duty_solver import DutyWeek
 from duty_weeks import week_workbook
 from main import app
+from models import Teacher
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -676,6 +677,47 @@ class PilotWorkflowTest(unittest.TestCase):
         self.login(client, "pilot-staff", NEW_PASSWORD)
         self.request(client, "GET", "/api/terms")
         self.request(client, "GET", staff_api, 403)
+        created = self.request(client, "POST", "/api/teachers", 201, json={
+            "full_name": "Personel Ekledi", "branch": "Matematik", "username": "pilot-staff-created",
+        }).json()
+        self.assertTrue(created["temporary_password"])
+        teacher = self.client()
+        self.login(teacher, created["username"], created["temporary_password"])
+        self.change_password(teacher, created["temporary_password"])
+        self.login(teacher, created["username"], NEW_PASSWORD)
+        self.request(teacher, "POST", "/api/teachers", 403, json={
+            "full_name": "Yetkisiz Deneme", "branch": "Matematik", "username": "pilot-unauthorized",
+        })
+        self.request(client, "POST", "/api/teachers/generated-passwords", 403, json={"admin_password": NEW_PASSWORD})
+        self.request(client, "DELETE", f"/api/teachers/{created['id']}", 403)
+
+        dependency = app.dependency_overrides[get_db]()
+        try:
+            db = next(dependency)
+            profile = Teacher(full_name="Bağlanacak Öğretmen", branch="Türkçe")
+            db.add(profile)
+            db.flush()
+            profile_id = profile.id
+            db.commit()
+        finally:
+            dependency.close()
+        linked = self.request(client, "POST", f"/api/teachers/{profile_id}/account", 201,
+                              json={"username": "pilot-staff-linked"}).json()
+        self.assertTrue(linked["temporary_password"])
+        self.request(client, "POST", f"/api/teachers/{profile_id}/account", 409,
+                     json={"username": "pilot-staff-duplicate-link"})
+
+        template = self.request(client, "GET", "/api/teachers/import-template")
+        workbook = load_workbook(BytesIO(template.content))
+        for column, value in enumerate(("Excel Öğretmeni", "Matematik", "pilot-staff-excel", 12), 1):
+            workbook["Öğretmenler"].cell(2, column, value)
+        files = upload(workbook)
+        preview = self.request(client, "POST", "/api/teachers/import-preview", files=files).json()
+        self.assertTrue(preview["can_confirm"], preview["rows"])
+        [imported] = self.request(client, "POST", "/api/teachers/import-confirm",
+                                  data={"file_sha256": preview["file_sha256"], "valid_rows": "2"}, files=files).json()
+        self.assertEqual(imported["username"], "pilot-staff-excel")
+        self.assertTrue(imported["temporary_password"])
         self.request(admin, "POST", f"{staff_api}/{staff['id']}/disable", 204, json={"admin_password": PASSWORD})
         self.request(client, "GET", "/api/terms", 401)
 

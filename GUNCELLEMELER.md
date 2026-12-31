@@ -1,5 +1,11 @@
 # Güncellemeler
 
+## Etkileşimli demo paneli · 0.32
+
+- Demo menüsünden öğretmen ve şube ekleyebilir, düzenleyebilir ve silebilirsiniz. Ders tablosunda bir saat seçip öğretmen atayabilir, taslağı yayımlayıp öğretmen görünümünü inceleyebilirsiniz.
+- Haftalık nöbet tablosunda görevleri değiştirin, boşlukları önerilerle doldurun ve haftayı yayımlayın. Nöbet sayıları ve boş ders adayları yayımlanan çizelgeleri kullanır.
+- Tüm işlemler örnek okulla sınırlıdır. Nöbet önerileri basit bir simülasyondur.
+
 ## Örnek okul · 0.31
 
 - Demoda 30 kurgusal öğretmen, 3 müdür yardımcısı, 12 şubenin haftalık programı ve 5 nöbet yeri incelenebilir.

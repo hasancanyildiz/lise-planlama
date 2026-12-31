@@ -1,15 +1,8 @@
+import { initialDemo, type School } from './demoModel'
+
 const databaseName = 'lise-planlama-demo'
 const storeName = 'workspace'
 const snapshotKey = 'school'
-
-export type DemoState = {
-  version: 1
-  assignments: Record<string, string>
-}
-
-export function initialDemo(): DemoState {
-  return { version: 1, assignments: {} }
-}
 
 // A separate database for fictional school data. Reset touches only the demo snapshot.
 function openDatabase(): Promise<IDBDatabase> {
@@ -21,7 +14,7 @@ function openDatabase(): Promise<IDBDatabase> {
   })
 }
 
-async function snapshot(next?: DemoState): Promise<unknown> {
+async function snapshot(next?: School): Promise<unknown> {
   const db = await openDatabase()
   try {
     return await new Promise((resolve, reject) => {
@@ -36,16 +29,22 @@ async function snapshot(next?: DemoState): Promise<unknown> {
   }
 }
 
-export async function loadDemo(): Promise<DemoState> {
+export async function loadDemo(): Promise<School> {
   const data = await snapshot()
+  if (data && typeof data === 'object' && 'version' in data && data.version === 2 &&
+      'teachers' in data && Array.isArray(data.teachers) && 'sections' in data && Array.isArray(data.sections) &&
+      'schedule' in data && Array.isArray(data.schedule) && 'published' in data && Array.isArray(data.published) &&
+      'weeks' in data && Array.isArray(data.weeks) && data.weeks.length && 'assignments' in data && data.assignments) {
+    return data as School
+  }
   if (data && typeof data === 'object' && 'version' in data && data.version === 1 &&
       'assignments' in data && data.assignments && typeof data.assignments === 'object' &&
       !Array.isArray(data.assignments) && Object.values(data.assignments).every(value => typeof value === 'string')) {
-    return { version: 1, assignments: data.assignments as Record<string, string> }
+    return initialDemo(data.assignments as Record<string, string>)
   }
   return initialDemo()
 }
 
-export async function saveDemo(data: DemoState) {
+export async function saveDemo(data: School) {
   await snapshot(data)
 }

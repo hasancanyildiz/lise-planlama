@@ -40,7 +40,7 @@ const Introduction = lazy(() => import('./Introduction'))
 export function PublicPage() {
   return (
     <div className="page">
-      <PublicHeader />
+      {publicPage?.path !== '/demo' && <PublicHeader />}
       {publicPage?.path === '/ogretici' ? <UsageGuide /> : publicPage?.path === '/tanitim' ? (
         <Suspense fallback={<main className="visitor-intro" role="status">Tanıtım yükleniyor…</main>}>
           <Introduction />

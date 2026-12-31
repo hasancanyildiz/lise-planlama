@@ -51,7 +51,11 @@ function Login({ onLogin, notice }: { onLogin: (account: Account) => void; notic
       <div className="login-intro">
         <BrandMark />
         <h1>Lise Planlama</h1>
-        <p>Öğretmen hesapları, ders ve nöbet programları için okulunuzun çalışma alanı.</p>
+        <p>Okulunuzun ders programını, nöbet çizelgesini ve boş ders görevlendirmelerini tek yerden takip edin.</p>
+        <nav className="login-links" aria-label="Uygulamayı keşfet">
+          <a className="secondary" href="/tanitim">Tanıtım</a>
+          <a className="secondary" href="/demo">Demo</a>
+        </nav>
       </div>
       <section className="login-card" aria-labelledby="login-heading">
         <h2 id="login-heading">Giriş Yap</h2>
@@ -836,7 +840,7 @@ function AdminPanel({ onSessionExpired, canManageAccounts, onOpenTimetable, pref
   )
 }
 
-function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
+function ServiceStatus({ inSidebar = false, showVersion = false }: { inSidebar?: boolean; showVersion?: boolean }) {
   const [status, setStatus] = useState('')
   const [pending, setPending] = useState(false)
 
@@ -857,13 +861,14 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
     <footer className={inSidebar ? 'sidebar-status' : 'footer'}>
       <button className="text-button" type="button" disabled={pending} onClick={check}>Sistem Durumunu Kontrol Et</button>
       <span className="muted" role="status">{status && (status === 'ok' ? 'Sistem çalışıyor.' : status)}</span>
+      {showVersion && <span className="muted login-version">Sürüm {appVersion}</span>}
     </footer>
   )
 }
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.26'
+const appVersion = '0.27'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -1084,7 +1089,7 @@ function App() {
           {canPlan && <footer className="management-version">Sürüm {appVersion}</footer>}
         </>
       )}
-      {!canPlan && <ServiceStatus />}
+      {!canPlan && <ServiceStatus showVersion={account === null} />}
     </div>
   )
 }

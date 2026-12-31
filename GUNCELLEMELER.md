@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Giriş ekranı · 0.27
+
+- Tanıtım ve Demo bağlantılarına giriş formunun yanından, telefonda ise formun üstünden ulaşabilirsiniz.
+- Uygulama sürümü giriş ekranının sağ alt köşesinde görünür.
+
 ## Ziyaretçi menüsü ve herkese açık sayfalar · 0.26
 
 - Giriş ekranından Tanıtım, Demo, Öğretici ve e-posta bağlantısına ulaşılabilir. Telefonda bağlantılar Menü düğmesiyle açılır.

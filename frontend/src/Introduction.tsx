@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { contactEmail, contactLink } from './publicRoutes'
 import './Introduction.css'
 import { examples } from './sampleSchedules'
@@ -10,9 +10,22 @@ const questions = [
   ['Çizelgeleri yazdırabilir miyim?', 'Evet. Dosyalar ekranından yayımlanan ders ve nöbet çizelgelerini Excel veya Word olarak indirip yazdırabilirsiniz.'],
 ]
 
+const examplesByPage = ['program', 'nobet', 'bos-dersler']
+
 function ScheduleExample() {
   const [active, setActive] = useState(0)
   const sample = examples[active]
+  useEffect(() => {
+    function showExample() {
+      if (location.hash !== '#ornek') return
+      const index = examplesByPage.indexOf(new URLSearchParams(location.search).get('konu') ?? '')
+      if (index >= 0) setActive(index)
+      document.getElementById('ornek')?.scrollIntoView({ block: 'center' })
+    }
+    showExample()
+    window.addEventListener('hashchange', showExample)
+    return () => window.removeEventListener('hashchange', showExample)
+  }, [])
   return (
     <section className="intro-sample" id="ornek" tabIndex={-1} aria-labelledby="sample-school">
       <div className="intro-caption">
@@ -30,7 +43,10 @@ function ScheduleExample() {
           <tr key={row[0]}>{row.map((cell, i) => <td key={sample.columns[i]}>{cell}</td>)}</tr>
         ))}</tbody>
       </table>
-      <small role="status">{sample.note}</small>
+      <div className="intro-example-actions">
+        <small role="status">{sample.note}</small>
+        <a href={'/demo#' + examplesByPage[active]}>Demoda Dene →</a>
+      </div>
     </section>
   )
 }
@@ -54,7 +70,7 @@ export default function Introduction() {
           <h1>Okulun haftası<br /><span>tek ekranda.</span></h1>
           <p>Ders programını hazırlayın, nöbetleri dengeli dağıtın ve boş kalan derslere uygun öğretmenleri bulun.</p>
           <div className="intro-links">
-            <a className="primary" href="#ornek">Örneği İncele ↓</a>
+            <a className="primary" href="/demo">Demoyu Dene →</a>
             <a href="/ogretici">Nasıl Kullanılır? →</a>
           </div>
         </div>

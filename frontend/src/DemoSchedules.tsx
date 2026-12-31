@@ -1,12 +1,22 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { days, times, places, deputies } from './demoSchool'
 import { fillDuties, type DemoProps } from './demoModel'
 import { DutyCounts } from './DemoRoster'
 
+function DayPicker({ day, onChange }: { day: number; onChange: (day: number) => void }) {
+  return <label className="demo-day">Gün
+    <select value={day} onChange={e => onChange(Number(e.target.value))}>
+      {days.map((name, index) => <option key={name} value={index}>{name}</option>)}
+      <option value={-1}>Tüm Hafta</option>
+    </select>
+  </label>
+}
+
 export function DemoTimetable({ school, change, sectionKey }: DemoProps & { sectionKey: string }) {
   const [section, setSection] = useState(school.sections.find(name => encodeURIComponent(name) === sectionKey) ?? school.sections[0])
   const [teacher, setTeacher] = useState(school.teachers[0]?.id)
-  const [view, setView] = useState('section')
+  const [view, setView] = useState(sectionKey === 'kisisel' ? 'personal' : 'section')
+  const [dayIndex, setDayIndex] = useState(0)
   const [editing, setEditing] = useState<{ day: number; time: string } | null>(null)
   const personal = view === 'personal'
   const schedule = personal ? school.published : school.schedule
@@ -36,6 +46,7 @@ export function DemoTimetable({ school, change, sectionKey }: DemoProps & { sect
     </div>
     <p>{view === 'section' ? 'Bir ders saatini seçin. Değişiklikler taslağa kaydedilir.' :
       'Düzenleme yapmak için Şube · Taslak görünümüne geçin.'}</p>
+    <DayPicker day={dayIndex} onChange={day => { setDayIndex(day); setEditing(null) }} />
     {editing && <form className="demo-fields demo-edit" key={editing.day + editing.time} onSubmit={e => {
       e.preventDefault()
       const form = new FormData(e.currentTarget)
@@ -60,12 +71,12 @@ export function DemoTimetable({ school, change, sectionKey }: DemoProps & { sect
       <button className="primary">Kaydet</button>
       <button className="secondary" type="button" onClick={() => setEditing(null)}>Vazgeç</button>
     </form>}
-    <div className="table-scroll"><table className="demo-grid">
-      <thead><tr><th>Saat</th>{days.map(day => <th key={day}>{day}</th>)}</tr></thead>
+    <div className="table-scroll"><table className="demo-grid" data-week={dayIndex === -1}>
+      <thead><tr><th>Saat</th>{days.map((day,d) => <th key={day} data-active={dayIndex === d}>{day}</th>)}</tr></thead>
       <tbody>{times.map(time => <tr key={time}><th>{time}</th>{days.map((day,d) => {
         const lesson = lessons.find(l => l.time === time && l.day === d)
         const person = people.find(t => t.id === lesson?.teacherId)
-        return <td key={day}>{view === 'section' ?
+        return <td key={day} data-active={dayIndex === d}>{view === 'section' ?
           <button className="secondary" aria-label={day + ' ' + time + ' ' + (lesson?.subject ?? 'Ders ekle')}
             onClick={() => {
               setEditing({ day: d, time })
@@ -81,7 +92,12 @@ export function DemoTimetable({ school, change, sectionKey }: DemoProps & { sect
   </section>
 }
 
-export function DemoDuty(props: DemoProps) {
+export function DemoDuty(props: DemoProps & { showCounts: boolean }) {
+  const [dayIndex, setDayIndex] = useState(0)
+  const counts = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (props.showCounts) counts.current?.scrollIntoView({ block: 'start' })
+  }, [props.showCounts])
   const { school, change } = props
   const [index, setIndex] = useState(4)
   const week = school.weeks[index]
@@ -101,12 +117,13 @@ export function DemoDuty(props: DemoProps) {
     </div>
     <p>{missing} boş görev · Aynı gün görevli bir öğretmen seçerseniz iki yer takas edilir.</p>
     <p className="muted">Öneriler, geçmiş görev sayılarıyla çalışan basit bir demo simülasyonudur.</p>
-    <div className="table-scroll"><table className="demo-grid">
-      <thead><tr><th>Nöbet Yeri</th>{days.map(day => <th key={day}>{day}</th>)}</tr></thead>
+    <DayPicker day={dayIndex} onChange={setDayIndex} />
+    <div className="table-scroll"><table className="demo-grid" data-week={dayIndex === -1}>
+      <thead><tr><th>Nöbet Yeri</th>{days.map((day,d) => <th key={day} data-active={dayIndex === d}>{day}</th>)}</tr></thead>
       <tbody>
-        <tr><th>Müdür Yardımcısı</th>{days.map((day,d) => <td key={day}>{deputies[d % deputies.length]}</td>)}</tr>
+        <tr><th>Müdür Yardımcısı</th>{days.map((day,d) => <td key={day} data-active={dayIndex === d}>{deputies[d % deputies.length]}</td>)}</tr>
         {places.map((place,i) => <tr key={place}><th>{place}</th>{week.grid.map((row,d) =>
-          <td key={d}><select aria-label={days[d] + ' ' + place} value={row[i] ?? ''} onChange={e => {
+          <td key={d} data-active={dayIndex === d}><select aria-label={days[d] + ' ' + place} value={row[i] ?? ''} onChange={e => {
             const id = e.target.value === '' ? null : Number(e.target.value)
             change(s => {
               const target = s.weeks[index].grid[d]
@@ -131,6 +148,6 @@ export function DemoDuty(props: DemoProps) {
           row.map(id => s.teachers.some(t => t.id === id && t.dutyDay === day) ? id : null))
       }, 'Güncel nöbet günlerine uygun atamalar geri yüklendi.')}>Yayındaki Haftaya Dön</button>}
     </div>
-    <details><summary>Öğretmen Nöbet Sayıları</summary><DutyCounts {...props} /></details>
+    <details ref={counts} open={props.showCounts}><summary>Öğretmen Nöbet Sayıları</summary><DutyCounts {...props} /></details>
   </section>
 }

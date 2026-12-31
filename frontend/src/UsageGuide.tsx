@@ -10,6 +10,12 @@ const oldLinks: Record<string, string> = {
   'guide-setup': 'takvim', 'guide-daily': 'nobet-duzeni', 'guide-management': 'dosyalar',
 }
 
+const demoRoutes: Record<string, string> = {
+  ogretmenler: 'ogretmenler', subeler: 'subeler', 'ders-atama': 'program', program: 'program',
+  programim: 'program/kisisel', 'nobet-duzeni': 'nobet', nobet: 'nobet', sayilar: 'nobet/sayilar',
+  gorevlendirme: 'bos-dersler', mazeret: 'bos-dersler', rapor: 'bos-dersler',
+}
+
 function currentId() {
   const hash = window.location.hash.slice(1)
   return oldLinks[hash] ?? hash
@@ -32,6 +38,10 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
   const available = topics.filter(item => !pageOrder || !('page' in item) || pageOrder.includes(item.page))
   const index = Math.max(0, available.findIndex(item => item.id === id))
   const topic = available[index]
+  const demoRoute = demoRoutes[topic.id]
+  const sample = demoRoute?.split('/')[0]
+  const exampleHref = sample && ['program', 'nobet', 'bos-dersler'].includes(sample)
+    ? '/tanitim?konu=' + sample + '#ornek' : '/tanitim#ornek'
   const image = pictures['./assets/guide/' + topic.image + '.png']
   const words = normalize(query.trim()).split(/\s+/)
   const matches = available.filter(item => {
@@ -108,8 +118,8 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
           <p className="guide-tip">{topic.tip}</p>
           <div className="actions">
             {onOpenPage && 'page' in topic && <button className="primary" onClick={() => onOpenPage(topic.page)}>İlgili Ekranı Aç</button>}
-            <a href="/tanitim#ornek">Örnek Çizelgeler</a>
-            <a href="/demo">Demoyu Dene</a>
+            <a href={exampleHref}>Örnek Çizelgeler</a>
+            <a href={demoRoute ? "/demo#" + demoRoute : "/demo"}>Demoyu Dene</a>
           </div>
           <nav className="guide-tools" aria-label="Konu geçişleri">
             {index > 0 && <a href={'#' + available[index - 1].id}>← Önceki Konu</a>}

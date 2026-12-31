@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Sayfalar arası geçiş ve mobil kullanım · 0.33
+
+- Tanıtımdaki örnekler ilgili demo ekranına, demo ekranları ilgili rehber konusuna bağlandı. Rehberden kişisel programa ve nöbet sayılarına doğrudan geçilebilir.
+- Dar ekranlarda demo ders ve nöbet tabloları gün gün açılır. Tüm Hafta seçeneğiyle haftalık tabloya geçilebilir. Öğretmen ve boş ders listeleri telefona uyarlandı.
+
 ## Etkileşimli demo paneli · 0.32
 
 - Demo menüsünden öğretmen ve şube ekleyebilir, düzenleyebilir ve silebilirsiniz. Ders tablosunda bir saat seçip öğretmen atayabilir, taslağı yayımlayıp öğretmen görünümünü inceleyebilirsiniz.

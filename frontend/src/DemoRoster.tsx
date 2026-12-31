@@ -68,11 +68,11 @@ export function DemoTeachers({ school, change }: DemoProps) {
     </section>
     <section className="card">
       <label>Öğretmen Ara ({list.length})<input type="search" value={search} onChange={e => setSearch(e.target.value)} /></label>
-      <div className="table-scroll"><table>
+      <div className="table-scroll"><table className="demo-roster">
         <thead><tr><th>Ad Soyad</th><th>Branş</th><th>Ders Saati</th><th>Nöbet Günü</th><th>İşlem</th></tr></thead>
         <tbody>{list.map(t => <tr key={t.id}>
-          <td>{t.name}</td><td>{t.subject}</td><td>{school.schedule.filter(l => l.teacherId === t.id).length}</td>
-          <td>{t.dutyDay === null ? 'Muaf' : days[t.dutyDay]}</td>
+          <td>{t.name}</td><td>{t.subject}</td><td data-label="Ders Saati">{school.schedule.filter(l => l.teacherId === t.id).length}</td>
+          <td data-label="Nöbet Günü">{t.dutyDay === null ? 'Muaf' : days[t.dutyDay]}</td>
           <td><div className="actions">
             <button className="secondary" onClick={() => { setEdit(t); setError(''); window.scrollTo(0,0) }}>Düzenle</button>
             <button className="text-button" onClick={() => remove(t)}>Sil</button>

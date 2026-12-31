@@ -7,11 +7,11 @@ import { DemoDuty, DemoTimetable } from './DemoSchedules'
 import './Demo.css'
 
 const pages = [
-  ['ogretmenler', 'Öğretmenler'],
-  ['subeler', 'Şubeler Ve Dersler'],
-  ['program', 'Ders Programı'],
-  ['nobet', 'Nöbet Ayarları'],
-  ['bos-dersler', 'Boş Dersler'],
+  ['ogretmenler', 'Öğretmenler', 'ogretmenler'],
+  ['subeler', 'Şubeler Ve Dersler', 'subeler'],
+  ['program', 'Ders Programı', 'program'],
+  ['nobet', 'Nöbet Ayarları', 'nobet'],
+  ['bos-dersler', 'Boş Dersler', 'gorevlendirme'],
 ]
 
 function Coverage({ school, change }: DemoProps) {
@@ -22,7 +22,7 @@ function Coverage({ school, change }: DemoProps) {
     <h2>{school.weeks[0].start} Pazartesi</h2>
     {person && <p>{person.name} izinli. Yayımlanan programda o saatte dersi olmayan nöbetçiler seçilebilir.</p>}
     {!rows.length ? <p>Bu gün için örnek boş ders kalmadı.</p> :
-      <div className="table-scroll"><table>
+      <div className="table-scroll"><table className="demo-coverage">
         <thead><tr><th>Saat</th><th>Şube</th><th>Ders</th><th>Görevli</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.time}>
           <td>{row.time}</td><td>{row.section}</td><td>{row.subject}</td>
@@ -51,7 +51,10 @@ export default function Demo() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [page, sectionKey] = route.slice(1).split('/')
-  const title = pages.find(([key]) => key === page)?.[1]
+  const current = pages.find(([key]) => key === page)
+  const title = current?.[1]
+  const guide = route === '#program/kisisel' ? 'programim' : route === '#nobet/sayilar' ? 'sayilar' : current?.[2]
+  const guideHref = guide ? '/ogretici#' + guide : '/ogretici'
 
   useEffect(() => {
     let active = true
@@ -119,16 +122,17 @@ export default function Demo() {
         <nav id="demo-nav" className="management-nav" data-expanded={menu} aria-label="Demo menüsü">
           <div className="management-nav-group">
             <span>Planlama</span>
-            <a href="#ana" aria-current={!title ? 'page' : undefined}>Ana Ekran</a>
+            <a href="#ana" onClick={() => setMenu(false)} aria-current={!title ? 'page' : undefined}>Ana Ekran</a>
             {pages.map(([key, label]) => <a key={key} href={'#' + key} aria-current={key === page ? 'page' : undefined}
               onClick={() => setMenu(false)}>{label}</a>)}
           </div>
-          <div className="management-nav-group"><span>Yardım</span><a href="/ogretici">Kullanım Rehberi</a></div>
+          <div className="management-nav-group"><span>Yardım</span><a href={guideHref}>Kullanım Rehberi</a></div>
         </nav>
       </header>
       <main className="workspace ledger-workspace">
         <div className="demo-bar">
           <strong>Demo Modu · Okul İdaresi</strong>
+          {guide && <a href={guideHref}>Nasıl Kullanılır?</a>}
           <div className="actions">
             <button className="secondary" disabled={busy} onClick={() => {
               if (confirm('Bu tarayıcıdaki tüm demo değişiklikleri silinsin mi?')) {
@@ -147,7 +151,7 @@ export default function Demo() {
           {page === 'ogretmenler' ? <DemoTeachers {...props} />
             : page === 'subeler' ? <DemoSections {...props} />
             : page === 'program' ? <DemoTimetable {...props} sectionKey={sectionKey} />
-            : page === 'nobet' ? <DemoDuty {...props} />
+            : page === 'nobet' ? <DemoDuty {...props} showCounts={sectionKey === 'sayilar'} />
             : page === 'bos-dersler' ? <Coverage {...props} />
             : <section className="management-home-group">
               <h2>Planlama</h2>

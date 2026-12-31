@@ -1,5 +1,11 @@
 # Güncellemeler
 
+## Etkileşimli demo altyapısı · 0.30
+
+- Demo, kurgusal okulun dört boş dersiyle açılır. Nöbetçi seçebilir, değiştirebilir ve onayla örneği sıfırlayabilirsiniz.
+- Seçimler bu tarayıcı profilindeki ayrı IndexedDB veritabanında tutulur. Depolama kapalıysa yalnızca açık sayfada geçerlidir. Ortak bilgisayarda çıkmadan önce demoyu sıfırlayın.
+- Demo okul API’sini kullanmaz. Tam örnek okul ve diğer yönetim ekranları sonraki aşamalarda eklenecek.
+
 ## Ekran görüntülü kullanım rehberi · 0.29
 
 - Öğretici ve Kullanım Rehberi artık 17 konuyu adım adım anlatıyor. Görseller ayrı bir test okulunda oluşturuldu.

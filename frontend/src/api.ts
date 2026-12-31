@@ -1,3 +1,5 @@
+import { publicPage } from './publicRoutes'
+
 export type Account = {
   username: string
   role: 'admin' | 'teacher' | 'staff'
@@ -28,8 +30,16 @@ export class HttpError extends Error {
   }
 }
 
+// Demo components must use local storage only, even with a signed-in school session.
+function schoolRequest(path: string, options?: RequestInit) {
+  if (publicPage?.path === '/demo') {
+    throw new HttpError(403, 'Demo modunda okul sunucusuna erişilemez.')
+  }
+  return fetch(path, options)
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, options)
+  const response = await schoolRequest(path, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const message = typeof body?.detail === 'string'
@@ -62,7 +72,7 @@ export function uploadFile<T>(path: string, body: FormData): Promise<T> {
 }
 
 export async function downloadFile(path: string, filename?: string, options?: RequestInit): Promise<void> {
-  const response = await fetch(path, options)
+  const response = await schoolRequest(path, options)
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const message = typeof body?.detail === 'string'

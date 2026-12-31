@@ -109,7 +109,7 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
           <div className="actions">
             {onOpenPage && 'page' in topic && <button className="primary" onClick={() => onOpenPage(topic.page)}>İlgili Ekranı Aç</button>}
             <a href="/tanitim#ornek">Örnek Çizelgeler</a>
-            <a href="/demo">Demo (hazırlanıyor)</a>
+            <a href="/demo">Demoyu Dene</a>
           </div>
           <nav className="guide-tools" aria-label="Konu geçişleri">
             {index > 0 && <a href={'#' + available[index - 1].id}>← Önceki Konu</a>}

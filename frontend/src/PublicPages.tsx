@@ -34,6 +34,7 @@ export function PublicHeader() {
   )
 }
 
+const Demo = lazy(() => import('./Demo'))
 const Introduction = lazy(() => import('./Introduction'))
 
 export function PublicPage() {
@@ -45,11 +46,9 @@ export function PublicPage() {
           <Introduction />
         </Suspense>
       ) : (
-        <main className="visitor-intro">
-          <h1>Örnek Okul Demosu</h1>
-          <p>Etkileşimli demo hazırlanıyor. Bu sırada örnek çizelgeleri tanıtım sayfasında inceleyebilirsiniz.</p>
-          <a href="/tanitim">Örnekleri İncele →</a>
-        </main>
+        <Suspense fallback={<main className="visitor-intro" role="status">Demo açılıyor…</main>}>
+          <Demo />
+        </Suspense>
       )}
     </div>
   )

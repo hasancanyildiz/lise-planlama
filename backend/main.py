@@ -115,8 +115,11 @@ if frontend_index.is_file():
     @app.get("/demo", include_in_schema=False)
     @app.get("/ogretici", include_in_schema=False)
     @app.get("/", include_in_schema=False)
-    def frontend_page():
-        return FileResponse(frontend_index, headers={"Cache-Control": "no-cache"})
+    def frontend_page(request: Request):
+        headers = {"Cache-Control": "no-cache"}
+        if request.url.path == "/demo":
+            headers["Content-Security-Policy"] = "connect-src 'none'; form-action 'none'"
+        return FileResponse(frontend_index, headers=headers)
 
     @app.get("/favicon.svg", include_in_schema=False)
     def favicon():

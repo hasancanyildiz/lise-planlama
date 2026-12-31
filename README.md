@@ -4,11 +4,17 @@ Lise idarelerinin ders programlarını, öğretmen nöbetlerini ve boş ders gö
 
 [Canlı Uygulama](https://lise-planlama.onrender.com/) · [Canlı Sürümün Kaynak Kodu](https://github.com/hasancanyildiz/lise-planlama/tree/codex/render-pilot)
 
+## Hesap Açmadan İnceleyin
+
+- [Tanıtım](https://lise-planlama.onrender.com/tanitim) uygulamanın özelliklerini örnek çizelgelerle gösterir.
+- [Demo](https://lise-planlama.onrender.com/demo) kurgusal bir okulda öğretmen ve şube yönetimini, ders ve nöbet çizelgelerini yayımlamayı ve boş ders görevlendirmesini denemenizi sağlar. Değişiklikler tarayıcıda saklanır. Demoyu Sıfırla ile örnek verileri geri yükleyebilirsiniz.
+- [Öğretici](https://lise-planlama.onrender.com/ogretici) kurulum ve günlük işlemleri ekran görüntüleriyle adım adım anlatır.
+
 ## Temel Özellikler
 
 - Öğretmen, şube, okul takvimi ve ders programı yönetimi
 - Gün ve yer bazında nöbet kontenjanı, öğretmen uygunluğu ve otomatik nöbet önerileri
-- Boş dersler için uygun öğretmenleri listeleme ve görevlendirme
+- Boş derslerde mazeret kaydı, uygun öğretmen görevlendirme ve günlük Excel veya Word raporu
 - Öğretmen ve idare rolleri, Excel ile veri aktarma, Excel ve Word çıktıları
 
 Arayüz React ve TypeScript, API FastAPI ile geliştirildi. PostgreSQL veri saklar, Alembic şema güncellemelerini yönetir ve OR-Tools çizelge hesaplamalarında kullanılır.
@@ -68,6 +74,12 @@ npm.cmd run dev
 ```
 
 [Yerel Uygulamayı Açın](http://localhost:5173/) ve oluşturduğunuz yönetici hesabıyla giriş yapın.
+
+[Tanıtım](http://localhost:5173/tanitim), [demo](http://localhost:5173/demo) ve [öğretici](http://localhost:5173/ogretici) yerelde de açılabilir. Gerçek okul kayıtlarını denemek için yerel API ve veritabanını başlatın.
+
+## Dağıtım
+
+Render, Docker imajını çalıştırırken önce Alembic şema güncellemelerini uygular. Neon yedeği ve dağıtım adımları [okul pilotu rehberinde](docs/render-neon-pilot.md) yer alıyor.
 
 ## Testler
 

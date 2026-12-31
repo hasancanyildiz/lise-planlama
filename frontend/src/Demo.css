@@ -28,3 +28,10 @@
   .demo-school td { padding: 0; border: none; }
   .demo-school td:last-child { grid-column: 1 / -1; }
 }
+
+.school-preview { margin-top: 1.5rem; }
+.school-preview details { border-bottom: 1px solid var(--line); }
+.school-preview summary { cursor: pointer; color: var(--accent-strong); font-weight: 650; padding: 0.85rem 0; }
+.school-preview label { width: min(100%, 16rem); }
+.school-preview ul { padding-left: 1.3rem; line-height: 1.9; }
+.school-preview .actions { margin-bottom: 1rem; }

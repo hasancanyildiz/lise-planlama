@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Örnek okul · 0.31
+
+- Demoda 30 kurgusal öğretmen, 3 müdür yardımcısı, 12 şubenin haftalık programı ve 5 nöbet yeri incelenebilir.
+- Dört haftalık nöbet çizelgesi ve sonraki haftanın taslağı hazırlandı. Pazartesi izinli öğretmenin altı dersi için adaylar ilgili saatte boş olan nöbetçilerden seçilir.
+
 ## Etkileşimli demo altyapısı · 0.30
 
 - Demo, kurgusal okulun dört boş dersiyle açılır. Nöbetçi seçebilir, değiştirebilir ve onayla örneği sıfırlayabilirsiniz.

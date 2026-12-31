@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Tanıtım sayfası · 0.28
+
+- Tanıtım sayfasında örnek ders programı, nöbet ve boş ders tabloları arasında geçiş yapılabilir. Tablolar kurgusal veriler kullanır.
+- Kurulum adımları, sık sorulan sorular, öğretici bağlantısı ve e-posta adresini kopyalama seçeneği eklendi.
+
 ## Tanıtım ön tasarımları · 5. aşama
 
 - [İki tanıtım düzenini karşılaştır](docs/tanitim-onizleme.html). Örnek tablolar çevrimdışı çalışır. Giriş, demo ve öğretici bağlantıları yerel önizleme sunucusunu (18237) kullanır. Uygulamanın sürümü değişmedi.

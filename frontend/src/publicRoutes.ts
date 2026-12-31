@@ -1,3 +1,6 @@
+export const contactEmail = 'hyildiz955@gmail.com'
+export const contactLink = `mailto:${contactEmail}?subject=${encodeURIComponent('Lise Planlama — Okulumuz İçin Bilgi Talebi')}`
+
 export const pages = [
   { path: '/tanitim', title: 'Tanıtım' },
   { path: '/demo', title: 'Demo' },

@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState } from 'react'
 import UsageGuide from './UsageGuide'
 import './PublicPages.css'
-import { pages, publicPage } from './publicRoutes'
+import { contactLink, pages, publicPage } from './publicRoutes'
 
 export function BrandMark() {
   return <span className="brand-mark" aria-hidden="true">
@@ -26,7 +26,7 @@ export function PublicHeader() {
         <nav id="visitor-nav" aria-label="Ziyaretçi menüsü" className={open ? 'is-open' : ''}>
           {pages.map(page => <a key={page.path} href={page.path}
             aria-current={page === publicPage ? 'page' : undefined}>{page.title}</a>)}
-          <a href="mailto:hyildiz955@gmail.com?subject=Lise%20Planlama%20%E2%80%94%20Okulumuz%20%C4%B0%C3%A7in%20Bilgi%20Talebi">İletişim</a>
+          <a href={contactLink}>İletişim</a>
           {publicPage && <a className="public-login" href="/">Giriş Yap</a>}
         </nav>
       </div>
@@ -34,18 +34,21 @@ export function PublicHeader() {
   )
 }
 
+const Introduction = lazy(() => import('./Introduction'))
+
 export function PublicPage() {
-  const demo = publicPage?.path === '/demo'
   return (
     <div className="page">
       <PublicHeader />
-      {publicPage?.path === '/ogretici' ? <UsageGuide /> : (
+      {publicPage?.path === '/ogretici' ? <UsageGuide /> : publicPage?.path === '/tanitim' ? (
+        <Suspense fallback={<main className="visitor-intro" role="status">Tanıtım yükleniyor…</main>}>
+          <Introduction />
+        </Suspense>
+      ) : (
         <main className="visitor-intro">
-          <h1>{demo ? 'Örnek Okul Demosu' : 'Lise Planlama'}</h1>
-          <p>{demo
-            ? 'Etkileşimli demo hazırlanıyor. Bu sırada örnek bir okul gününün nasıl planlandığını kullanım rehberinden inceleyebilirsiniz.'
-            : 'Okul idaresi ders programını ve nöbet çizelgesini hazırlar, boş kalan derslere uygun öğretmenleri atar. Öğretmenler yayımlanan programlarını telefondan veya bilgisayardan takip eder.'}</p>
-          <a href="/ogretici">Kullanım Rehberini İncele →</a>
+          <h1>Örnek Okul Demosu</h1>
+          <p>Etkileşimli demo hazırlanıyor. Bu sırada örnek çizelgeleri tanıtım sayfasında inceleyebilirsiniz.</p>
+          <a href="/tanitim">Örnekleri İncele →</a>
         </main>
       )}
     </div>

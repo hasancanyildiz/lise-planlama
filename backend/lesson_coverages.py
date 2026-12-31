@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -52,14 +52,33 @@ class LessonOptions(BaseModel):
     lessons: list[LessonOption]
 
 
-class CoverageCreate(BaseModel):
+class AbsenceDetails(BaseModel):
+    absence_reason: Literal[
+        "Raporlu", "İzinli", "Görevli", "Toplantı", "Hizmet içi eğitim",
+        "Geç gelme", "Erken ayrılma", "Diğer",
+    ]
+    absence_note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("absence_note")
+    @classmethod
+    def normalize_note(cls, value: str | None) -> str | None:
+        if value and "\x00" in value:
+            raise ValueError("Açıklama geçersiz karakter içeriyor.")
+        return (value or "").strip() or None
+
+
+class AbsenceUpdate(AbsenceDetails):
+    revision: Identifier
+
+
+class CoverageCreate(AbsenceDetails):
     lesson_date: date
     timetable_version: Identifier
     section_id: Identifier
     slot_id: Identifier
 
 
-class TeacherDayCoverageCreate(BaseModel):
+class TeacherDayCoverageCreate(AbsenceDetails):
     lesson_date: date
     timetable_version: Identifier
     teacher_id: Identifier
@@ -70,6 +89,8 @@ class TeacherDayCoverageResult(BaseModel):
 
 
 class CoverageRead(PublishedLesson):
+    absence_reason: str | None
+    absence_note: str | None
     model_config = ConfigDict(from_attributes=True)
     id: int
     timetable_version: int
@@ -171,9 +192,11 @@ def assigned_coverages_on_date(lesson_date: date):
 
 
 def new_coverage(
-    publication: TimetablePublication, lesson_date: date, lesson: LessonOption, *, whole_day_absence: bool = False
+    publication: TimetablePublication, lesson_date: date, lesson: LessonOption, details: AbsenceDetails,
+    *, whole_day_absence: bool = False
 ) -> LessonCoverage:
     return LessonCoverage(
+        absence_reason=details.absence_reason, absence_note=details.absence_note,
         term_id=publication.term_id, timetable_version=publication.version, lesson_date=lesson_date,
         reported_at=datetime.now(UTC), status="pending", whole_day_absence=whole_day_absence,
         **lesson.model_dump(include=set(PublishedLesson.model_fields)),
@@ -258,7 +281,7 @@ def report_teacher_day(term_id: int, data: TeacherDayCoverageCreate, db: Databas
     for lesson in lessons:
         row = reported.get(coverage_slot(lesson))
         if row is None:
-            db.add(new_coverage(publication, data.lesson_date, lesson, whole_day_absence=True))
+            db.add(new_coverage(publication, data.lesson_date, lesson, data, whole_day_absence=True))
             created += 1
         elif row.status != "cancelled" and not row.whole_day_absence:
             row.whole_day_absence = True
@@ -288,7 +311,7 @@ def create_lesson_coverage(term_id: int, data: CoverageCreate, db: Database) -> 
     duplicate = "Bu şube ve ders saati için boş ders kaydı zaten var."
     if existing is not None:
         raise HTTPException(409, duplicate)
-    row = new_coverage(publication, data.lesson_date, lesson)
+    row = new_coverage(publication, data.lesson_date, lesson, data)
     db.add(row)
     try:
         db.flush()
@@ -307,6 +330,21 @@ def get_coverage(db: Database, term_id: int, coverage_id: int) -> LessonCoverage
     if coverage is None or coverage.term_id != term_id or coverage.deleted_at is not None:
         raise HTTPException(404, "Boş ders kaydı bulunamadı.")
     return coverage
+
+
+@router.put("/{term_id}/lesson-coverages/{coverage_id}/absence", dependencies=[Depends(require_app_header)])
+def edit_absence(term_id: int, coverage_id: int, data: AbsenceUpdate, db: Database) -> CoverageRead:
+    get_term(db, term_id, lock=True)
+    row = get_coverage(db, term_id, coverage_id)
+    if row.revision != data.revision or row.status == "cancelled":
+        raise HTTPException(409, "Boş ders değişmiş veya iptal edilmiş. Listeyi yenileyin.")
+    row.absence_reason = data.absence_reason
+    row.absence_note = data.absence_note
+    row.revision += 1
+    teacher = db.get(Teacher, row.assigned_teacher_id) if row.assigned_teacher_id else None
+    result = coverage_view(row, teacher)
+    db.commit()
+    return result
 
 
 def recorded_lesson_matches(coverage: LessonCoverage, lessons: list[LessonOption]) -> bool:

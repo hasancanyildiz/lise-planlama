@@ -847,6 +847,23 @@ td .secondary { white-space: nowrap; }
 .vacant-coverage-card .coverage-list-scroll :is(th, td) { padding: 0.6rem 0.65rem; }
 .vacant-coverage-card .coverage-list-scroll thead th { background: var(--canvas); white-space: nowrap; }
 .vacant-report-card form > .actions { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.absence-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+  align-items: start;
+  margin-bottom: 0.75rem;
+}
+.absence-fields textarea {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.6rem;
+  resize: vertical;
+}
+.absence-note { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 22rem; }
 .vacant-lesson-fields select { min-width: 0; }
 .vacant-lesson-details { display: flex; flex-wrap: wrap; gap: 0.75rem 2rem; margin: 0; }
 .vacant-lesson-details dt { color: var(--muted); font-size: 0.875rem; }

@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Boş ders nedeni ve açıklama · 0.24
+
+- Yeni boş derslerde neden seçilir ve isteğe bağlı açıklama girilebilir. Mevcut kayıtlar korunur.
+- Günün görevlendirmelerinde her dersin nedeni ve açıklaması atamayı değiştirmeden düzenlenebilir. Açıklama WhatsApp mesajına eklenmez.
+
 ## İdari personelin öğretmen ekleme yetkisi · 0.23
 
 - İdari personel öğretmen hesabı oluşturabilir, Excel listesinden öğretmen ekleyebilir ve mevcut öğretmene hesap bağlayabilir.

@@ -372,6 +372,8 @@ class LessonCoverage(Base):
     lesson_name: Mapped[str] = mapped_column(String(100))
     original_teacher_id: Mapped[int] = mapped_column()
     original_teacher_name: Mapped[str] = mapped_column(String(120))
+    absence_reason: Mapped[str | None] = mapped_column(String(40))
+    absence_note: Mapped[str | None] = mapped_column(String(500))
     whole_day_absence: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     period_number: Mapped[int] = mapped_column()
     start_time: Mapped[time] = mapped_column()

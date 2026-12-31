@@ -862,7 +862,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.23'
+const appVersion = '0.24'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [

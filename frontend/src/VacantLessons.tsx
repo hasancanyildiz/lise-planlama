@@ -27,6 +27,8 @@ type Props = { onSessionExpired: () => void }
 type TermProps = Props & { term: Term; changes: number; onChanged: () => void }
 type DayProps = TermProps & { date: string }
 type CoverageRecord = {
+  absence_reason: string | null
+  absence_note: string | null
   id: number
   revision: number
   lesson_date: string
@@ -218,6 +220,7 @@ function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayP
     setNotice('')
     try {
       const result = await post<{ created: number }>(path + '/teacher-day', {
+        ...Object.fromEntries(new FormData(event.currentTarget)),
         lesson_date: date, timetable_version: options.timetable_version, teacher_id: teacherId,
       })
       setTeacherId(null)
@@ -255,6 +258,8 @@ function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayP
         {notice && <p className="message success" role="status">{notice}</p>}
         {options && !options.lessons.length && <p className="muted">Bu öğretmenin seçili tarihte yayımlanmış dersi yok.</p>}
         {!!options?.lessons.length && <>
+          <AbsenceFields key={teacherId} />
+          <small className="muted">Neden ve açıklama yalnızca bu öğretmenin yeni eklenen derslerine uygulanır.</small>
           <div className="table-scroll">
             <table aria-label="İzinli öğretmenin günlük dersleri">
               <thead><tr>
@@ -280,6 +285,25 @@ function ReportLesson({ term, date, changes, onChanged, onSessionExpired }: DayP
         </>}
       </form>
     </section>
+  )
+}
+
+const reasons = ['Raporlu', 'İzinli', 'Görevli', 'Toplantı', 'Hizmet içi eğitim', 'Geç gelme', 'Erken ayrılma', 'Diğer']
+
+function AbsenceFields({ record }: { record?: CoverageRecord }) {
+  return (
+    <div className="absence-fields">
+      <label>Boş Ders Nedeni
+        <select name="absence_reason" required defaultValue={record?.absence_reason ?? ''}>
+          <option value="">Neden seçin</option>
+          {reasons.map(reason => <option key={reason}>{reason}</option>)}
+        </select>
+      </label>
+      <label>Açıklama (İsteğe Bağlı)
+        <textarea name="absence_note" rows={2} maxLength={500} defaultValue={record?.absence_note ?? ''} />
+        <small className="muted">En fazla 500 karakter. Tanı veya özel sağlık bilgisi yazmayın.</small>
+      </label>
+    </div>
   )
 }
 
@@ -320,6 +344,7 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
   const [deleted, setDeleted] = useState<CoverageRecord[]>([])
   const [undoIds, setUndoIds] = useState<number[]>([])
   const [filter, setFilter] = useState<CoverageStatus | ''>('')
+  const [absence, setAbsence] = useState<CoverageRecord | null>(null)
   const [editing, setEditing] = useState<CoverageRecord | null>(null)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -348,6 +373,25 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
     setRows((current) => current?.map((row) => row.id === record.id ? record : row) ?? null)
     setNotice(message)
     onChanged()
+  }
+
+  async function saveAbsence(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!absence || pending) return
+    setPending(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await put<CoverageRecord>(path + '/' + absence.id + '/absence', {
+        ...Object.fromEntries(new FormData(event.currentTarget)), revision: absence.revision,
+      })
+      setAbsence(null)
+      saved(result, 'Boş ders nedeni ve açıklama güncellendi.')
+    } catch (failure) {
+      reportError(failure)
+    } finally {
+      setPending(false)
+    }
   }
 
   async function assign(row: CoverageRecord, teacherId: number, selection: AssignmentSelection, continueToNext: boolean) {
@@ -470,7 +514,19 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
                 <tr key={row.id}>
                   <th scope="row">{row.period_number}. ders · {row.start_time.slice(0, 5)}–{row.end_time.slice(0, 5)}</th>
                   <td>{row.section_name} · {row.lesson_name}</td>
-                  <td>{row.original_teacher_name}</td>
+                  <td>{row.original_teacher_name}
+                    <div><small>{row.absence_reason ?? 'Belirtilmemiş'}</small></div>
+                    {row.absence_note && <details>
+                      <summary>Açıklama</summary>
+                      <p className="absence-note">{row.absence_note}</p>
+                    </details>}
+                    {row.status !== 'cancelled' && <button type="button" className="text-button"
+                      disabled={pending} onClick={() => {
+                        setError('')
+                        setNotice('')
+                        setAbsence(row)
+                      }}>Nedeni Düzenle</button>}
+                  </td>
                   <td>{row.assigned_teacher_name ?? '—'}</td>
                   <td><span className={'ui-status ' + (row.status === 'pending' ? 'ui-status-warning'
                     : row.status === 'assigned' ? 'ui-status-success' : '')}>{statusLabel[row.status]}</span></td>
@@ -510,6 +566,21 @@ function CoverageList({ term, date, changes, onChanged, onSessionExpired }: DayP
           </li>)}
         </ul>
       </details>}
+      {absence && (
+        <dialog ref={node => { if (node && !node.open) node.showModal() }} className="card coverage-edit"
+          aria-labelledby="absence-heading" onCancel={event => { event.preventDefault(); if (!pending) setAbsence(null) }}>
+          <h2 id="absence-heading">Boş Ders Nedenini Düzenle</h2>
+          <p>{absence.original_teacher_name} · {absence.section_name} · {absence.period_number}. ders</p>
+          <form onSubmit={saveAbsence}>
+            <AbsenceFields record={absence} />
+            {error && <p className="message error" role="alert">{error}</p>}
+            <div className="actions">
+              <button className="secondary" type="button" disabled={pending} onClick={() => setAbsence(null)}>Vazgeç</button>
+              <button className="primary" disabled={pending}>Kaydet</button>
+            </div>
+          </form>
+        </dialog>
+      )}
       {editing && (
         <CoverageEditDialog key={editing.id} record={editing} path={path + '/' + editing.id} pending={pending}
           hasNext={Boolean(nextWaiting)} onAssign={(teacherId, selection, continueToNext) => assign(editing, teacherId, selection, continueToNext)}

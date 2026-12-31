@@ -292,6 +292,8 @@ class PilotWorkflowTest(unittest.TestCase):
         lesson = next(item for item in options["lessons"] if item["section_name"] == "9-A")
         absence = {"lesson_date": MONDAY, "timetable_version": timetable["version"],
                    "slot_id": lesson["slot_id"], "section_id": lesson["section_id"]}
+        self.request(admin, "POST", coverage_url, 422, json=absence)
+        absence["absence_reason"] = "İzinli"
         coverage = self.request(admin, "POST", coverage_url, 201, json=absence).json()
         self.request(admin, "POST", coverage_url, 409, json=absence)
         record_url = f"{coverage_url}/{coverage['id']}"
@@ -301,9 +303,17 @@ class PilotWorkflowTest(unittest.TestCase):
         assigned = self.request(admin, "PUT", f"{record_url}/assignment", json=assignment).json()
         self.assertEqual(assigned["status"], "assigned")
         self.request(admin, "PUT", f"{record_url}/assignment", 409, json=assignment)
+        edit_url = f"{record_url}/absence"
+        changes = {"revision": assigned["revision"], "absence_reason": "Görevli", "absence_note": "  pilot-note  "}
+        self.request(admin, "PUT", edit_url, 422, json={**changes, "absence_note": "a" * 501})
+        assigned = self.request(admin, "PUT", edit_url, json=changes).json()
+        self.assertEqual(assigned["absence_note"], "pilot-note")
+        self.assertEqual(assigned["assigned_teacher_id"], teachers[1]["id"])
+        self.request(admin, "PUT", edit_url, 409, json=changes)
         redirect = self.request(admin, "GET", f"{record_url}/whatsapp", 303,
                                 params={"revision": assigned["revision"]})
         self.assertTrue(redirect.headers["location"].startswith("https://wa.me/"))
+        self.assertNotIn("pilot-note", redirect.headers["location"])
         self.assertIn("9-A", redirect.headers["location"])
         self.request(admin, "DELETE", record_url, 204, params={"revision": assigned["revision"]})
         self.request(admin, "PUT", f"{coverage_url}/restore", json={"ids": [coverage["id"]]})
@@ -311,6 +321,7 @@ class PilotWorkflowTest(unittest.TestCase):
 
         teacher_day_url = f"{coverage_url}/teacher-day"
         teacher_day = {"lesson_date": MONDAY, "timetable_version": timetable["version"], "teacher_id": teachers[0]["id"]}
+        teacher_day.update(absence_reason="Toplantı", absence_note="İlçe toplantısı")
         preview_params = {"lesson_date": MONDAY, "teacher_id": teachers[0]["id"]}
         day_preview = self.request(admin, "GET", f"{coverage_url}/options", params=preview_params).json()
         self.assertEqual([item["section_name"] for item in day_preview["lessons"]], ["9-A", "11-A"])
@@ -319,6 +330,9 @@ class PilotWorkflowTest(unittest.TestCase):
         self.assertEqual(self.request(admin, "POST", teacher_day_url, json=teacher_day).json(), {"created": 1})
         self.assertEqual(self.request(admin, "POST", teacher_day_url, json=teacher_day).json(), {"created": 0})
         day_preview = self.request(admin, "GET", f"{coverage_url}/options", params=preview_params).json()
+        details = {r["section_name"]: (r["absence_reason"], r["absence_note"])
+                   for r in self.request(admin, "GET", coverage_url).json()}
+        self.assertEqual(details, {"9-A": ("Görevli", "pilot-note"), "11-A": ("Toplantı", "İlçe toplantısı")})
         first_lesson, next_lesson = day_preview["lessons"]
         self.assertEqual((first_lesson["status"], first_lesson["assigned_teacher_name"]), ("assigned", teacher_names[1]))
         self.assertEqual(next_lesson["status"], "pending")

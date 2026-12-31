@@ -111,6 +111,9 @@ if PRODUCTION and not frontend_index.is_file():
 if frontend_index.is_file():
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="frontend-assets")
 
+    @app.get("/tanitim", include_in_schema=False)
+    @app.get("/demo", include_in_schema=False)
+    @app.get("/ogretici", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def frontend_page():
         return FileResponse(frontend_index, headers={"Cache-Control": "no-cache"})

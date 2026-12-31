@@ -1,0 +1,51 @@
+.public-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.public-bar, .public-bar .brand, .public-bar nav {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.public-bar {
+  width: min(70rem, 100% - 2rem);
+  margin-inline: auto;
+  padding-block: 0.85rem;
+  justify-content: space-between;
+}
+.public-bar a {
+  color: var(--ink);
+  text-decoration: none;
+}
+.public-bar nav a {
+  padding: 0.65rem 0.9rem;
+  font-weight: 600;
+  border-radius: var(--radius-control);
+}
+.public-bar nav a:is(:hover, [aria-current]) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.public-bar nav .public-login {
+  color: white;
+  background: var(--accent);
+}
+.public-bar .public-toggle { display: none; }
+.visitor-intro {
+  width: min(42rem, 100% - 2rem);
+  margin: clamp(3rem, 10vh, 7rem) auto;
+}
+.visitor-intro p {
+  margin: 1.25rem 0;
+  color: var(--muted);
+  line-height: 1.75;
+  font-size: 1.125rem;
+}
+.visitor-intro a { font-weight: 600; color: var(--accent); }
+
+@media (max-width: 50rem) {
+  .public-bar { flex-wrap: wrap; }
+  .public-bar .public-toggle { display: inline-flex; }
+  .public-bar nav { display: none; width: 100%; }
+  .public-bar nav.is-open { display: grid; gap: 0.25rem; }
+}

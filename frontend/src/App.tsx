@@ -18,6 +18,7 @@ import TimetablePreparation from './TimetablePreparation'
 import type { TimetableSourcePage } from './TimetablePreparation'
 import UsageGuide from './UsageGuide'
 import './App.css'
+import { BrandMark, PublicHeader } from './PublicPages'
 
 function value(form: FormData, field: string) {
   return String(form.get(field) ?? '')
@@ -862,7 +863,7 @@ function ServiceStatus({ inSidebar = false }: { inSidebar?: boolean }) {
 
 type AdminPage = TimetableSourcePage | 'home' | 'duty' | 'timetable' | 'vacant-lessons' | 'files' | 'staff' | 'guide'
 
-const appVersion = '0.25'
+const appVersion = '0.26'
 
 const managementNavigation: { label: string; pages: [AdminPage, string][] }[] = [
   { label: 'Planlama', pages: [
@@ -881,12 +882,6 @@ function pageHref(page: AdminPage) {
 function pageFromLocation(): AdminPage {
   const requested = new URLSearchParams(window.location.search).get('page')
   return managementNavigation.flatMap(({ pages }) => pages).find(([page]) => page === requested)?.[0] ?? 'home'
-}
-
-function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true">
-    <span className="brand-schedule-grid"><span /><span /><span /><span /><span /><span /></span>
-  </span>
 }
 
 function Brand({ onHome, isHome }: { onHome?: (event: MouseEvent<HTMLAnchorElement>) => void; isHome: boolean }) {
@@ -1001,6 +996,7 @@ function App() {
         <main className="workspace"><p role="status">Oturum kontrol ediliyor…</p></main>
       ) : account === null ? (
         <>
+          <PublicHeader />
           {startupError && <p className="startup-error message error" role="alert">{startupError}</p>}
           <Login notice={loginNotice} onLogin={(signedIn) => {
             setStartupError('')

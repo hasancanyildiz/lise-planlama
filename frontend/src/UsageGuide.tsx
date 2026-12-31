@@ -44,9 +44,9 @@ const steps = [
 
 type GuidePage = (typeof steps)[number]['page']
 
-export default function UsageGuide({ onOpenPage, pageOrder }: {
-  onOpenPage: (page: GuidePage) => void
-  pageOrder: readonly string[]
+export default function UsageGuide({ onOpenPage, pageOrder = steps.map(step => step.page) }: {
+  onOpenPage?: (page: GuidePage) => void
+  pageOrder?: readonly string[]
 }) {
   const orderedSteps = pageOrder.flatMap((page) => steps.filter((step) => step.page === page))
   const setupSteps = steps.slice(0, 4)
@@ -76,7 +76,9 @@ export default function UsageGuide({ onOpenPage, pageOrder }: {
         <ol className="guide-steps">
           {group.steps.map(({ page, title, description }) => (
             <li key={page}>
-              <h3><button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button></h3>
+              <h3>{onOpenPage
+                ? <button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button>
+                : title}</h3>
               <p>{description}</p>
             </li>
           ))}

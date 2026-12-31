@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Ziyaretçi menüsü ve herkese açık sayfalar · 0.26
+
+- Giriş ekranından Tanıtım, Demo, Öğretici ve e-posta bağlantısına ulaşılabilir. Telefonda bağlantılar Menü düğmesiyle açılır.
+- Mevcut kullanım rehberi giriş yapmadan okunabilir. Tanıtım ve demo için başlangıç sayfaları eklendi. Etkileşimli demo henüz hazır değil.
+
 ## Günlük raporlarda mazeret bilgileri · 0.25
 
 - Günü Kaydet ve Günü Güncelle işlemleri derslerin nedenlerini ve açıklamalarını rapora kaydeder.

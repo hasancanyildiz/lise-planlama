@@ -1,89 +1,122 @@
+import { useEffect, useRef, useState } from 'react'
+import { topics } from './guideTopics'
 import WorkspaceHeading from './WorkspaceHeading'
-const steps = [
-  {
-    page: 'calendar',
-    title: 'Okul Takvimi',
-    description: 'Dönemi oluştururken başlangıç şubelerini seç. Haftalık saatleri okulun zil saatlerine göre kontrol et ve kaydet.',
-  },
-  {
-    page: 'sections',
-    title: 'Şubeler Ve Dersler',
-    description: 'Şubeleri ekle veya hazır listeyi düzenle. Her şubenin ders adlarını ve haftalık saatlerini elle gir ya da Excel’den aktar.',
-  },
-  {
-    page: 'teachers',
-    title: 'Öğretmenler',
-    description: 'Öğretmenleri tek tek ekle veya Excel’den yükle. Excel kullanıyorsan önizlemeyi kontrol edip hesapları oluştur.',
-  },
-  {
-    page: 'timetable',
-    title: 'Ders Programı',
-    description: 'Hazır öğretmen programını Excel’den taslağa aktarabilirsin. Sıfırdan başlıyorsan Öğretmenler ekranındaki Ders Programı düğmesinden dersleri ata, Uygunluk bölümünden saatleri onayla. Taslağı oluştur, çakışmaları kontrol et ve yayımla.',
-  },
-  {
-    page: 'duty',
-    title: 'Nöbet Ayarları',
-    description: 'Nöbet günlerini, saatlerini, yerlerini ve gereken öğretmen sayılarını kontrol et. Haftayı seçip tabloyu elle, Excel’den veya önerilerle doldur. Taslağı kaydet ve haftayı yayımla.',
-  },
-  {
-    page: 'vacant-lessons',
-    title: 'Boş Dersler',
-    description: 'Günü seç, izinli öğretmenleri ekle ve Günün Görevlendirmeleri bölümünden her dersin adaylarını incele. Ata Ve Sonrakine Geç ile bekleyen dersleri sırayla tamamla. Günün raporunu kaydedip Excel ya da Word olarak indir.',
-  },
-  {
-    page: 'files',
-    title: 'Dosyalar',
-    description: 'Dönemi ve yayımlanmış çizelgeyi seç. Ders programını veya nöbet çizelgesini Excel ya da Word olarak indir.',
-  },
-  {
-    page: 'staff',
-    title: 'İdari Personel',
-    description: 'Bir idareciye erişim vermek için Yeni İdari Personel Hesabı düğmesini kullan. Geçici parolayı ilgili kişiye özel olarak ilet. Personel ilk girişinde kendi parolasını belirler.',
-  },
-] as const
+import './UsageGuide.css'
 
-type GuidePage = (typeof steps)[number]['page']
+type Topic = (typeof topics)[number]
+type GuidePage = Extract<Topic, { page: string }>['page']
+const pictures = import.meta.glob<string>('./assets/guide/*.png', { eager: true, import: 'default' })
+const oldLinks: Record<string, string> = {
+  'guide-setup': 'takvim', 'guide-daily': 'nobet-duzeni', 'guide-management': 'dosyalar',
+}
 
-export default function UsageGuide({ onOpenPage, pageOrder = steps.map(step => step.page) }: {
+function currentId() {
+  const hash = window.location.hash.slice(1)
+  return oldLinks[hash] ?? hash
+}
+
+function normalize(text: string) {
+  return text.toLocaleLowerCase('tr').replaceAll('ı', 'i').normalize('NFD').replace(/\p{M}/gu, '')
+}
+
+export default function UsageGuide({ onOpenPage, pageOrder }: {
   onOpenPage?: (page: GuidePage) => void
   pageOrder?: readonly string[]
 }) {
-  const orderedSteps = pageOrder.flatMap((page) => steps.filter((step) => step.page === page))
-  const setupSteps = steps.slice(0, 4)
-  const initial = orderedSteps.filter((step) => setupSteps.includes(step))
-  const daily = orderedSteps.filter((step) => step.page === 'duty' || step.page === 'vacant-lessons')
-  const management = orderedSteps.filter((step) => step.page === 'files' || step.page === 'staff')
-  const groups = [
-    { id: 'guide-setup', title: 'İlk Kurulum', steps: initial },
-    { id: 'guide-daily', title: 'Günlük Kullanım', steps: daily },
-    { id: 'guide-management', title: 'Dosyalar Ve Erişim', steps: management },
-  ].filter((group) => group.steps.length)
+  const [id, setId] = useState(currentId)
+  const [query, setQuery] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [copied, setCopied] = useState('')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const available = topics.filter(item => !pageOrder || !('page' in item) || pageOrder.includes(item.page))
+  const index = Math.max(0, available.findIndex(item => item.id === id))
+  const topic = available[index]
+  const image = pictures['./assets/guide/' + topic.image + '.png']
+  const words = normalize(query.trim()).split(/\s+/)
+  const matches = available.filter(item => {
+    const text = normalize([item.title, ...item.steps, item.tip, item.caption].join(' '))
+    return words.every(word => text.includes(word))
+  })
+
+  useEffect(() => {
+    function update() {
+      setId(currentId())
+      setMenuOpen(false)
+      setQuery('')
+      setCopied('')
+      dialog.current?.close()
+      heading.current?.focus({ preventScroll: true })
+      heading.current?.scrollIntoView({ block: 'start' })
+    }
+    window.addEventListener('hashchange', update)
+    return () => window.removeEventListener('hashchange', update)
+  }, [])
+
+  async function copyLink() {
+    const url = new URL('/ogretici', window.location.origin)
+    url.hash = topic.id
+    try {
+      await navigator.clipboard.writeText(url.href)
+      setCopied('Konu bağlantısı kopyalandı.')
+    } catch {
+      setCopied(url.href)
+    }
+  }
+
   return (
-    <main className="workspace calendar ledger-workspace ledger-guide" aria-labelledby="guide-heading">
+    <main className="workspace ledger-workspace guide" aria-labelledby="guide-heading">
       <WorkspaceHeading title="Kullanım Rehberi" id="guide-heading"
-        description="İlk kurulum adımlarını izle veya yapmak istediğin işlemin bölümüne git." />
-      <section className="card section-lessons guide-intro">
-        <h2>Lise Planlama Nedir?</h2>
-        <p>Lise Planlama, okul idaresinin ders programını, nöbet çizelgesini ve boş ders görevlendirmelerini
-          tek yerden yönetmesini sağlar. İdare çizelgeleri hazırlayıp yayımlar, öğretmenler kendi ders ve nöbet
-          programlarını hesaplarından görüntüler. Yayımlanan çizelgeler Excel veya Word olarak indirilebilir.</p>
-      </section>
-      <nav className="actions guide-index" aria-label="Rehber Bölümleri">
-        {groups.map((group) => <a className="secondary" key={group.id} href={`#${group.id}`}>{group.title}</a>)}
-      </nav>
-      {groups.map((group) => <section className="card guide-group" key={group.id} id={group.id} aria-labelledby={`${group.id}-title`}>
-        <h2 id={`${group.id}-title`}>{group.title}</h2>
-        <ol className="guide-steps">
-          {group.steps.map(({ page, title, description }) => (
-            <li key={page}>
-              <h3>{onOpenPage
-                ? <button type="button" className="text-button" onClick={() => onOpenPage(page)}>{title}</button>
-                : title}</h3>
-              <p>{description}</p>
-            </li>
-          ))}
-        </ol>
-      </section>)}
+        description="Okul kurulumundan günlük görevlendirmelere kadar işlemleri örnek ekranlarla izleyin." />
+      <div className="guide-layout">
+        <nav aria-label="Rehber konuları">
+          <label>Konu Ara
+            <input type="search" placeholder="Örn. nöbet, Excel, mazeret" value={query}
+              onChange={event => { setQuery(event.target.value); setMenuOpen(true) }} />
+          </label>
+          <button className="secondary guide-menu" aria-expanded={menuOpen} aria-controls="guide-options"
+            onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Konuları Kapat' : 'Tüm Konular'} · {available.length}</button>
+          <div id="guide-options" className={'guide-options' + (menuOpen ? ' is-open' : '')}>
+              {matches.map(item => <a key={item.id} href={'#' + item.id}
+                aria-current={topic === item ? 'location' : undefined}
+                onClick={() => {
+                  setQuery('')
+                  setMenuOpen(false)
+                  if (topic === item) heading.current?.focus()
+                }}>{item.title}</a>)}
+              {!matches.length && <p role="status">Konu bulunamadı. Daha kısa bir sözcük deneyin.</p>}
+          </div>
+        </nav>
+        <article className="card">
+          <div className="guide-tools">
+            <span className="muted">Konu {index + 1} / {available.length}</span>
+            <button className="text-button" onClick={copyLink}>Bağlantıyı Kopyala</button>
+          </div>
+          {copied && <p role="status">{copied}</p>}
+          <h2 ref={heading} tabIndex={-1}>{topic.title}</h2>
+          <ol>{topic.steps.map(step => <li key={step}>{step}</li>)}</ol>
+          <figure>
+            <button className="guide-picture" aria-label="Ekran görüntüsünü büyüt" onClick={() => dialog.current?.showModal()}>
+              <img src={image} alt={topic.caption} />
+            </button>
+            <figcaption>{topic.caption} Görseli büyütmek için seçin.</figcaption>
+          </figure>
+          <dialog ref={dialog} aria-label={topic.title + ' ekran görüntüsü'}>
+            <button className="secondary" onClick={() => dialog.current?.close()}>Kapat</button>
+            <div><img src={image} alt={topic.caption} /></div>
+          </dialog>
+          <p className="guide-tip">{topic.tip}</p>
+          <div className="actions">
+            {onOpenPage && 'page' in topic && <button className="primary" onClick={() => onOpenPage(topic.page)}>İlgili Ekranı Aç</button>}
+            <a href="/tanitim#ornek">Örnek Çizelgeler</a>
+            <a href="/demo">Demo (hazırlanıyor)</a>
+          </div>
+          <nav className="guide-tools" aria-label="Konu geçişleri">
+            {index > 0 && <a href={'#' + available[index - 1].id}>← Önceki Konu</a>}
+            {index < available.length - 1 && <a href={'#' + available[index + 1].id}>Sonraki Konu →</a>}
+          </nav>
+        </article>
+      </div>
     </main>
   )
 }

@@ -133,10 +133,6 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .text-button { color: var(--accent); border: 0; background: transparent; padding: 0; text-decoration: underline; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
-.guide-steps { display: grid; gap: 0.9rem; padding-inline-start: 1.5rem; }
-.guide-steps li::marker { color: #245646; font-weight: 700; }
-.guide-steps h3 { font-size: 1.05rem; margin: 0 0 0.25rem; }
-.guide-steps p { margin: 0; max-width: 72ch; }
 
 .message {
   border-radius: var(--radius-control);
@@ -447,8 +443,6 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .staff-account-tools > label { min-width: 0; }
 .staff-row-actions { align-items: start; }
 .staff-row-actions summary { color: var(--accent-strong); }
-.guide-index a { display: inline-flex; align-items: center; text-decoration: none; }
-.guide-group { scroll-margin-top: 1rem; }
 .file-download-actions, .calendar-day-toolbar, .calendar-footer, .coverage-list-tools { align-items: end; }
 .file-download-actions p, .calendar-day-toolbar p { align-self: center; }
 .coverage-list-tools label { width: min(100%, 15rem); }
@@ -701,16 +695,6 @@ td .secondary { white-space: nowrap; }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.ledger-guide .guide-steps li {
-  padding: 0.65rem 0 0.65rem 0.35rem;
-  border-bottom: 1px solid var(--line);
-}
-.ledger-guide .guide-steps li:last-child { border-bottom: 0; }
-.ledger-guide .guide-steps li::marker { color: var(--accent-strong); }
-.ledger-guide .guide-steps h3 { font-size: 1rem; }
-.ledger-guide .guide-intro { border-inline-start: 3px solid var(--accent); }
-.ledger-guide .guide-group > h2 { padding-bottom: 0.65rem; border-bottom: 1px solid var(--line); }
-.ledger-guide .guide-steps .text-button { color: var(--accent-strong); font-weight: 700; }
 .ledger-files .ledger-file-export { gap: 0.9rem; }
 .ledger-files .file-export-fields { padding: 0.75rem; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--radius-control); }
 .ledger-files .ledger-file-actions { padding-top: 0.75rem; border-top: 1px solid var(--line); }

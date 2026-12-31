@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Ekran görüntülü kullanım rehberi · 0.29
+
+- Öğretici ve Kullanım Rehberi artık 17 konuyu adım adım anlatıyor. Görseller ayrı bir test okulunda oluşturuldu.
+- Konu arama, önceki ve sonraki konu, paylaşılabilir bağlantı ve görsel büyütme eklendi. İdare, yetkisi olan ekranlara rehberden geçebilir.
+
 ## Tanıtım sayfası · 0.28
 
 - Tanıtım sayfasında örnek ders programı, nöbet ve boş ders tabloları arasında geçiş yapılabilir. Tablolar kurgusal veriler kullanır.

@@ -1,0 +1,49 @@
+.guide-layout {
+  display: grid;
+  grid-template-columns: 15rem minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+.guide-layout nav input { width: 100%; }
+.guide-layout a { color: var(--accent); font-weight: 600; }
+.guide-menu { display: none; }
+.guide-options { display: grid; margin-top: 0.75rem; }
+.guide-options a {
+  padding: 0.5rem 0.7rem;
+  font-size: 0.935rem;
+  text-decoration: none;
+  color: var(--ink);
+  border-radius: var(--radius-control);
+}
+.guide-options a:hover { background: var(--surface); }
+.guide-options a[aria-current] { color: var(--accent-strong); background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.guide-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.guide-tools:last-child { border-top: 1px solid var(--line); padding-top: 1rem; margin-top: 1.5rem; }
+.guide-tools a:last-child:not(:first-child) { margin-left: auto; }
+.guide-layout article { overflow-wrap: anywhere; }
+.guide-layout article h2 { margin: 1rem 0; font-size: 1.5rem; scroll-margin-top: 6rem; }
+.guide-layout ol { padding-inline-start: 1.4rem; line-height: 1.6; }
+.guide-layout li { padding-left: 0.35rem; margin-bottom: 0.65rem; }
+.guide-layout li::marker { color: var(--accent); font-weight: 700; }
+.guide-tip { background: var(--accent-soft); padding: 0.9rem 1rem; border-left: 3px solid var(--accent); margin-block: 1.25rem; }
+.guide-layout figure { margin: 1.25rem 0; }
+.guide-picture {
+  width: 100%;
+  cursor: zoom-in;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  padding: 0;
+}
+.guide-picture img { display: block; width: 100%; }
+.guide-layout figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 0.5rem; }
+.guide-layout dialog { border: 0; padding: 0.75rem; border-radius: 0.5rem; max-width: 96vw; }
+.guide-layout dialog::backdrop { background: #142341aa; }
+.guide-layout dialog button { display: block; margin: 0 0 0.5rem auto; }
+.guide-layout dialog div { overflow: auto; max-height: 75dvh; }
+.guide-layout dialog img { display: block; max-width: none; }
+@media (max-width: 64rem) {
+  .guide-layout { grid-template-columns: minmax(0, 1fr); gap: 0.85rem; }
+  .guide-menu { display: block; margin-top: 0.5rem; width: 100%; }
+  .guide-options:not(.is-open) { display: none; }
+  .guide-options a { padding-block: 0.75rem; }
+}

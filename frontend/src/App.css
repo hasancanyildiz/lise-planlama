@@ -847,6 +847,8 @@ td .secondary { white-space: nowrap; }
 .vacant-coverage-card .coverage-list-scroll :is(th, td) { padding: 0.6rem 0.65rem; }
 .vacant-coverage-card .coverage-list-scroll thead th { background: var(--canvas); white-space: nowrap; }
 .vacant-report-card form > .actions { border-top: 1px solid var(--line); padding-top: 0.75rem; }
+.vacant-report-card .report-note-choice { display: flex; align-items: center; gap: 0.5rem; }
+.report-note-choice input[type="checkbox"] { width: auto; min-height: auto; }
 .absence-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));

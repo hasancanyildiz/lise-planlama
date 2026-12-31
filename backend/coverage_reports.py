@@ -66,6 +66,11 @@ def list_reports(term_id: int, db: Database, response: Response) -> list[ReportS
             for day, name, saved_at, count in rows]
 
 
+def saved_rows(report: DailyCoverageReport) -> list[list[str]]:
+    # Reports saved before 0.25 have seven columns. Never reconstruct history from live records.
+    return [[*row, "Belirtilmemiş", ""] if len(row) == 7 else row for row in report.rows]
+
+
 def report_data(term_id: int, lesson_date: date, db: Database) -> tuple[list[list[str]], dict[str, int]]:
     query = (coverages_on_date(term_id, lesson_date)
              .add_columns(Teacher.full_name)
@@ -80,6 +85,7 @@ def report_data(term_id: int, lesson_date: date, db: Database) -> tuple[list[lis
             f"{local_time(record.start_time)}–{local_time(record.end_time)}",
             record.section_name, record.lesson_name, record.original_teacher_name,
             teacher_name or "—", "Atandı" if record.status == "assigned" else "Atama bekliyor",
+            record.absence_reason or "Belirtilmemiş", record.absence_note or "",
         ])
         if record.status == "assigned" and record.assigned_teacher_id is not None:
             counts[str(record.assigned_teacher_id)] += 1
@@ -95,7 +101,7 @@ def report_day(term_id: int, lesson_date: date, db: Database, response: Response
     summary = (ReportSummary(lesson_date=lesson_date, name=saved.name, saved_at=saved.saved_at,
                              lesson_count=len(saved.rows)) if saved is not None else None)
     return ReportDay(report=summary, has_lessons=bool(rows),
-                     needs_update=saved is not None and (saved.rows != rows or saved.assigned_teacher_counts != counts))
+                     needs_update=saved is not None and (saved_rows(saved) != rows or saved.assigned_teacher_counts != counts))
 
 
 @router.put("/{lesson_date}", dependencies=[Depends(require_app_header)])
@@ -132,7 +138,9 @@ def delete_report(term_id: int, lesson_date: date, saved_at: datetime, db: Datab
 
 
 @router.get("/{lesson_date}/download")
-def download_report(term_id: int, lesson_date: date, format: Literal["xlsx", "docx"], db: Database) -> Response:
+def download_report(
+    term_id: int, lesson_date: date, format: Literal["xlsx", "docx"], db: Database, include_notes: bool = False,
+) -> Response:
     term = get_term(db, term_id)
     report = db.get(DailyCoverageReport, (term_id, lesson_date))
     if report is None:
@@ -140,19 +148,29 @@ def download_report(term_id: int, lesson_date: date, format: Literal["xlsx", "do
 
     title = f"Boş Dersler · {report.name}"
     subtitle = f"{term.name} · Ders tarihi {local_date(lesson_date)} · Kayıt {local_stamp(report.saved_at)}"
+    headers = [*HEADERS, "Boş Ders Nedeni"]
+    if include_notes:
+        headers.append("Açıklama")
+    rows = [row[:len(headers)] for row in saved_rows(report)]
+    if include_notes:
+        for row in rows:
+            # Remove characters forbidden in Office XML from free-form notes.
+            row[-1] = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", row[-1])
     output = BytesIO()
     if format == "xlsx":
         workbook = Workbook()
         sheet = workbook.active
         sheet.title = "Boş Dersler"
-        widths = [13, 18, 11, 36, 27, 31, 22]
-        setup_excel_table(sheet, title, subtitle, HEADERS, widths)
-        finish_excel_sheet(sheet, report.rows, len(HEADERS))
-        for index, row in enumerate(report.rows, start=5):
+        widths = [13, 18, 11, 36, 27, 31, 22, 23] + ([55] if include_notes else [])
+        setup_excel_table(sheet, title, subtitle, headers, widths)
+        finish_excel_sheet(sheet, rows, len(headers))
+        for index, row in enumerate(rows, start=5):
             sheet.row_dimensions[index].height = wrapped_row_height(row, widths)
         workbook.save(output)
     else:
         document = new_word_report(title, subtitle)
-        docx_table(document, HEADERS, report.rows, [0.78, 1.02, 0.56, 2.0, 1.9, 2.05, 1.17])
+        widths = ([0.64, 0.86, 0.55, 1.1, 1.23, 1.37, 0.81, 0.96, 1.96] if include_notes else
+                  [0.72, 0.95, 0.58, 1.58, 1.58, 1.72, 1.05, 1.3])
+        docx_table(document, headers, rows, widths)
         document.save(output)
     return downloadable(output.getvalue(), format, report_filename(report.name, lesson_date, format))

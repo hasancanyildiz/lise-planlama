@@ -682,6 +682,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
   const [reload, setReload] = useState(0)
   const [notice, setNotice] = useState('')
   const { error, setError, reportError } = useRequestError(onSessionExpired)
+  const [includeNotes, setIncludeNotes] = useState(false)
   const path = '/api/terms/' + term.id + '/coverage-reports/' + date
   const saved = day?.report
   const reportName = name ?? saved?.name ?? ''
@@ -717,7 +718,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
   async function download(format: 'xlsx' | 'docx') {
     setError('')
     try {
-      await downloadFile(path + '/download?format=' + format)
+      await downloadFile(path + '/download?format=' + format + (includeNotes ? '&include_notes=true' : ''))
     } catch (failure) {
       reportError(failure)
     }
@@ -734,6 +735,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
       await remove(path + '?' + new URLSearchParams({ saved_at: report.saved_at }))
       setDay((current) => current && { ...current, report: null, needs_update: false })
       setName(null)
+      setIncludeNotes(false)
       setNotice('Günlük rapor silindi.')
       setReload((value) => value + 1)
       onReportsChanged()
@@ -751,7 +753,7 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
   return (
     <section className="card section-lessons vacant-report-card" aria-labelledby="coverage-reports-heading">
       <h2 id="coverage-reports-heading">Günlük Boş Ders Raporu</h2>
-      <p className="muted">Kaydedilen rapor Excel ve Word çıktılarında ve öğretmen toplamlarında kullanılır.</p>
+      <p className="muted">Günü kaydettiğinizde mazeret bilgileri rapora eklenir ve öğretmen toplamları güncellenir. Excel ve Word çıktılarında boş ders nedeni her zaman yer alır.</p>
       {!day && !error && <p role="status">Günlük rapor yükleniyor…</p>}
       {day && !day.has_lessons && !saved && <p className="muted">Raporu kaydetmek için önce güne boş ders ekleyin.</p>}
       {day?.needs_update && <p className="message warning" role="status">Rapor güncelleme bekliyor. Excel ve Word son kaydedilen raporu indirir.</p>}
@@ -763,6 +765,10 @@ function DailyCoverageReport({ term, date, changes, onSessionExpired, onReportsC
               onChange={(event) => setName(event.target.value)} />
           </label>
         </div>
+        {saved && <label className="report-note-choice">
+          <input type="checkbox" checked={includeNotes} onChange={event => setIncludeNotes(event.target.checked)} />
+          Açıklamaları da Excel ve Word çıktılarına ekle
+        </label>}
         <div className="actions">
           <button className="primary" disabled={pending !== null || (!day?.has_lessons && !saved)}>
             {pending === 'save' ? 'Kaydediliyor…' : saved ? 'Günü Güncelle' : 'Günü Kaydet'}

@@ -376,12 +376,30 @@ class PilotWorkflowTest(unittest.TestCase):
         sheet = load_workbook(BytesIO(excel.content)).active
         self.assertEqual([sheet[f"C{row}"].value for row in range(5, 8)], ["9-A", "10-A", "11-A"])
         self.assertEqual([sheet[f"G{row}"].value for row in range(5, 8)], ["Atandı", "Atama bekliyor", "Atandı"])
+        self.assertEqual(sheet.max_column, 8)
+        self.assertEqual(sheet["H5"].value, "Görevli")
+        report_row = next(row for row in self.request(admin, "GET", coverage_url).json() if row["id"] == coverage["id"])
+        self.request(admin, "PUT", edit_url, json={
+            "revision": report_row["revision"], "absence_reason": "Görevli", "absence_note": "=1+1",
+        })
+        self.assertTrue(self.request(admin, "GET", day_report_url).json()["needs_update"])
+        detailed = "&include_notes=true"
+        old_sheet = load_workbook(BytesIO(self.request(admin, "GET", xlsx_url + detailed).content)).active
+        self.assertEqual(old_sheet["I5"].value, "pilot-note")
+        self.request(admin, "PUT", day_report_url, json={})
+        new_sheet = load_workbook(BytesIO(self.request(admin, "GET", xlsx_url + detailed).content)).active
+        self.assertEqual((new_sheet["I5"].value, new_sheet["I5"].data_type), ("=1+1", "s"))
+        word = Document(BytesIO(self.request(admin, "GET", docx_url + detailed).content))
+        self.assertEqual(word.tables[0].cell(1, 8).text, "=1+1")
+        self.assertEqual(word.tables[0].cell(3, 7).text, "Toplantı")
         self.request(admin, "PUT", f"{coverage_url}/{other['id']}/cancel", json={"revision": other["revision"]})
         self.request(admin, "PUT", f"{next_record_url}/cancel", json={"revision": next_assignment["revision"]})
         self.assertTrue(self.request(admin, "GET", day_report_url).json()["needs_update"])
         self.assertEqual(saved_total(), 2)
         saved_word = Document(BytesIO(self.request(admin, "GET", docx_url).content))
         self.assertEqual(len(saved_word.tables[0].rows), 4)
+        self.assertEqual(len(saved_word.tables[0].columns), 8)
+        self.assertEqual(saved_word.tables[0].cell(1, 7).text, "Görevli")
         self.assertEqual(saved_word.tables[0].cell(1, 5).text, teacher_names[1])
         renamed = self.request(admin, "PUT", day_report_url, json={"name": "Pazartesi – Görev Çizelgesi"}).json()
         self.assertFalse(self.request(admin, "GET", day_report_url).json()["needs_update"])

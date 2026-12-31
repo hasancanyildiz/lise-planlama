@@ -1,5 +1,10 @@
 # Güncellemeler
 
+## Günlük raporlarda mazeret bilgileri · 0.25
+
+- Günü Kaydet ve Günü Güncelle işlemleri derslerin nedenlerini ve açıklamalarını rapora kaydeder.
+- Excel ve Word çıktılarında neden gösterilir. Açıklamalar yalnızca indirmeden önce ilgili kutu seçilirse eklenir. Eski raporlarda neden “Belirtilmemiş” olarak görünür.
+
 ## Boş ders nedeni ve açıklama · 0.24
 
 - Yeni boş derslerde neden seçilir ve isteğe bağlı açıklama girilebilir. Mevcut kayıtlar korunur.

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lise Planlama · Tanıtım Önizlemesi</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142341;font:16px/1.55 "Segoe UI",system-ui,sans-serif;--blue:#244aa8}button,a{font:inherit;color:inherit;cursor:pointer}a{text-decoration:none}a:hover{text-decoration:underline}button{border:0;background:none}button:focus-visible,a:focus-visible{outline:3px solid #d07d00;outline-offset:3px}
+aside,nav,header,.links,.tools,.tabs{display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+aside{justify-content:center;background:#eef2fa;padding:9px;font-size:14px;gap:6px}aside button,.tabs button{padding:9px 14px;font-weight:600;border-radius:6px}aside button[aria-pressed=true]{background:#192944;color:white}
+header,main,footer{width:min(1180px,92%);margin:auto}header{justify-content:space-between;padding:24px 0}nav{gap:28px;font-weight:600;font-size:15px}.brand{display:flex;align-items:center;gap:12px;font-weight:800;font-size:21px;letter-spacing:-.8px}
+.logo{height:37px;width:37px;border-radius:10px;background:var(--blue);display:grid;place-items:center}
+.logo:before{content:"";width:18px;height:21px;border:1px solid white;background:linear-gradient(90deg,transparent 47%,white 47% 53%,transparent 53%),repeating-linear-gradient(transparent 0 6px,white 6px 7px)}
+.action{display:inline-block;padding:12px 21px;border-radius:7px;background:var(--blue);color:white;font-weight:650}nav .action{padding:9px 18px}
+main{display:grid;grid-template-columns: .85fr 1.15fr;gap:5%;align-items:center;padding:clamp(46px,8vw,116px) 0}
+h1,h2,p{margin:0}h1{font-size:clamp(42px,4.5vw,65px);letter-spacing:-.055em;line-height:1.08}em{font-style:normal;color:var(--blue)}p{color:#50607a;font-size:18px;margin:24px 0 30px;max-width:49ch}.links{color:var(--blue);font-weight:600;gap:24px}
+.panel{border:1px solid #ccd7e8;border-radius:13px;overflow:hidden;background:white;color:#142341;text-align:left;min-width:0}
+.tools{justify-content:space-between;padding:20px 24px 10px}small{color:#53627a;font-size:14px}h2{letter-spacing:-.035em;font-size:23px}.tabs{border-bottom:1px solid #dbe1e9;gap:4px;padding:0 12px;font-size:15px}.tabs button{border-radius:0;border-bottom:3px solid transparent}.tabs [aria-pressed=true]{color:var(--blue);border-color:currentColor}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:15px;text-align:left}td,th{padding:14px 20px;border-bottom:1px solid #e4e9f1;white-space:nowrap}th{font-size:13px;background:#f5f7fb;color:#53627a}td:first-child{font-weight:650;color:var(--blue)}.note{display:block;padding:16px 20px}
+footer{border-top:1px solid #dbe1e9;padding:32px 0 60px;display:grid;grid-template-columns:repeat(3,1fr);gap:4%}footer p{font-size:16px;margin:8px 0}footer h2{font-size:20px}
+.b section{background:#183982;color:white}.b main{display:block;text-align:center;padding:54px 0 0}.b em{color:#c1dbff}.b h1{font-size:clamp(40px,5vw,72px)}.b p{margin-inline:auto}.b main p{color:#e4ecff;max-width:62ch}.b .links{justify-content:center;color:white}.b .links .action{background:white;color:#183982}.b .panel{max-width:940px;margin:44px auto 0}.b section{padding-bottom:44px}.b footer{border:0}
+@media(max-width:930px){main{grid-template-columns:100%;gap:34px;padding:38px 0}footer{grid-template-columns:1fr;gap:20px}nav{gap:14px}.b main{padding-top:38px}}
+@media(max-width:600px){header{padding:16px 0}nav{width:100%;justify-content:space-between;font-size:14px;gap:6px}nav .action{padding:8px}.links{gap:14px;font-size:15px}aside button,.tabs button{padding:10px 7px;font-size:13px}.tabs{padding:0 6px}.tools{padding:15px;gap:4px}td,th{font-size:13px;padding:12px 7px}td:last-child,th:last-child{white-space:normal}p{font-size:16px}.action{padding:11px 14px}.b .links{flex-direction:column}}
+</style>
+<aside aria-label="Ön tasarım seçimi"><button data-style="a">A · Çizelge Odaklı</button><button data-style="b">B · Okulun Günü</button></aside>
+<header><a class="brand" href="http://127.0.0.1:18237/"><span class="logo"></span>Lise Planlama</a>
+<nav><a href="#urun">Tanıtım</a><a href="http://127.0.0.1:18237/demo">Demo</a><a href="http://127.0.0.1:18237/ogretici">Öğretici</a><a href="mailto:hyildiz955@gmail.com">İletişim</a><a class="action" href="http://127.0.0.1:18237/">Giriş Yap</a></nav></header>
+<section id="urun"><main>
+<div><h1></h1><p>Ders programını hazırlayın, nöbetleri dengeli dağıtın ve boş kalan derslere uygun öğretmenleri bulun.</p>
+<div class="links"><a class="action" href="#ornek">Örneği İncele ↓</a><a href="http://127.0.0.1:18237/ogretici">Nasıl Kullanılır? →</a></div></div>
+<div class="panel" id="ornek">
+<div class="tools"><h2>Örnek Anadolu Lisesi</h2><small>Pazartesi · Örnek veriler</small></div>
+<div class="tabs" role="group" aria-label="Örnek çizelgeler"><button>Ders Programı</button><button>Nöbetler</button><button>Boş Dersler</button></div>
+<div aria-live="polite"><div class="scroll"><table></table></div><small class="note"></small></div>
+</div></main></section>
+<footer>
+<div><h2>Ders Programı</h2><p>Öğretmenlerin uygun saatlerini belirtin. Şube ve öğretmen çakışmalarını yayımlamadan önce kontrol edin.</p></div>
+<div><h2>Nöbet Dağılımı</h2><p>Geçmiş nöbet sayılarını ve görev yerlerini dikkate alan önerileri inceleyip haftayı yayımlayın.</p></div>
+<div><h2>Boş Dersler</h2><p>İzinli öğretmenin derslerini tek seferde listeleyin. Görevlendirmeleri günlük rapor olarak indirin.</p></div>
+</footer>
+<script>
+const samples=[
+[['Saat','Şube','Ders','Öğretmen'],['08.20','9-A','Matematik','Ece Ada'],['09.10','9-A','Fizik','Can Deniz'],['10.00','9-A','Tarih','Ada Yel'],['10.50','9-A','Biyoloji','Ali Ekin'],'9-A şubesinin ilk dört dersi gösteriliyor.'],
+[['Görev Yeri','Öğretmen','Başlangıç','Bitiş'],['Bahçe','Can Deniz','08.20','14.55'],['Zemin Kat','Ece Ada','08.20','14.55'],['1. Kat','Ada Yel','08.20','14.55'],['2. Kat','Ali Ekin','08.20','14.55'],'Günlük nöbet çizelgesinden dört görev yeri gösteriliyor.'],
+[['Saat','Şube','Ders','Görevli'],['08.20','10-A','Coğrafya','Can Deniz'],['09.10','11-B','Coğrafya','Ada Yel'],['10.00','10-C','Coğrafya','Ece Ada'],['10.50','11-A','Coğrafya','Bekliyor'],'Dört boş dersin üçüne öğretmen atandı.']]
+const all=s=>document.querySelectorAll(s)
+function show(i){
+ all('.tabs button').forEach((b,n)=>b.setAttribute('aria-pressed',n===i))
+ const data=samples[i]
+ document.querySelector('table').innerHTML=data.slice(0,-1).map((r,n)=>'<tr>'+r.map(v=>n?'<td>'+v+'</td>':'<th scope="col">'+v+'</th>').join('')+'</tr>').join('')
+ document.querySelector('.note').textContent=data.at(-1)
+}
+function style(id){
+ document.body.className=id
+ all('aside button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.style===id))
+ document.querySelector('h1').innerHTML=id==='a'?'Okulun haftası<br><em>tek ekranda.</em>':'Dersler, nöbetler ve<br><em>günün değişiklikleri.</em>'
+}
+all('aside button').forEach(b=>b.onclick=()=>style(b.dataset.style))
+all('.tabs button').forEach((b,i)=>b.onclick=()=>show(i))
+style('a');show(0)
+</script>
+</html>

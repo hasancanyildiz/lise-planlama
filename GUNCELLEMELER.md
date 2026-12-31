@@ -1,5 +1,9 @@
 # Güncellemeler
 
+## Tanıtım ön tasarımları · 5. aşama
+
+- [İki tanıtım düzenini karşılaştır](docs/tanitim-onizleme.html). Örnek tablolar çevrimdışı çalışır. Giriş, demo ve öğretici bağlantıları yerel önizleme sunucusunu (18237) kullanır. Uygulamanın sürümü değişmedi.
+
 ## Giriş ekranı · 0.27
 
 - Tanıtım ve Demo bağlantılarına giriş formunun yanından, telefonda ise formun üstünden ulaşabilirsiniz.
